@@ -1001,30 +1001,30 @@ def onPty (arg : String) : IO (String × ExitOutcome) := do
   return (text out, code)
 
 def term (t : T) : IO Unit := do
-  t.check "termCtl 1002 with nothing handed over fails" ((← termCtl 1002) == 1)
-  t.check "termCtl 1003 outside the full screen fails" ((← termCtl 1003) == 1)
-  discard <| termCtl 1004
+  t.check "termCtl .takeHanded with nothing handed over fails" ((← termCtl .takeHanded) == 1)
+  t.check "termCtl .handOver outside the full screen fails" ((← termCtl .handOver) == 1)
+  discard <| termCtl .dropHanded
   let enter := "\x1b[?1049h"
   let leave := "\x1b[?1049l"
   let (out, code) ← onPty "term"
-  t.check "termCtl 0 enters the full screen and 1000 leaves it"
+  t.check "termCtl (.enter .buttons) enters the full screen and .leave leaves it"
     (code == .exited 0 && contains out s!"{enter}" && contains out "inside" && contains out leave) s!"{repr code} {out.quote}"
   let mouseOn := "\x1b[?1000h"
   let sgrOn := "\x1b[?1006h"
-  t.check "termCtl 0 turns SGR mouse reports on" (contains out mouseOn && contains out sgrOn) out.quote
+  t.check "termCtl (.enter .buttons) turns SGR mouse reports on" (contains out mouseOn && contains out sgrOn) out.quote
   let motionOn := "\x1b[?1003h"
   let motionOff := "\x1b[?1003l"
   let pointerReset := "\x1b]22;\x1b\\"
   -- The whole leave string, in its order: the pointer reset before the alternate
   -- screen is left, as each screen has a shape stack of its own.
   let leaveAll := s!"\x1b[?1006l{motionOff}\x1b[?1000l{pointerReset}\x1b[0m\x1b[?7h\x1b[?25h{leave}"
-  t.check "termCtl 0 does not turn any-motion reports on, and leaving resets them and the pointer"
+  t.check "termCtl (.enter .buttons) does not turn any-motion reports on, and leaving resets them and the pointer"
     (!contains out motionOn && contains out leaveAll) out.quote
   -- 256 hex digits, 128 bytes, as every build before `c/term.c` wrote and read
   -- them: a build hands the terminal to the next one across exec, which may be
   -- built from another version of this library.
   let (out, code) ← onPty "term-hand-over"
-  t.check "termCtl 1003 hands the terminal over as 256 hex digits, 1004 takes it back, 1002 takes it"
+  t.check "termCtl .handOver hands the terminal over as 256 hex digits, .dropHanded takes it back, .takeHanded takes it"
     (code == .exited 0 && contains out "handed 0 256 true true took 0 true." && contains out leaveAll)
     s!"{repr code} {out.quote}"
   let (out, code) ← onPty "term-motion"
@@ -1046,9 +1046,9 @@ def term (t : T) : IO Unit := do
   let (out, code) ← onPty "term-motion-signal"
   t.check "a signal leaves any-motion reports off and the pointer shape reset"
     (code == .signaled 15 && contains out motionOn && contains out leaveAll && !contains out "survived") s!"{repr code} {out.quote}"
-  -- In a child, as op 1001 changes this process's signals. The child starts from
+  -- In a child, as `.installHandlers` changes this process's signals. The child starts from
   -- SIGTSTP (18) at its default through `defaultSignals`, and SIGCONT (19) as it
-  -- inherited it: op 1001 ignores SIGTSTP, catches SIGTERM (15) and leaves SIGCONT
+  -- inherited it: `.installHandlers` ignores SIGTSTP, catches SIGTERM (15) and leaves SIGCONT
   -- as it was; then `defaultSignals` puts SIGTSTP back, as an ignored signal
   -- survives exec into a command.
   let out ← IO.Process.output { cmd := (← IO.appPath).toString, args := #["term-dispositions"] }
@@ -1058,7 +1058,7 @@ def term (t : T) : IO Unit := do
       before == s!"before 18 dfl 19 {c}"
         && l1001 == s!"1001 18 ign 19 {c} 15 caught" && lDefault == s!"defaultSignals 18 dfl 19 {c}"
     | _ => false
-  t.check "termCtl 1001 ignores SIGTSTP, leaves SIGCONT alone, and defaultSignals puts SIGTSTP back"
+  t.check "termCtl .installHandlers ignores SIGTSTP, leaves SIGCONT alone, and defaultSignals puts SIGTSTP back"
     (out.exitCode == 0 && ok) s!"{out.exitCode} {out.stdout.quote}"
 
 def main (args : List String) : IO UInt32 := do
@@ -1151,43 +1151,43 @@ def main (args : List String) : IO UInt32 := do
     IO.print s!"{" ".intercalate (open_.map toString)}\n"
     return 0
   | ["term"] =>
-    if (← termCtl 0) != 0 then return 3
+    if (← termCtl (.enter .buttons)) != 0 then return 3
     IO.print "inside"
     (← IO.getStdout).flush
-    discard <| termCtl 1000
+    discard <| termCtl .leave
     return 0
   | ["term-hand-over"] =>
-    if (← termCtl 0) != 0 then return 3
-    let put ← termCtl 1003
+    if (← termCtl (.enter .buttons)) != 0 then return 3
+    let put ← termCtl .handOver
     let h := (← IO.getEnv "LEAN_POSIX_TERMIOS").getD ""
     let hex := h.all fun c => c.isDigit || ('a' ≤ c && c ≤ 'f')
-    discard <| termCtl 1004
+    discard <| termCtl .dropHanded
     let cancelled := (← IO.getEnv "LEAN_POSIX_TERMIOS").isNone
-    discard <| termCtl 1003
-    let took ← termCtl 1002
+    discard <| termCtl .handOver
+    let took ← termCtl .takeHanded
     let removed := (← IO.getEnv "LEAN_POSIX_TERMIOS").isNone
     IO.print s!"handed {put} {h.length} {hex} {cancelled} took {took} {removed}."
     (← IO.getStdout).flush
-    discard <| termCtl 1000
+    discard <| termCtl .leave
     return 0
   | ["term-no-mouse"] =>
     if (← termEnter (mouse := false)) != 0 then return 3
     IO.print "inside"
     (← IO.getStdout).flush
-    discard <| termCtl 1000
+    discard <| termCtl .leave
     return 0
   | ["term-motion"] =>
     if (← termEnter (motion := true)) != 0 then return 3
     IO.print "inside"
     (← IO.getStdout).flush
-    discard <| termCtl 1000
+    discard <| termCtl .leave
     return 0
   | ["term-motion-no-mouse"] =>
     if (← termEnter (mouse := false) (motion := true)) != 0 then return 3
-    discard <| termCtl 1000
+    discard <| termCtl .leave
     return 0
   | ["term-motion-signal"] =>
-    discard <| termCtl 1001
+    discard <| termCtl .installHandlers
     if (← termEnter (motion := true)) != 0 then return 3
     discard <| IO.Process.output { cmd := "kill", args := #["-TERM", toString (← IO.Process.getPID)] }
     IO.print "survived"
@@ -1195,14 +1195,14 @@ def main (args : List String) : IO UInt32 := do
   | ["term-dispositions"] =>
     defaultSignals
     IO.print s!"before 18 {← disposition 18} 19 {← disposition 19}\n"
-    discard <| termCtl 1001
+    discard <| termCtl .installHandlers
     IO.print s!"1001 18 {← disposition 18} 19 {← disposition 19} 15 {← disposition 15}\n"
     defaultSignals
     IO.print s!"defaultSignals 18 {← disposition 18} 19 {← disposition 19}\n"
     return 0
   | ["term-signal"] =>
-    discard <| termCtl 1001
-    if (← termCtl 0) != 0 then return 3
+    discard <| termCtl .installHandlers
+    if (← termCtl (.enter .buttons)) != 0 then return 3
     discard <| IO.Process.output { cmd := "kill", args := #["-TERM", toString (← IO.Process.getPID)] }
     IO.print "survived"
     return 0

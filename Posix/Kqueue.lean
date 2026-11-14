@@ -78,7 +78,7 @@ the child: a signal before the call ends the wrapper while there is no child to
 orphan, and one after it reaches `kq`, to be passed on with `kill`. With SIGINT
 caught too, a Ctrl-C reaches the child in the same process group and leaves the
 wrapper running to reap it. The handlers are process-wide and stay until the
-program changes them (`defaultSignals`, `termCtl 1001`). -/
+program changes them (`defaultSignals`, `termCtl .installHandlers`). -/
 @[extern "lean_posix_catch_signals"]
 opaque catchSignals (kq : UInt32) (sigs : @& Array UInt32) : IO UInt32
 

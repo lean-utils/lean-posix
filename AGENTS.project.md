@@ -99,11 +99,13 @@ Modules, each under `Posix/`, all in `namespace Posix`:
   that exec resets (`catchSignals`, `nextSignal`). Its C is `c/kqueue.c`,
   with `struct kevent`, `struct sigaction` and the constants from the SDK's
   headers; `ExitWatch`'s bookkeeping is Lean.
-- `Term.lean`: `termCtl` (one entry point by numeric `op`: enter, leave,
-  install signal handlers, hand the terminal across exec through
-  `LEAN_POSIX_TERMIOS`, or a signal number arriving) and `termEnter`. Its C is
+- `Term.lean`: `termCtl` (one entry point by a `TermOp`: enter with a
+  `TermMouse` mode, leave, install signal handlers, hand the terminal across
+  exec through `LEAN_POSIX_TERMIOS`; its numbers private to the module, with
+  theorems that they are distinct and no signal's) and `termEnter`. Its C is
   `c/term.c`, which keeps the saved terminal and an "entered" flag in two
-  statics, so the terminal state is process-global.
+  statics, so the terminal state is process-global; a signal arrives only at
+  its handler, never through `termCtl`.
 - `c/abi.c`: no code, only `_Static_assert`s of the inline expressions'
   numbers and struct layouts against the SDK's.
 
@@ -203,7 +205,7 @@ normative; the post is not required reading.
   repository, through its own queue.
 - Not for linear, single-owner or ephemeral code, nor for parsing at the I/O
   boundary: a plain function or enum is enough there.
-- The bindings predate these rules: `termCtl`'s numeric `op`, the high-bit
+- The bindings predate these rules: the high-bit
   and "large number" results and the public `spawnRaw` and `lockRaw` are the
   current public contract. Moving one of them into a type is a contract
   change, proposed as its own queue item, never done in passing.

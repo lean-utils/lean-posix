@@ -41,7 +41,7 @@ opaque alarm (seconds : UInt32) : IO Unit
 
 /-- The defaults of SIGHUP, SIGINT, SIGQUIT, SIGPIPE, SIGTERM and SIGTSTP, for a child
 before it executes its command: an ignored signal survives exec, Lean ignores SIGPIPE,
-and `termCtl 1001` ignores SIGTSTP. -/
+and `termCtl .installHandlers` ignores SIGTSTP. -/
 @[extern "lean_posix_default_signals"]
 opaque defaultSignals : IO Unit
 

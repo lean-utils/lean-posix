@@ -48,14 +48,12 @@ static void leave(void) {
  * returns only when the signal is ignored or blocked by then; errno is then put
  * back. A signal arriving while the terminal is restored restores it again
  * before it ends the process. */
-static void leave_and_die(int sig) {
+static void handler(int sig) {
     int e = errno;
     leave();
     raise(sig);
     errno = e;
 }
-
-static void handler(int sig) { leave_and_die(sig); }
 
 /* The signals that end a process and can be caught. */
 static const int ending[] = {
@@ -124,6 +122,13 @@ static void install(void) {
     signal(SIGTSTP, SIG_IGN);
 }
 
+/* `TermOp.code`'s theorem that no op is a signal's number counts on signals
+ * being 1 to 31. */
+_Static_assert(NSIG == 32, "signal numbers are 1 to 31");
+
+/* `op` is `TermOp.code` (Posix/Term.lean), the only caller; a signal arrives
+ * through `handler`, never here. A number no op encodes does nothing and gives
+ * 1. */
 LEAN_EXPORT lean_obj_res lean_posix_term_ctl(uint32_t op) {
     uint32_t r = 0;
     if (op == 0 || op == 1005 || op == 1006) r = enter_screen(op);
@@ -132,6 +137,6 @@ LEAN_EXPORT lean_obj_res lean_posix_term_ctl(uint32_t op) {
     else if (op == 1002) r = take_handed();
     else if (op == 1003) r = hand_over();
     else if (op == 1004) unsetenv("LEAN_POSIX_TERMIOS");
-    else leave_and_die((int)op);
+    else r = 1;
     return lean_io_result_mk_ok(lean_box_uint32(r));
 }
