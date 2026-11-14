@@ -1,7 +1,5 @@
 ## Next, in order
 
-umpom4 lean-posix: kqWait and kqWaitFor give a record of events instead of a bit mask
-
 ## Proposed
 
 2kfkur lean-posix: note for 53zc6j: trySpawn's fork kills children before exec in a multithreaded Lean process (tuvst2 result)
