@@ -1,6 +1,5 @@
 ## Next, in order
 
-6wcjcq lean-posix: spawnRaw and processStartRaw private
 umpom4 lean-posix: kqWait and kqWaitFor give a record of events instead of a bit mask
 
 ## Proposed
