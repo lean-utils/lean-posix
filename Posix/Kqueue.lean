@@ -86,7 +86,7 @@ before it watched and caught (EINVAL (22) for SIGKILL, SIGSTOP or a number that 
 no signal). Each is watched on `kq` before it is caught, so one that comes in
 between still has the effect it had before the call (its default, unless the
 program changed it), never a lost event. `nextSignal` reads them; `kqWait` would report
-any of them as bit 2, a new window size, so give them a kqueue of their own (from
+any of them as `resized`, a new window size, so give them a kqueue of their own (from
 `kqOpen`) when the program also uses `kqWait`.
 
 Caught, not ignored: an ignored signal stays ignored across exec, so a child
@@ -126,10 +126,37 @@ private opaque watchRaw (kq : UInt32) (path : @& String) (tag : UInt32) : IO UIn
 
 /-- Opens `path` for events only, which no child inherits, and watches it for
 writes, growth, deletion and renames, tagged with `tag` (0 or not: `kqWait` tells
-the two apart); the descriptor, or the errno when it cannot be opened or watched
+the two apart, `changed` and `tagged`); the descriptor, or the errno when it cannot be opened or watched
 (the descriptor is then closed). Closing the descriptor ends the watch. -/
 def watch (kq : UInt32) (path : @& String) (tag : UInt32) : IO (Except UInt32 UInt32) :=
   ofFdRaw <$> watchRaw kq path tag
+
+/-- What `kqWait` and `kqWaitFor` found on the kqueue: each flag set once however
+often its kind of event came, each descriptor and pid listed once for each event
+that names it. Every field at its default is the empty record (`{}`): a poll that
+found nothing, or a timed wait whose time ran out with nothing happened. -/
+structure KqEvents where
+  /-- stdin is readable (watched by `kqSetup`). -/
+  input : Bool := false
+  /-- SIGWINCH came, a new window size (watched by `kqSetup`), or another signal
+  watched on the kqueue. -/
+  resized : Bool := false
+  /-- The descriptors of the files watched with tag 0 (`watch`) that changed. -/
+  changed : Array UInt32 := #[]
+  /-- A file watched with another tag changed. -/
+  tagged : Bool := false
+  /-- The pids of the processes watched with `watchExit` that exited. -/
+  exited : Array UInt32 := #[]
+  deriving Repr, DecidableEq
+
+/-- `kqWaitUntil`'s result, encoded: or-ed, 1 input, 2 a signal, 8 a file with a
+tag other than 0 (4 and 16 mark the descriptors and pids that follow), or
+0x80000000 or-ed with the errno when the wait failed; the descriptors of the files
+of tag 0 that changed; the pids that exited. -/
+private def ofWaitRaw : UInt32 × Array UInt32 × Array UInt32 → Except UInt32 KqEvents
+  | (m, changed, exited) =>
+    if m &&& 0x80000000 != 0 then .error (m &&& 0x7fffffff)
+    else .ok { input := m &&& 1 != 0, resized := m &&& 2 != 0, changed, tagged := m &&& 8 != 0, exited }
 
 /-- The wait of `kqWait` and `kqWaitFor`: with `forever`, until something happens;
 otherwise for at most `ms` milliseconds from the call, an interrupted wait
@@ -139,22 +166,19 @@ it; one that interrupts the last, zero-length look ends the wait with nothing. -
 private opaque kqWaitUntil (kq : UInt32) (forever : Bool) (ms : UInt32) :
     IO (UInt32 × Array UInt32 × Array UInt32)
 
-/-- Waits until something happens, or with `poll` only looks at what has: 1 input,
-2 a new window size, 4 a file watched with tag 0 changed, 8 one with another tag
-changed, 16 a process watched on it with `watchExit` exited, or-ed, 0x80000000
-when the wait fails; the descriptors of the files of tag 0 that changed; and the
-pids of the processes that exited. At most 64 events a call; the rest wait for the
-next. -/
-def kqWait (kq : UInt32) (poll : Bool) : IO (UInt32 × Array UInt32 × Array UInt32) :=
-  kqWaitUntil kq (!poll) 0
+/-- Waits until something happens on `kq`, or with `poll` only looks at what has:
+the events, or the errno when the wait fails. At most 64 events a call; the rest
+wait for the next. With `poll` and nothing new, the empty record. -/
+def kqWait (kq : UInt32) (poll : Bool) : IO (Except UInt32 KqEvents) :=
+  ofWaitRaw <$> kqWaitUntil kq (!poll) 0
 
 /-- `kqWait` that waits at most `ms` milliseconds: what happened first, as
-`kqWait` gives it, or 0 and no descriptors or pids when the time ran out with
-nothing happened (every event sets a bit, so 0 is only that). A signal that
-interrupts the wait does not lengthen it: it goes on for what is left of `ms`.
-`ms` 0 is `kqWait`'s `poll`. -/
-def kqWaitFor (kq : UInt32) (ms : UInt32) : IO (UInt32 × Array UInt32 × Array UInt32) :=
-  kqWaitUntil kq false ms
+`kqWait` gives it, or the empty record when the time ran out with nothing
+happened (every event sets a field, so the empty record is only that). A signal
+that interrupts the wait does not lengthen it: it goes on for what is left of
+`ms`. `ms` 0 is `kqWait`'s `poll`. -/
+def kqWaitFor (kq : UInt32) (ms : UInt32) : IO (Except UInt32 KqEvents) :=
+  ofWaitRaw <$> kqWaitUntil kq false ms
 
 /-- Watches the exit of process `pid` on `kq` (from `kqOpen`), once: 0 when it is
 watched, ESRCH (3) when no live process has that pid, one that exited and is not

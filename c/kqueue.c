@@ -124,7 +124,8 @@ LEAN_EXPORT lean_obj_res lean_posix_watch(uint32_t kq, b_lean_obj_arg path, uint
     return lean_io_result_mk_ok(lean_box_uint32(r));
 }
 
-/* An event's bit in `kqWait`'s result. */
+/* An event's bit in `kqWaitUntil`'s result: 4 marks a descriptor and 16 a pid,
+ * which go into their arrays. */
 static uint32_t bit(const struct kevent *e) {
     return e->filter == EVFILT_READ     ? 1
            : e->filter == EVFILT_SIGNAL ? 2
@@ -153,7 +154,9 @@ LEAN_EXPORT lean_obj_res lean_posix_kq_wait_until(uint32_t kq, uint8_t forever, 
             break;
         }
     }
-    uint32_t m = n < 0 ? 0x80000000u : 0;
+    /* `kqWaitUntil`'s encoding (`ofWaitRaw` decodes it): the events' bits or-ed,
+     * or 0x80000000 or-ed with the errno. */
+    uint32_t m = n < 0 ? 0x80000000u | (uint32_t)errno : 0;
     lean_object *fds = lean_mk_empty_array();
     lean_object *pids = lean_mk_empty_array();
     for (int i = 0; i < n; i++) {

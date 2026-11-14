@@ -208,6 +208,12 @@ def pty (t : T) : IO Unit := do
   t.check "setWinSize on the master" ((← setWinSize m 40 120) == 0)
   let second ← linesOf m 1
   t.check "a size set on the master reaches the child as SIGWINCH" (second == "40 120\n") second.quote
+  -- A byte on the child's stdin, the slave: `kqWait` reports input, and nothing else.
+  let w ← IO.FS.Handle.mk s!"/dev/fd/{m}" .write
+  w.putStr "x"
+  w.flush
+  let third ← linesOf m 1
+  t.check "a byte written to the master reaches the child's kqWait as input" (third == "input\n") third.quote
   t.check "and the child exits" ((← waitpid pid) == 0)
   close s
   close m
@@ -736,33 +742,29 @@ def kqView (t : T) (dir : System.FilePath) : IO Unit := do
   IO.FS.writeFile other ""
   let fd ← t.fd "watch watches a file" (← watch k file.toString 0)
   let fd2 ← t.fd "watch watches a file with another tag" (← watch k other.toString 1)
-  let (none_, _) ← kqWait k true
-  t.check "kqWait with poll and nothing new" (none_ == 0) s!"{none_}"
-  -- A wait with a timeout and nothing to report returns 0 once the time has passed.
+  let r ← kqWait k true
+  t.check "kqWait with poll and nothing new gives the empty record" (r == .ok {}) s!"{repr r}"
+  -- A wait with a timeout and nothing to report gives the empty record once the time has passed.
   let t0 ← IO.monoMsNow
-  let (m, changed, exited) ← kqWaitFor k 50
+  let r ← kqWaitFor k 50
   let took := (← IO.monoMsNow) - t0
-  t.check "kqWaitFor with nothing new gives 0 and nothing"
-    (m == 0 && changed.isEmpty && exited.isEmpty) s!"{m} {changed} {exited}"
+  t.check "kqWaitFor with nothing new gives the empty record" (r == .ok {}) s!"{repr r}"
   t.check "kqWaitFor waits its time out" (took >= 50) s!"{took} ms"
   -- An event that comes before the time is up is reported.
   IO.FS.withFile file .append (·.putStr "x")
-  let (m, changed, _) ← kqWaitFor k 60000
-  t.check "kqWaitFor reports an event that comes first" (m == 4 && changed == #[fd])
-    s!"{m} {changed}"
+  let r ← kqWaitFor k 60000
+  t.check "kqWaitFor reports an event that comes first" (r == .ok { changed := #[fd] }) s!"{repr r}"
   IO.FS.withFile file .append (·.putStr "x")
   IO.FS.withFile other .append (·.putStr "x")
-  let (m, changed, exited) ← kqWait k true
-  t.check "kqWait: a file of tag 0 and one of another tag" (m == 4 ||| 8) s!"{m}"
-  t.check "kqWait gives the descriptors of tag 0" (changed == #[fd]) s!"{changed}"
-  t.check "kqWait: no process exited" exited.isEmpty s!"{exited}"
-  -- A process's exit, watched on the same kqueue: its own bit and its pid, no descriptor.
+  let r ← kqWait k true
+  t.check "kqWait: a file of tag 0, by its descriptor, and one of another tag, and no process exited"
+    (r == .ok { changed := #[fd], tagged := true }) s!"{repr r}"
+  -- A process's exit, watched on the same kqueue: its pid, no descriptor.
   let (a, ca) ← waiter
   t.check "watchExit on kqWait's kqueue" ((← watchExit k a) == 0)
   killNow a.toInt32
-  let (m, changed, exited) ← kqWait k false
-  t.check "kqWait: a watched process exited" (m == 16 && changed.isEmpty && exited == #[a])
-    s!"{m} {changed} {exited}"
+  let r ← kqWait k false
+  t.check "kqWait: a watched process exited" (r == .ok { exited := #[a] }) s!"{repr r}"
   discard ca.wait
   let r ← watch k (dir / "none").toString 0
   t.check "watch of no file gives ENOENT" (r == .error 2) s!"{r}"
@@ -773,6 +775,13 @@ def kqView (t : T) (dir : System.FilePath) : IO Unit := do
   -- with kevent's errno, and the file's descriptor is closed.
   let r ← watch 0xffffffff file.toString 0
   t.check "watch on no kqueue gives EBADF" (r == .error 9) s!"{r}"
+  -- A wait on no kqueue (-1) fails with EBADF, polling or not, timed or not.
+  let r ← kqWait 0xffffffff true
+  t.check "kqWait with poll on no kqueue gives EBADF" (r == .error 9) s!"{repr r}"
+  let r ← kqWait 0xffffffff false
+  t.check "kqWait on no kqueue gives EBADF" (r == .error 9) s!"{repr r}"
+  let r ← kqWaitFor 0xffffffff 60000
+  t.check "kqWaitFor on no kqueue gives EBADF" (r == .error 9) s!"{repr r}"
 
 def starts (t : T) : IO Unit := do
   let me ← IO.Process.getPID
@@ -1171,11 +1180,15 @@ def main (args : List String) : IO UInt32 := do
       let (rows, cols) ← winSize
       IO.print s!"{rows} {cols}\n"
       (← IO.getStdout).flush
+    -- The first event each time: exactly a new window size, then exactly input.
     say
-    for _ in [0:100] do
-      let (m, _) ← kqWait kq false
-      if m &&& 2 != 0 then say; return 0
-    return 4
+    let first ← kqWait kq false
+    unless first == .ok { resized := true } do IO.println s!"not resized: {repr first}"; return 4
+    say
+    let second ← kqWait kq false
+    unless second == .ok { input := true } do IO.println s!"not input: {repr second}"; return 5
+    IO.println "input"
+    return 0
   | ["open-pty-emfile"] =>
     -- Every descriptor taken, in at most 100 dups under the limit of 64.
     let mut taken : List UInt32 := []

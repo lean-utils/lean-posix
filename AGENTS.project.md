@@ -96,7 +96,7 @@ Modules, each under `Posix/`, all in `namespace Posix`:
   `SessionWatch`, `nextEvent`,
   `unwatchRead`); a full-screen program's stdin, SIGWINCH, files and process
   exits (`kqOpen`, `kqSetup`, `watch`, `watchExit`, `unwatchExit`, `kqWait`,
-  `kqWaitFor`); the exits of processes that need not be children
+  `kqWaitFor` and their `KqEvents`); the exits of processes that need not be children
   (`watchExits`, `ExitWatch`, `ExitWatch.forget`, `ExitWatch.wait`,
   `awaitExits`); catchable signals as events, each caught by a no-op handler
   that exec resets (`catchSignals`, `nextSignal`). Its C is `c/kqueue.c`,
