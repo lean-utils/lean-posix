@@ -1,6 +1,5 @@
 ## Next, in order
 
-7gq47o lean-posix: typed results for openPty, loginTty, lockDir and the Lock raw declarations
 6wcjcq lean-posix: spawnRaw and processStartRaw private
 umpom4 lean-posix: kqWait and kqWaitFor give a record of events instead of a bit mask
 
