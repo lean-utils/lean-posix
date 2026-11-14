@@ -102,7 +102,7 @@ sure of (`trySpawn` throws otherwise). With `keep` some descriptors, each above
 like a source), the child has
 its 0, 1 and 2 and those only; `none` leaves it every descriptor the parent has
 without close-on-exec. -/
-def spawnRaw (paths argv env : @& Array String) (stdin stdout stderr : UInt32) (setsid ctty : Bool)
+private def spawnRaw (paths argv env : @& Array String) (stdin stdout stderr : UInt32) (setsid ctty : Bool)
     (keep : Option (Array UInt32) := none) (record : Option UInt32 := none) : IO UInt64 := do
   spawnC paths argv env stdin stdout stderr setsid ctty keep.isSome (keep.getD #[]) (record.getD 0)
     (← if ctty || record.isSome then cttyHelperPath else pure "")

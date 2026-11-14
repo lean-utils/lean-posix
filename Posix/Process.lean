@@ -57,7 +57,7 @@ opaque defaultPipe : IO Unit
 bit or-ed with the errno when it cannot be read (ESRCH: no live process has that
 pid). `processStart` gives the two apart. -/
 @[extern "lean_posix_process_start_raw"]
-opaque processStartRaw (pid : UInt32) : IO UInt64
+private opaque processStartRaw (pid : UInt32) : IO UInt64
 
 /-- When process `pid` started, in microseconds since the Unix epoch: a process and
 the pid it holds are told from a later one that took the pid by this, as two

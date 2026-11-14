@@ -61,7 +61,8 @@ Modules, each under `Posix/`, all in `namespace Posix`:
   the SDK's headers.
 - `Process.lean`: `exec` (`execvp` in place), `execResume` (`execv` of
   `path --resume`), `killNow` (SIGKILL to a process or group), `kill` (any signal, the errno), `alarm`,
-  `defaultSignals`, `defaultPipe`, `processStart` (`proc_pidinfo` start time),
+  `defaultSignals`, `defaultPipe`, `processStart` (`proc_pidinfo` start time;
+  its raw encoding `processStartRaw` private),
   `sessionMembers` and `killSession` (a session's processes, ended by
   SIGKILL in rounds that wait for their exits on a kqueue; `SessionKill`),
   `peakRss`. Its C is `c/process.c`, with `struct proc_bsdinfo`,
@@ -73,7 +74,7 @@ Modules, each under `Posix/`, all in `namespace Posix`:
   and no other, by `POSIX_SPAWN_CLOEXEC_DEFAULT`; `SpawnFailure`, `inherit`, `devNull`,
   `cttyHelperName`), `pipe`, `waitpid`, `waitOutcome` (`ExitOutcome`: an exit
   code or a signal, decoded by `ExitOutcome.ofStatus` with theorems),
-  `writeAll`. `spawnRaw` is public but internal to `trySpawn`. One
+  `writeAll`. The raw encoding (`spawnRaw`) is private. One
   process-wide lock (`spawnLock`) serializes `pipe` and spawn. Its C is
   `c/spawn.c`, with the constants and wait-status macros from the SDK's
   headers.
@@ -208,6 +209,6 @@ normative; the post is not required reading.
 - Not for linear, single-owner or ephemeral code, nor for parsing at the I/O
   boundary: a plain function or enum is enough there.
 - The bindings predate these rules: the high-bit
-  and "large number" results and the public `spawnRaw` are the
+  and "large number" results that are still public are the
   current public contract. Moving one of them into a type is a contract
   change, proposed as its own queue item, never done in passing.
