@@ -1,6 +1,5 @@
 ## Next, in order
 
-x3fn73 lean-posix: typed results for watch, openEvents and watchSession
 7gq47o lean-posix: typed results for openPty, loginTty, lockDir and the Lock raw declarations
 6wcjcq lean-posix: spawnRaw and processStartRaw private
 umpom4 lean-posix: kqWait and kqWaitFor give a record of events instead of a bit mask
@@ -16,5 +15,6 @@ tuw6vt lean-posix: Posix.exec with an empty argv passes NULL to execvp
 pms2lm lean-posix: a ctty spawn near ARG_MAX fails at the helper where the program alone would start
 4cxhy4 lean-posix: killSession can signal a process that took a member's pid between its second getsid and its kill: accept the window or find a fix
 atkubz lean-posix: test the record barrier with the helper held before it publishes
+tzxwsb lean-posix: watchSession's dir as an Option
 
 ## Needs a decision
