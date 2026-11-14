@@ -54,7 +54,8 @@ Modules, each under `Posix/`, all in `namespace Posix`:
   `IO.FS.Handle`), `isatty`, `strerror`, `setTimes` (`utimes`). Its C is
   `c/fd.c`, with `struct stat`, `struct timeval` and the constants from the
   SDK's headers.
-- `Pty.lean`: `openPty` (raw), `loginTty`, `winSize` (stdout's),
+- `Pty.lean`: `openPty` (raw, or the errno), `loginTty` (or the errno),
+  `winSize` (stdout's),
   `winSizeOf` (any descriptor's, or the errno), `setWinSize`. Its C is
   `c/pty.c`, with `struct termios`, `struct winsize` and the constants from
   the SDK's headers.
@@ -86,8 +87,8 @@ Modules, each under `Posix/`, all in `namespace Posix`:
   into anything; Lake writes it to the root package's `.lake/build/bin`, and
   `trySpawn` looks for it next to `IO.appPath`.
 - `Lock.lean`: `lockFile`/`unlock`, `lockHanded` (a lock handed across
-  exec; `lockHeld`, `lockElsewhere`), `lockDir`, `link`. `lockRaw` is public
-  but internal to `lockFile`. Its C is `c/lock.c`, with `struct stat` and
+  exec; `lockHeld`, `lockElsewhere`), `lockDir` (or the errno), `link`. The raw
+  encodings (`lockRaw`, `lockDirRaw`, `lockHandedRaw`) are private. Its C is `c/lock.c`, with `struct stat` and
   the constants from the SDK's headers.
 - `Kqueue.lean` (imports `Fd`): four kinds of waiting. A process and its
   output pipe and a directory (`openEvents`, `watchSession` and its
@@ -207,6 +208,6 @@ normative; the post is not required reading.
 - Not for linear, single-owner or ephemeral code, nor for parsing at the I/O
   boundary: a plain function or enum is enough there.
 - The bindings predate these rules: the high-bit
-  and "large number" results and the public `spawnRaw` and `lockRaw` are the
+  and "large number" results and the public `spawnRaw` are the
   current public contract. Moving one of them into a type is a contract
   change, proposed as its own queue item, never done in passing.

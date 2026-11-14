@@ -19,6 +19,7 @@ static int lock(int fd, int op) {
     return k;
 }
 
+/* `lockRaw`: the descriptor, or 0x80000000 or-ed with the errno. */
 LEAN_EXPORT lean_obj_res lean_posix_lock_raw(b_lean_obj_arg path, uint8_t block) {
     uint32_t r;
     int fd = open(lean_string_cstr(path), O_RDWR | O_CREAT | O_CLOEXEC, 0644);
@@ -47,13 +48,17 @@ LEAN_EXPORT lean_obj_res lean_posix_unlock(uint32_t fd) {
     return lean_io_result_mk_ok(lean_box(0));
 }
 
+/* `lockDirRaw`: the descriptor, or 0x80000000 or-ed with the errno. */
 LEAN_EXPORT lean_obj_res lean_posix_lock_dir(b_lean_obj_arg path) {
+    uint32_t r;
     int fd = open(lean_string_cstr(path), O_DIRECTORY | O_CLOEXEC);
-    if (fd >= 0 && lock(fd, LOCK_EX) != 0) {
+    if (fd < 0) r = 0x80000000u | (uint32_t)errno;
+    else if (lock(fd, LOCK_EX) == 0) r = (uint32_t)fd;
+    else {
+        r = 0x80000000u | (uint32_t)errno;
         close(fd);
-        fd = -1;
     }
-    return lean_io_result_mk_ok(lean_box_uint32((uint32_t)fd));
+    return lean_io_result_mk_ok(lean_box_uint32(r));
 }
 
 LEAN_EXPORT lean_obj_res lean_posix_link(b_lean_obj_arg from, b_lean_obj_arg to) {

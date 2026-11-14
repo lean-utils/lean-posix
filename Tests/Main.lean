@@ -39,6 +39,13 @@ def T.fd (t : T) (name : String) (r : Except UInt32 UInt32) : IO UInt32 := do
   | .ok d => t.check name true; return d
   | .error e => t.check name false s!"errno {e}"; return 0xffffffff
 
+/-- `openPty`'s master and slave; on an errno the check "openPty gives a pty"
+fails with it and 0xffffffff twice, which is no descriptor, comes back. -/
+def T.pty (t : T) : IO (UInt32 × UInt32) := do
+  match ← openPty with
+  | .ok p => return p
+  | .error e => t.check "openPty gives a pty" false s!"errno {e}"; return (0xffffffff, 0xffffffff)
+
 /-- Up to `n` events of the kqueue of `watchSession`, until `stop` is one. -/
 def eventsUntil (kq : UInt32) (stop : UInt32) : Nat → IO (List UInt32)
   | 0 => return []
@@ -158,8 +165,10 @@ def linesOf (fd : UInt32) (n : Nat) : IO String := do
   return text acc
 
 def pty (t : T) : IO Unit := do
-  let (m, s) ← openPty
-  t.check "openPty gives two descriptors" (m < 0x80000000 && s < 0x80000000)
+  let r ← openPty
+  t.check "openPty gives two descriptors" (match r with | .ok (m, s) => m < 0x80000000 && s < 0x80000000 | .error _ => false)
+    s!"{repr r}"
+  let (m, s) := r.toOption.getD (0xffffffff, 0xffffffff)
   t.check "the slave is a terminal" (← isatty s)
   -- A tty opened again through its descriptor, to write as a child would.
   let w ← IO.FS.Handle.mk s!"/dev/fd/{s}" .write
@@ -180,7 +189,7 @@ def pty (t : T) : IO Unit := do
   -- A child on a pty that its session controls: the size set before it starts, and
   -- again while it runs, which it hears as SIGWINCH (`tests winch`, which watches
   -- for it on a kqueue before it prints the first size, so none is missed).
-  let (m, s) ← openPty
+  let (m, s) ← t.pty
   let r ← trySpawn #["true"] #[] s s s (ctty := true)
   let refused := match r with | .error f => f == { stage := "TIOCSCTTY", errno := 1 } | .ok _ => false
   t.check "ctty outside a session of its own fails at TIOCSCTTY with EPERM" refused s!"{repr r}"
@@ -202,6 +211,16 @@ def pty (t : T) : IO Unit := do
   t.check "and the child exits" ((← waitpid pid) == 0)
   close s
   close m
+  -- With no descriptor left, in a child whose limit is 64: EMFILE at the master;
+  -- with one left, EMFILE at the slave, the master closed again.
+  let self := (← IO.appPath).toString
+  let out ← IO.Process.output { cmd := "/bin/sh", args := #["-c", "ulimit -S -n 64 && exec \"$0\" open-pty-emfile", self] }
+  t.check "openPty with no descriptor left fails with EMFILE, and with one left too, leaving it free"
+    (out.exitCode == 0 && out.stdout == "24 24 freed\n") s!"{out.exitCode} {out.stdout.quote} {out.stderr.quote}"
+  -- loginTty in a child, as it makes a new session.
+  let out ← IO.Process.output { cmd := self, args := #["login-tty"] }
+  t.check "loginTty fails with EBADF on no descriptor, ENOTTY on a pipe, and makes a pty the controlling terminal and stdio, closing the slave"
+    (out.exitCode == 0 && out.stdout == "9 25 ok true true true x\n") s!"{out.exitCode} {out.stdout.quote} {out.stderr.quote}"
 
 /-- A copy of this program in `dir`, run as `tests ctty-spawn`: what its `ctty`
 spawn said. -/
@@ -218,7 +237,7 @@ another protocol version. A copy of this program in a directory without the
 helper, or with one that speaks no protocol, fails its `ctty` spawn at
 `ctty helper`. -/
 def cttyHelper (t : T) (dir : System.FilePath) : IO Unit := do
-  let (m, s) ← openPty
+  let (m, s) ← t.pty
   let r ← trySpawn #[(dir / "missing").toString] #[] s s s (setsid := true) (ctty := true)
   let failed := match r with | .error f => f == { stage := "exec", errno := 2 } | .ok _ => false
   t.check "a ctty spawn whose exec fails says so, with its errno" failed s!"{repr r}"
@@ -255,7 +274,7 @@ Descriptors this process got from whoever started it do not count. A copy of
 the slave with close-on-exec cleared, as `dup2` makes, shows that the child
 reports what it inherits. -/
 def inherited (t : T) (dir : System.FilePath) : IO Unit := do
-  let (m, s) ← openPty
+  let (m, s) ← t.pty
   let k ← kqOpen
   let (pr, pw) ← Posix.pipe
   let d ← dupPrivate s
@@ -324,7 +343,7 @@ def kept (t : T) (dir : System.FilePath) : IO Unit := do
   | .ok fd => t.check "and free once the child exited" true; unlock fd
   | .error e => t.check "and free once the child exited" false s!"errno {e}"
   -- With ctty, through the helper.
-  let (m, s) ← openPty
+  let (m, s) ← t.pty
   let pid ← spawn #[(← IO.appPath).toString, "open-fds", toString limit] #[] s s s (setsid := true) (ctty := true)
     (keep := some #[pw])
   let line ← linesOf m 1
@@ -381,7 +400,7 @@ def records (t : T) (dir : System.FilePath) : IO Unit := do
   -- With ctty, through the same helper.
   let path := dir / "record-ctty"
   let .ok fd ← lockFile path false | t.check "lockFile takes the record's lock" false
-  let (m, s) ← openPty
+  let (m, s) ← t.pty
   let r ← trySpawn #["true"] #[] s s s (setsid := true) (ctty := true) (record := some fd)
   close s; close m
   unlock fd
@@ -604,8 +623,12 @@ def locks (t : T) (dir : System.FilePath) : IO Unit := do
   | .error e => t.check "lockFile with no directory gives ENOENT" (e == 2) s!"errno {e}"
   | .ok _ => t.check "lockFile with no directory gives ENOENT" false
   handed t dir
-  t.check "lockDir locks a directory" ((← lockDir dir.toString) != 0xffffffff)
-  t.check "lockDir of no directory fails" ((← lockDir (dir / "none").toString) == 0xffffffff)
+  discard <| t.fd "lockDir locks a directory" (← lockDir dir.toString)
+  let r ← lockDir (dir / "none").toString
+  t.check "lockDir of no directory fails with ENOENT" (r == .error 2) s!"{repr r}"
+  IO.FS.writeFile (dir / "plain") ""
+  let r ← lockDir (dir / "plain").toString
+  t.check "lockDir of a file fails with ENOTDIR" (r == .error 20) s!"{repr r}"
   lockDirSignal t dir
   IO.FS.writeFile (dir / "a") "a"
   t.check "link links a free name" ((← link (dir / "a").toString (dir / "b").toString) == 0)
@@ -1001,9 +1024,12 @@ def signals (t : T) : IO Unit := do
     (out.exitCode == 0 && out.stdout == "15 1 2\n") s!"{out.exitCode} {out.stdout.quote} {out.stderr.quote}"
 
 /-- The output on the pty's master of `tests ARG` run with the slave as its stdio,
-and how that process ended. -/
+and how that process ended; with no pty, its errno and exit 255, which every
+caller's check refuses. -/
 def onPty (arg : String) : IO (String × ExitOutcome) := do
-  let (m, s) ← openPty
+  let (m, s) ← match ← openPty with
+    | .ok p => pure p
+    | .error e => return (s!"openPty errno {e}", .exited 255)
   let self := (← IO.appPath).toString
   let code ← waitOutcome (← spawn #[self, arg] (stdin := s) (stdout := s))
   -- Read while the slave is open: its last close drops what the master holds. Not
@@ -1086,7 +1112,7 @@ def main (args : List String) : IO UInt32 := do
     | .ok _ => return 0
     | .error e => return if e < 255 then e else 255
   | ["lock-dir-hold", path] =>
-    if (← lockDir path) == 0xffffffff then return 1
+    if (← lockDir path) matches .error _ then return 1
     IO.println "held"
     (← IO.getStdout).flush
     discard <| (← IO.getStdin).getLine
@@ -1109,8 +1135,8 @@ def main (args : List String) : IO UInt32 := do
       stdout.flush
     stdout.putStrLn "ready"
     stdout.flush
-    let fd ← lockDir path
-    stdout.putStrLn (if fd == 0xffffffff then "gave up" else "locked")
+    let r ← lockDir path
+    stdout.putStrLn (match r with | .ok _ => "locked" | .error e => s!"gave up: errno {e}")
     stdout.flush
     return 0
   | ["path-eacces"] =>
@@ -1150,8 +1176,49 @@ def main (args : List String) : IO UInt32 := do
       let (m, _) ← kqWait kq false
       if m &&& 2 != 0 then say; return 0
     return 4
+  | ["open-pty-emfile"] =>
+    -- Every descriptor taken, in at most 100 dups under the limit of 64.
+    let mut taken : List UInt32 := []
+    for _ in [0:100] do
+      let d ← dupPrivate 0
+      if d ≥ 0x80000000 then break
+      taken := d :: taken
+    let none_ ← openPty
+    let some last := taken.head? | return 1
+    close last
+    let one ← openPty
+    let again ← dupPrivate 0
+    let say : Except UInt32 (UInt32 × UInt32) → String
+      | .ok _ => "ok"
+      | .error e => toString e
+    IO.println s!"{say none_} {say one} {if again < 0x80000000 then "freed" else "kept"}"
+    return 0
+  | ["login-tty"] =>
+    -- Reports on a copy of stdout, a pipe, which loginTty replaces.
+    let out ← dupPrivate 1
+    let say : Except UInt32 Unit → String
+      | .ok () => "ok"
+      | .error e => toString e
+    let bad ← loginTty 999
+    let (pr, pw) ← Posix.pipe
+    let pipe_ ← loginTty pw
+    close pr; close pw
+    let .ok (m, s) ← openPty | return 2
+    let r ← loginTty s
+    -- Closed once copied onto 0, 1 and 2, checked before anything could reuse it.
+    let closed := s > 2 && (← winSizeOf s) matches .error 9
+    let stdio ← [0, 1, 2].allM isatty
+    -- /dev/tty opens only for a process with a controlling terminal.
+    let owned ← (do discard <| IO.FS.Handle.mk "/dev/tty" .read; pure true) <|> pure false
+    IO.print "x"
+    (← IO.getStdout).flush
+    let got := text (← read m 8)
+    let h ← IO.FS.Handle.mk s!"/dev/fd/{out}" .write
+    h.putStr s!"{say bad} {say pipe_} {say r} {closed} {stdio} {owned} {got}\n"
+    h.flush
+    return 0
   | ["ctty-spawn"] =>
-    let (m, s) ← openPty
+    let .ok (m, s) ← openPty | IO.println "openPty failed"; return 0
     match ← trySpawn #["true"] #[] s s s (setsid := true) (ctty := true) with
     | .ok pid => discard <| waitpid pid; IO.println "ran"
     | .error f => IO.println s!"{f.stage} {f.errno}"

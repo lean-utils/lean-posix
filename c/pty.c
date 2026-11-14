@@ -21,24 +21,28 @@ static lean_object *pair(uint32_t a, uint32_t b) {
     return p;
 }
 
+/* `openPtyRaw`: the master and the slave, or 0x80000000 or-ed with the errno of
+ * the step that failed and 0, nothing left open. */
 LEAN_EXPORT lean_obj_res lean_posix_open_pty(void) {
     struct termios t = {0};
     cfmakeraw(&t);
     char name[128];
     int s = -1;
     int m = posix_openpt(O_RDWR | O_NOCTTY | O_CLOEXEC);
-    if (m >= 0 && (grantpt(m) != 0 || unlockpt(m) != 0 || ptsname_r(m, name, sizeof name) != 0 ||
-                   (s = open(name, O_RDWR | O_NOCTTY | O_CLOEXEC)) < 0 || tcsetattr(s, TCSAFLUSH, &t) != 0)) {
+    if (m < 0) return lean_io_result_mk_ok(pair(0x80000000u | (uint32_t)errno, 0));
+    if (grantpt(m) != 0 || unlockpt(m) != 0 || ptsname_r(m, name, sizeof name) != 0 ||
+        (s = open(name, O_RDWR | O_NOCTTY | O_CLOEXEC)) < 0 || tcsetattr(s, TCSAFLUSH, &t) != 0) {
+        uint32_t e = (uint32_t)errno;
         if (s >= 0) close(s);
         close(m);
-        m = -1;
-        s = -1;
+        return lean_io_result_mk_ok(pair(0x80000000u | e, 0));
     }
     return lean_io_result_mk_ok(pair((uint32_t)m, (uint32_t)s));
 }
 
+/* `loginTtyRaw`: 0, or 0x80000000 or-ed with the errno. */
 LEAN_EXPORT lean_obj_res lean_posix_login_tty(uint32_t fd) {
-    return lean_io_result_mk_ok(lean_box_uint32((uint32_t)login_tty((int)fd)));
+    return lean_io_result_mk_ok(lean_box_uint32(login_tty((int)fd) == 0 ? 0u : 0x80000000u | (uint32_t)errno));
 }
 
 LEAN_EXPORT lean_obj_res lean_posix_win_size(void) {

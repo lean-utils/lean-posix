@@ -9,11 +9,16 @@ the SDK's headers.
 
 namespace Posix
 
+/-- `lockFile`'s result, encoded: the descriptor, or 0x80000000 or-ed with the
+errno. A descriptor is a nonnegative `int`, so its high bit is clear. -/
+private def ofFdRaw (r : UInt32) : Except UInt32 UInt32 :=
+  if r &&& 0x80000000 == 0 then .ok r else .error (r &&& 0x7fffffff)
+
 /-- Opens `path` (created if missing, mode 0644), which no child inherits, and
 locks it: the descriptor, or the errno with the high bit set. Blocking (`block`
 nonzero), it waits past EINTR until no other holder is left. -/
 @[extern "lean_posix_lock_raw"]
-opaque lockRaw (path : @& String) (block : UInt8) : IO UInt32
+private opaque lockRaw (path : @& String) (block : UInt8) : IO UInt32
 
 /-- macOS's EWOULDBLOCK: another open file holds the lock. -/
 def lockHeld : UInt32 := 35
@@ -23,8 +28,7 @@ the errno, `lockHeld` when another holds it and `block` is false. The lock is he
 until `unlock` or the process's end, whichever comes first, as only this
 descriptor holds it. -/
 def lockFile (path : System.FilePath) (block : Bool) : IO (Except UInt32 UInt32) := do
-  let r ← lockRaw path.toString (if block then 1 else 0)
-  return if r &&& 0x80000000 == 0 then .ok r else .error (r &&& 0x7fffffff)
+  return ofFdRaw (← lockRaw path.toString (if block then 1 else 0))
 
 /-- What `lockHanded` gives when the descriptor is open on another file than the
 path names: above every errno. -/
@@ -48,16 +52,21 @@ def lockHanded (path : System.FilePath) (fd : UInt32) : IO (Except UInt32 UInt32
   let r ← lockHandedRaw path.toString fd
   return if r == 0 then .ok fd else .error r
 
+/-- `lockDir`'s result, encoded as `lockRaw`'s. -/
+@[extern "lean_posix_lock_dir"]
+private opaque lockDirRaw (path : @& String) : IO UInt32
+
 /-- Lets go of a lock `lockFile` took. -/
 @[extern "lean_posix_unlock"]
 opaque unlock (fd : UInt32) : IO Unit
 
 /-- An exclusive `flock` on the directory `path`, waited for past EINTR (a caught
 signal whose handler lacks SA_RESTART) until no other holder is left, and held
-until the process ends; no child inherits it. -1 (as a `UInt32`) when it cannot be
-had. -/
-@[extern "lean_posix_lock_dir"]
-opaque lockDir (path : @& String) : IO UInt32
+until the process ends; no child inherits it. Its descriptor, or the errno when it
+cannot be had: ENOENT (2) when `path` is not there, ENOTDIR (20) when it is no
+directory. -/
+def lockDir (path : @& String) : IO (Except UInt32 UInt32) :=
+  ofFdRaw <$> lockDirRaw path
 
 /-- A hard link `to` of `from`: 0, or the errno, EEXIST (17) when `to` is taken. -/
 @[extern "lean_posix_link"]
