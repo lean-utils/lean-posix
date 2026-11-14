@@ -1,6 +1,5 @@
 ## Next, in order
 
-gaqolj lean-posix: termCtl's numeric op as an inductive, signals apart from the screen's ops
 x3fn73 lean-posix: typed results for watch, openEvents and watchSession
 7gq47o lean-posix: typed results for openPty, loginTty, lockDir and the Lock raw declarations
 6wcjcq lean-posix: spawnRaw and processStartRaw private
