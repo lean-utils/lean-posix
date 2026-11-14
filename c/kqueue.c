@@ -33,8 +33,10 @@ static int next(int kq, struct kevent *e) {
 
 static int open_events(const char *path) { return open(path, O_EVTONLY | O_CLOEXEC); }
 
+/* `openEventsRaw`: the descriptor, or 0x80000000 or-ed with the errno. */
 LEAN_EXPORT lean_obj_res lean_posix_open_events(b_lean_obj_arg path) {
-    return lean_io_result_mk_ok(lean_box_uint32((uint32_t)open_events(lean_string_cstr(path))));
+    int fd = open_events(lean_string_cstr(path));
+    return lean_io_result_mk_ok(lean_box_uint32(fd < 0 ? 0x80000000u | (uint32_t)errno : (uint32_t)fd));
 }
 
 LEAN_EXPORT lean_obj_res lean_posix_watch_session(uint32_t pid, uint32_t fd32, uint32_t dir) {

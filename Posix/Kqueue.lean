@@ -24,17 +24,41 @@ constant from the SDK's headers.
 
 namespace Posix
 
-/-- A descriptor of `path` for its events only, which no child inherits; a large
-number when it cannot be opened. -/
+/-- A result of `openEvents` or `watch`, encoded: the descriptor, or 0x80000000
+or-ed with the errno. A descriptor is a nonnegative `int`, so its high bit is
+clear. -/
+private def ofFdRaw (r : UInt32) : Except UInt32 UInt32 :=
+  if r &&& 0x80000000 == 0 then .ok r else .error (r &&& 0x7fffffff)
+
 @[extern "lean_posix_open_events"]
-opaque openEvents (path : @& String) : IO UInt32
+private opaque openEventsRaw (path : @& String) : IO UInt32
+
+/-- A descriptor of `path` for its events only, which no child inherits, or the
+errno when it cannot be opened. -/
+def openEvents (path : @& String) : IO (Except UInt32 UInt32) :=
+  ofFdRaw <$> openEventsRaw path
+
+/-- What `watchSession` made: the kqueue, and whether `pid` had exited already. -/
+structure SessionWatch where
+  /-- The kqueue, which no child inherits; close it when done. -/
+  kq : UInt32
+  /-- `pid` had exited already (or no live process had that pid): its exit is not
+  watched, only `fd` and `dir` are, so `nextEvent` never reports it. -/
+  exited : Bool
+  deriving Repr, DecidableEq
+
+/-- `watchSession`'s result, encoded: the kqueue, its high bit set when `pid`'s
+exit could not be watched. -/
+@[extern "lean_posix_watch_session"]
+private opaque watchSessionRaw (pid fd dir : UInt32) : IO UInt32
 
 /-- A kqueue, which no child inherits, that reports `fd` readable, `pid`'s exit,
-and a write to the directory `dir` (from `openEvents`; none when that failed);
-`fd` is made non-blocking. With the high bit set, `pid` had exited already and
-only `fd` and `dir` are watched. -/
-@[extern "lean_posix_watch_session"]
-opaque watchSession (pid fd dir : UInt32) : IO UInt32
+and a write to the directory `dir` (a descriptor from `openEvents`; a number with
+the high bit set, such as 0xffffffff, for none); `fd` is made non-blocking. With
+`exited`, `pid` had exited already and only `fd` and `dir` are watched. -/
+def watchSession (pid fd dir : UInt32) : IO SessionWatch := do
+  let r ← watchSessionRaw pid fd dir
+  return { kq := r &&& 0x7fffffff, exited := r &&& 0x80000000 != 0 }
 
 /-- Blocks until the kqueue of `watchSession` has news: 0 the output is readable, 1
 the output closed with nothing left in it, 2 the process exited (or the kqueue
@@ -97,12 +121,15 @@ def nextSignal (kq : UInt32) : IO (Except UInt32 UInt32) := do
   let r ← nextSignalRaw kq
   return if r &&& ((1 : UInt64) <<< 63) == 0 then .ok r.toUInt32 else .error (r &&& 0xffffffff).toUInt32
 
-/-- Opens `path` for events only and watches it for writes, growth, deletion and
-renames, tagged with `tag` (0 or not: `kqWait` tells the two apart); the
-descriptor, or 0x80000000 or-ed with the errno when it cannot be opened or
-watched. Closing the descriptor ends the watch. -/
 @[extern "lean_posix_watch"]
-opaque watch (kq : UInt32) (path : @& String) (tag : UInt32) : IO UInt32
+private opaque watchRaw (kq : UInt32) (path : @& String) (tag : UInt32) : IO UInt32
+
+/-- Opens `path` for events only, which no child inherits, and watches it for
+writes, growth, deletion and renames, tagged with `tag` (0 or not: `kqWait` tells
+the two apart); the descriptor, or the errno when it cannot be opened or watched
+(the descriptor is then closed). Closing the descriptor ends the watch. -/
+def watch (kq : UInt32) (path : @& String) (tag : UInt32) : IO (Except UInt32 UInt32) :=
+  ofFdRaw <$> watchRaw kq path tag
 
 /-- The wait of `kqWait` and `kqWaitFor`: with `forever`, until something happens;
 otherwise for at most `ms` milliseconds from the call, an interrupted wait

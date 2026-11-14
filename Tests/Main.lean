@@ -32,6 +32,13 @@ instance [BEq ε] [BEq α] : BEq (Except ε α) where
     | .error a, .error b => a == b
     | _, _ => false
 
+/-- The descriptor in `r`, checked as `name`; on an errno the check fails with it
+and 0xffffffff, which is no descriptor, comes back. -/
+def T.fd (t : T) (name : String) (r : Except UInt32 UInt32) : IO UInt32 := do
+  match r with
+  | .ok d => t.check name true; return d
+  | .error e => t.check name false s!"errno {e}"; return 0xffffffff
+
 /-- Up to `n` events of the kqueue of `watchSession`, until `stop` is one. -/
 def eventsUntil (kq : UInt32) (stop : UInt32) : Nat → IO (List UInt32)
   | 0 => return []
@@ -610,10 +617,12 @@ def kq (t : T) (dir : System.FilePath) : IO Unit := do
   let out ← handleFd child.stdout
   let wakes := dir / "wakes"
   IO.FS.createDirAll wakes
-  let d ← openEvents wakes.toString
-  t.check "openEvents opens a directory" (d < 0x80000000)
-  let k ← watchSession child.pid out d
-  t.check "watchSession watches a live process" (k &&& 0x80000000 == 0)
+  let d ← t.fd "openEvents opens a directory" (← openEvents wakes.toString)
+  let r ← openEvents (dir / "none").toString
+  t.check "openEvents of no path gives ENOENT" (r == .error 2) s!"{r}"
+  let w ← watchSession child.pid out d
+  t.check "watchSession watches a live process" !w.exited
+  let k := w.kq
   IO.FS.writeFile (wakes / "1") ""
   t.check "nextEvent: the directory was written to" ((← nextEvent k) == 3)
   let (stdin, child) ← child.takeStdin
@@ -634,8 +643,9 @@ def kq (t : T) (dir : System.FilePath) : IO Unit := do
   let (outR, outW) ← Posix.pipe
   let pid ← spawn #["cat"] (stdin := inR) (stdout := outW)
   close inR
-  let k3 ← watchSession pid outR 0xffffffff
-  t.check "watchSession watches a live cat" (k3 &&& 0x80000000 == 0)
+  let w3 ← watchSession pid outR 0xffffffff
+  t.check "watchSession watches a live cat" !w3.exited
+  let k3 := w3.kq
   close inW
   t.check "nextEvent: the exit comes while the output is still open" ((← nextEvent k3) == 2)
   close outW
@@ -643,10 +653,10 @@ def kq (t : T) (dir : System.FilePath) : IO Unit := do
   discard (waitpid pid)
   close k3
   close outR
-  let k2 ← watchSession child.pid out 0xffffffff
-  t.check "watchSession of an exited process sets the high bit" (k2 &&& 0x80000000 != 0)
+  let w2 ← watchSession child.pid out 0xffffffff
+  t.check "watchSession of an exited process says it exited" w2.exited
   close k
-  close (k2 &&& 0x7fffffff)
+  close w2.kq
   close d
 
 /-- A `cat` that lives until it is killed: its stdin stays open. -/
@@ -701,9 +711,8 @@ def kqView (t : T) (dir : System.FilePath) : IO Unit := do
   IO.FS.writeFile file ""
   let other := dir / "other"
   IO.FS.writeFile other ""
-  let fd ← watch k file.toString 0
-  t.check "watch watches a file" (fd &&& 0x80000000 == 0)
-  let fd2 ← watch k other.toString 1
+  let fd ← t.fd "watch watches a file" (← watch k file.toString 0)
+  let fd2 ← t.fd "watch watches a file with another tag" (← watch k other.toString 1)
   let (none_, _) ← kqWait k true
   t.check "kqWait with poll and nothing new" (none_ == 0) s!"{none_}"
   -- A wait with a timeout and nothing to report returns 0 once the time has passed.
@@ -733,10 +742,14 @@ def kqView (t : T) (dir : System.FilePath) : IO Unit := do
     s!"{m} {changed} {exited}"
   discard ca.wait
   let r ← watch k (dir / "none").toString 0
-  t.check "watch of no file gives ENOENT" (r == 0x80000000 ||| 2) s!"{r}"
+  t.check "watch of no file gives ENOENT" (r == .error 2) s!"{r}"
   close fd
   close fd2
   close k
+  -- A file that opens, on no kqueue (-1, which no descriptor reuses): the watch fails
+  -- with kevent's errno, and the file's descriptor is closed.
+  let r ← watch 0xffffffff file.toString 0
+  t.check "watch on no kqueue gives EBADF" (r == .error 9) s!"{r}"
 
 def starts (t : T) : IO Unit := do
   let me ← IO.Process.getPID

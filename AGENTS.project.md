@@ -90,7 +90,8 @@ Modules, each under `Posix/`, all in `namespace Posix`:
   but internal to `lockFile`. Its C is `c/lock.c`, with `struct stat` and
   the constants from the SDK's headers.
 - `Kqueue.lean` (imports `Fd`): four kinds of waiting. A process and its
-  output pipe and a directory (`openEvents`, `watchSession`, `nextEvent`,
+  output pipe and a directory (`openEvents`, `watchSession` and its
+  `SessionWatch`, `nextEvent`,
   `unwatchRead`); a full-screen program's stdin, SIGWINCH, files and process
   exits (`kqOpen`, `kqSetup`, `watch`, `watchExit`, `unwatchExit`, `kqWait`,
   `kqWaitFor`); the exits of processes that need not be children
