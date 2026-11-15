@@ -1,5 +1,7 @@
 ## Next, in order
 
+2w2jrq lean-posix: `trySpawn` with a working directory for the child
+
 ## Proposed
 
 2kfkur lean-posix: note for 53zc6j: trySpawn's fork kills children before exec in a multithreaded Lean process (tuvst2 result)
@@ -12,6 +14,5 @@ pms2lm lean-posix: a ctty spawn near ARG_MAX fails at the helper where the progr
 4cxhy4 lean-posix: killSession can signal a process that took a member's pid between its second getsid and its kill: accept the window or find a fix
 atkubz lean-posix: test the record barrier with the helper held before it publishes
 tzxwsb lean-posix: watchSession's dir as an Option
-2w2jrq lean-posix: `trySpawn` with a working directory for the child
 
 ## Needs a decision
