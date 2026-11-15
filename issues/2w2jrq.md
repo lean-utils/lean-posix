@@ -1,2 +1,3 @@
 lean-posix: `trySpawn` with a working directory for the child
 Seen by Fable 5.2's review of rr2's queue (2026-11-15): lean-posix's spawn has no working-directory option (Posix/Spawn.lean:190-191), so rr2 still starts children that need one through Lean's own spawn (rr2's Rr2/Agent.lean:160-162, Rr2/Later.lean:237, Rr2/Guarantees/Check.lean:29), which lets them inherit descriptors. macOS has posix_spawn_file_actions_addchdir_np; a chdir file action would let rr2 start every child through lean-posix.
+Analysis asked by the user 2026-11-15 (sol, round 20261115-142111-2a29): high leverage for rr2. With it, rr2 can start recorded children with a working directory (rr2's u6th4o, part of gs3cm5). Recommended: lean-posix's Next. It does not fix either rr2 problem alone.
