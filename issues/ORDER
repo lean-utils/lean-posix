@@ -13,5 +13,6 @@ pms2lm lean-posix: a ctty spawn near ARG_MAX fails at the helper where the progr
 atkubz lean-posix: test the record barrier with the helper held before it publishes
 tzxwsb lean-posix: watchSession's dir as an Option
 xk4ozb lean-posix: `keep` fails with EBADF when the caller was started with its 0 closed
+u7ijrz lean-posix: signal a process by its audit token, so a kill cannot reach a process that took a reused pid (probe first)
 
 ## Needs a decision
