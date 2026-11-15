@@ -71,7 +71,8 @@ Modules, each under `Posix/`, all in `namespace Posix`:
   `candidates`, the PATH lookup; optionally `POSIX_SPAWN_SETSID`; with `ctty`,
   through the helper below, as with `record` (the child's pid, session and
   start written by the helper before the exec); with `keep`, the child gets the descriptors named
-  and no other, by `POSIX_SPAWN_CLOEXEC_DEFAULT`; `SpawnFailure`, `inherit`, `devNull`,
+  and no other, by `POSIX_SPAWN_CLOEXEC_DEFAULT`; with `cwd`, it starts in that
+  directory, opened by the parent first, a failure the stage `chdir`; `SpawnFailure`, `inherit`, `devNull`,
   `cttyHelperName`), `pipe`, `waitpid`, `waitOutcome` (`ExitOutcome`: an exit
   code or a signal, decoded by `ExitOutcome.ofStatus` with theorems),
   `writeAll`. The raw encoding (`spawnRaw`) is private. One

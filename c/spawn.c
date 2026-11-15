@@ -2,6 +2,7 @@
  * The bindings of Posix/Spawn.lean, whose doc comments are the contract:
  * every constant and wait-status macro comes from the SDK's headers.
  */
+#include <Availability.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <signal.h>
@@ -76,8 +77,21 @@ enum {
     STAGE_DUP2 = 2,
     STAGE_PIPE = 4,
     STAGE_RESULT = 6,
-    STAGE_HELPER = 8
+    STAGE_HELPER = 8,
+    STAGE_CHDIR = 10
 };
+
+/* The child's working directory, by a descriptor of it: the POSIX.1-2024 name
+   where the deployment target has it (macOS 26), the _np one, which macOS 26
+   deprecates, below. The SDK's availability attributes, every warning an
+   error, refuse a target that has neither (below macOS 10.15). */
+static int add_fchdir(posix_spawn_file_actions_t *fa, int fd) {
+#if __MAC_OS_X_VERSION_MIN_REQUIRED >= 260000
+    return posix_spawn_file_actions_addfchdir(fa, fd);
+#else
+    return posix_spawn_file_actions_addfchdir_np(fa, fd);
+#endif
+}
 
 /* The ctty helper's protocol, version 2, which helper/ctty.c speaks too: its
    first argument is the marker, and the first 8 bytes it writes to the result
@@ -184,11 +198,16 @@ static uint64_t spawn_ctty(const char *helper, posix_spawn_file_actions_t *fa, p
 /* `spawnRaw` of Posix/Spawn.lean, with the ctty helper's path. With `only`,
    the child gets its 0, 1 and 2 and the descriptors of `keep`, no other
    (POSIX_SPAWN_CLOEXEC_DEFAULT, posix_spawn_file_actions_addinherit_np); the
-   parent's own are left as they are, so no copy is made. */
+   parent's own are left as they are, so no copy is made. With `hasCwd`, the
+   child (or the helper, which executes the program there) starts in the
+   directory `cwd`, which the parent opens first (O_SEARCH), so that a
+   directory it cannot enter fails here, at STAGE_CHDIR with its own errno,
+   rather than as the exec's along PATH. */
 LEAN_EXPORT lean_obj_res lean_posix_spawn(b_lean_obj_arg paths, b_lean_obj_arg argv, b_lean_obj_arg envs,
                                           uint32_t in, uint32_t out, uint32_t err, uint8_t setsid_,
                                           uint8_t ctty, uint8_t only, b_lean_obj_arg keep,
-                                          uint32_t record, b_lean_obj_arg helper) {
+                                          uint32_t record, b_lean_obj_arg helper, uint8_t hasCwd,
+                                          b_lean_obj_arg cwd) {
     extern char **environ;
     size_t nc = lean_array_size(paths), na = lean_array_size(argv), ne = lean_array_size(envs), nv = 0;
     while (environ[nv]) nv++;
@@ -221,7 +240,7 @@ LEAN_EXPORT lean_obj_res lean_posix_spawn(b_lean_obj_arg paths, b_lean_obj_arg a
 
     int fds[3] = {(int)in, (int)out, (int)err};
     size_t nk = only ? lean_array_size(keep) : 0;
-    int nul = -1, p[2] = {-1, -1}, faInit = 0;
+    int nul = -1, dir = -1, p[2] = {-1, -1}, faInit = 0;
     posix_spawn_file_actions_t fa;
     uint64_t res = 0;
     /* A source or a kept descriptor that is not open is refused before
@@ -233,6 +252,14 @@ LEAN_EXPORT lean_obj_res lean_posix_spawn(b_lean_obj_arg paths, b_lean_obj_arg a
     if (!res && record != 0 && fcntl((int)record, F_GETFD) < 0) res = failed(STAGE_DUP2, errno);
     /* Through the helper: for a controlling terminal, or the identity record. */
     int helped = ctty || record != 0;
+    if (!res && hasCwd) {
+        /* Above 2, so that a 0, 1 or 2 the parent has closed stays closed in
+           the child; close-on-exec, so that neither the helper nor the program
+           keeps it. */
+        dir = open(lean_string_cstr(cwd), O_SEARCH | O_CLOEXEC);
+        if (dir >= 0) dir = above2(dir);
+        if (dir < 0) res = failed(STAGE_CHDIR, errno);
+    }
     if (!res && (fds[0] == -2 || fds[1] == -2 || fds[2] == -2)) {
         nul = open("/dev/null", O_RDWR | O_CLOEXEC);
         if (nul >= 0) nul = above2(nul);
@@ -255,6 +282,11 @@ LEAN_EXPORT lean_obj_res lean_posix_spawn(b_lean_obj_arg paths, b_lean_obj_arg a
         int r = posix_spawn_file_actions_init(&fa);
         if (r != 0) res = failed(STAGE_DUP2, r);
         else faInit = 1;
+        /* First, before any action that could take the directory's number. */
+        if (!res && dir >= 0) {
+            r = add_fchdir(&fa, dir);
+            if (r != 0) res = failed(STAGE_CHDIR, r);
+        }
         for (int i = 0; i < 3 && !res; i++) {
             /* Every source is above 2 (trySpawn refuses 0, 1 and 2; /dev/null
                was moved), so no dup2 here overwrites a later one's source. */
@@ -330,6 +362,7 @@ LEAN_EXPORT lean_obj_res lean_posix_spawn(b_lean_obj_arg paths, b_lean_obj_arg a
     if (atInit) posix_spawnattr_destroy(&at);
     if (faInit) posix_spawn_file_actions_destroy(&fa);
     if (nul >= 0) close(nul);
+    if (dir >= 0) close(dir);
     free(c);
     free(v);
     free(e);

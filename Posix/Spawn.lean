@@ -50,6 +50,14 @@ then the child has its 0, 1 and 2 and those only (`POSIX_SPAWN_CLOEXEC_DEFAULT`,
 open across the child's exec, while the parent's stays as it is, close-on-exec
 included, so no copy is made and none is left behind on a failure.
 
+With `cwd`, the child starts in that directory. The parent opens it first
+(`O_SEARCH`) and the spawn changes the child's directory by that descriptor
+(`posix_spawn_file_actions_addfchdir`, its `_np` name on a deployment target
+below macOS 26), so a directory that is missing, no directory or not searchable
+fails the spawn at `chdir` with its own errno and starts nothing, where a
+`posix_spawn` child's failed `chdir` would come back as the exec's errno along
+PATH (ENOTDIR passed by for the next path, and said as ENOENT).
+
 All of it is C in `c/spawn.c`, which takes every constant and the wait-status
 macros from the SDK's headers.
 -/
@@ -66,7 +74,8 @@ initialize spawnLock : Std.Mutex Unit ← Std.Mutex.new ()
 
 @[extern "lean_posix_spawn"]
 private opaque spawnC (paths argv env : @& Array String) (stdin stdout stderr : UInt32) (setsid ctty : Bool)
-  (only : Bool) (keep : @& Array UInt32) (record : UInt32) (helper : @& String) : IO UInt64
+  (only : Bool) (keep : @& Array UInt32) (record : UInt32) (helper : @& String) (hasCwd : Bool)
+  (cwd : @& String) : IO UInt64
 
 /-- The name of the ctty helper's executable, which `trySpawn` looks for in the
 directory of `IO.appPath`. -/
@@ -88,7 +97,8 @@ get. Each of
 or `inherit` or `devNull`. The pid; or, with the high bit set, what failed in bits
 32 to 39 (0 the exec, 1 opening `/dev/null`, 2 `dup2`, 3 `setsid`, 4 `pipe`, 6 a
 result pipe that failed or gave a record cut short, the child then killed, 7
-`ioctl(TIOCSCTTY)`, 8 the ctty helper, 9 the identity record) and its errno in
+`ioctl(TIOCSCTTY)`, 8 the ctty helper, 9 the identity record, 10 opening `cwd` or
+adding the change to it) and its errno in
 the low 32 bits; 3 only with `ctty`, since a spawn without it makes the session with
 `POSIX_SPAWN_SETSID`, whose failure comes back as the exec's. A source
 descriptor that is not open is refused at `dup2` before anything is made, so no
@@ -101,11 +111,13 @@ sure of (`trySpawn` throws otherwise). With `keep` some descriptors, each above
 (`trySpawn` throws otherwise), and open (one that is not is refused at `dup2`
 like a source), the child has
 its 0, 1 and 2 and those only; `none` leaves it every descriptor the parent has
-without close-on-exec. -/
+without close-on-exec. With `cwd`, the child (or the helper) starts in that
+directory, opened by the parent first. -/
 private def spawnRaw (paths argv env : @& Array String) (stdin stdout stderr : UInt32) (setsid ctty : Bool)
-    (keep : Option (Array UInt32) := none) (record : Option UInt32 := none) : IO UInt64 := do
+    (keep : Option (Array UInt32) := none) (record : Option UInt32 := none)
+    (cwd : Option System.FilePath := none) : IO UInt64 := do
   spawnC paths argv env stdin stdout stderr setsid ctty keep.isSome (keep.getD #[]) (record.getD 0)
-    (← if ctty || record.isSome then cttyHelperPath else pure "")
+    (← if ctty || record.isSome then cttyHelperPath else pure "") cwd.isSome ((cwd.map (·.toString)).getD "")
 
 /-- The paths `execvp` would try for `name`, from `path`, the value of PATH. -/
 def candidates (name : String) (path : Option String) : Array String :=
@@ -119,7 +131,9 @@ structure SpawnFailure where
   /-- `exec` when the program could not be executed, or `posix_spawn` failed
   for it (macOS returns both as one errno); otherwise the step of the setup
   before it that failed: `open /dev/null`, `dup2`, `setsid`, `TIOCSCTTY`,
-  `pipe`, `the result pipe` for a record cut short, `record` when the identity
+  `pipe`, `chdir` when the working directory `cwd` could not be opened (ENOENT,
+  ENOTDIR, EACCES without search permission), `the result pipe` for a record
+  cut short, `record` when the identity
   record of a `record` spawn could not be obtained, written, synced or closed (the
   program then not run), or `ctty helper` when the helper of a `ctty` or `record`
   spawn could not be started (the errno of its `posix_spawn`, ENOENT when it is
@@ -139,6 +153,7 @@ def SpawnFailure.ofStage : UInt32 → String
   | 7 => "TIOCSCTTY"
   | 8 => "ctty helper"
   | 9 => "record"
+  | 10 => "chdir"
   | _ => "the result pipe"
 
 /-- Starts `argv` (its first word the program, looked up on PATH as `execvp` does
@@ -186,9 +201,23 @@ written: a process that takes that lock on the file once the caller has let go
 of it (closed its descriptor, or died) finds the whole line there when the
 program ran; else nothing, or the start of a line, without its newline, that a
 failed or killed write left: only a line that ends in its newline is a record. Throws, starting nothing, when `fd` is 0, 1 or 2, not below 2^31, a
-stream's source or kept. -/
+stream's source or kept.
+
+With `cwd := some dir`, the child starts in `dir` (with `ctty` or `record`, the
+helper does, and executes the program there); the caller's own directory is
+left as it is. The parent opens `dir` before anything else is made: when that
+fails (ENOENT, ENOTDIR, EACCES), the spawn fails at `chdir` with its errno and
+starts nothing. The child changes to the directory so opened, even if `dir` is
+renamed or replaced meanwhile; should that change still fail in the child
+(the directory's permissions changed in between, say), the failure comes back
+as the exec's, or with `ctty` or `record` as the helper's (`ctty helper`),
+since it is the helper's start that fails then. A program path that holds a `/` but does not start with
+one, and a relative entry of PATH (an empty one is `.`), are looked up from
+`dir`, as Lean's `IO.Process.spawn` with `cwd` does; PATH itself is the
+caller's. With `cwd := none`, the child starts in the caller's directory. -/
 def trySpawn (argv : Array String) (env : Array String := #[]) (stdin stdout stderr : UInt32 := inherit)
-    (setsid ctty := false) (keep : Option (Array UInt32) := none) (record : Option UInt32 := none) :
+    (setsid ctty := false) (keep : Option (Array UInt32) := none) (record : Option UInt32 := none)
+    (cwd : Option System.FilePath := none) :
     IO (Except SpawnFailure UInt32) := do
   for fd in [stdin, stdout, stderr] do
     unless fd == inherit || fd == devNull || fd > 2 do
@@ -200,16 +229,17 @@ def trySpawn (argv : Array String) (env : Array String := #[]) (stdin stdout std
     unless fd > 2 && fd < 0x80000000 && ![stdin, stdout, stderr].contains fd && !(keep.getD #[]).contains fd do
       throw (IO.userError s!"Posix.spawn: descriptor {fd} cannot take the record: it is one of the child's 0, 1 and 2, a stream's source, kept, or no descriptor")
   let paths := candidates (argv[0]?.getD "") (← IO.getEnv "PATH")
-  let r ← spawnLock.atomically do spawnRaw paths argv env stdin stdout stderr setsid ctty keep record
+  let r ← spawnLock.atomically do spawnRaw paths argv env stdin stdout stderr setsid ctty keep record cwd
   if r >>> 63 == 0 then return .ok r.toUInt32
   return .error { stage := SpawnFailure.ofStage ((r >>> 32) &&& 0xff).toUInt32, errno := r.toUInt32 }
 
 /-- `trySpawn`, throwing why no program runs: `cannot execute NAME: REASON`, or
 `cannot start NAME: STAGE: REASON` for a failure of the setup before the exec. -/
 def spawn (argv : Array String) (env : Array String := #[]) (stdin stdout stderr : UInt32 := inherit)
-    (setsid ctty := false) (keep : Option (Array UInt32) := none) (record : Option UInt32 := none) :
+    (setsid ctty := false) (keep : Option (Array UInt32) := none) (record : Option UInt32 := none)
+    (cwd : Option System.FilePath := none) :
     IO UInt32 := do
-  match ← trySpawn argv env stdin stdout stderr setsid ctty keep record with
+  match ← trySpawn argv env stdin stdout stderr setsid ctty keep record cwd with
   | .ok pid => return pid
   | .error f =>
     let name := argv[0]?.getD ""

@@ -918,6 +918,101 @@ def spawned (argv : Array String) (env : Array String := #[]) (stdin := inherit)
     let out := text (← readAll r)
     return .ok (out, ← waitpid pid)
 
+/-- `trySpawn argv` with `cwd` and stdout on a pipe, maybe with `record` or
+`keep`: what it printed and its status. -/
+def spawnedIn (argv : Array String) (cwd : Option System.FilePath) (record : Option UInt32 := none)
+    (keep : Option (Array UInt32) := none) : IO (Except SpawnFailure (String × UInt32)) := do
+  let (r, w) ← Posix.pipe
+  let res ← trySpawn argv #[] inherit w inherit (record := record) (keep := keep) (cwd := cwd)
+  close w
+  match res with
+  | .error f => close r; return .error f
+  | .ok pid =>
+    let out := text (← readAll r)
+    return .ok (out, ← waitpid pid)
+
+/-- `cwd`: the child starts in the directory given, directly and through the
+helper, a relative program path looked up from there; the caller's directory
+without it, and the caller's own unchanged; a directory that cannot be entered
+fails the spawn at `chdir` with its errno and runs nothing; the child holds no
+descriptor of the directory, and its 0 stays closed when the caller's is; the
+caller keeps none either. -/
+def spawnCwd (t : T) (dir : System.FilePath) : IO Unit := do
+  let wd := dir / "wd"
+  IO.FS.createDirAll wd
+  let real ← IO.FS.realPath wd
+  let here ← IO.FS.realPath (← IO.currentDir)
+  let r ← spawnedIn #["/bin/pwd", "-P"] (some wd)
+  t.check "cwd: the child runs in the directory given" (r == .ok (s!"{real}\n", 0)) s!"{repr r} want {real}"
+  let r ← spawnedIn #["/bin/pwd", "-P"] none
+  t.check "without cwd, the child runs in the caller's directory" (r == .ok (s!"{here}\n", 0)) s!"{repr r} want {here}"
+  let after ← IO.FS.realPath (← IO.currentDir)
+  t.check "and the caller's directory is left as it is" (after == here) s!"{after}"
+  IO.FS.writeFile (wd / "lean-posix-here") "#!/bin/sh\necho here\n"
+  discard <| IO.Process.output { cmd := "chmod", args := #["+x", (wd / "lean-posix-here").toString] }
+  let r ← spawnedIn #["./lean-posix-here"] (some wd)
+  t.check "a relative program path is looked up from cwd" (r == .ok ("here\n", 0)) s!"{repr r}"
+  -- Through the helper: a record spawn starts the helper in cwd, which executes the program there.
+  let .ok fd ← lockFile (dir / "record-cwd") false | t.check "lockFile takes the record's lock" false
+  let r ← spawnedIn #["/bin/pwd", "-P"] (some wd) (record := some fd)
+  unlock fd
+  t.check "cwd with record: the program runs in the directory given" (r == .ok (s!"{real}\n", 0)) s!"{repr r}"
+  -- What cannot be entered: no program runs, the spawn fails at chdir with the errno.
+  let ran := dir / "cwd-ran"
+  let file := dir / "cwd-file"
+  IO.FS.writeFile file ""
+  let closed := dir / "cwd-closed"
+  IO.FS.createDirAll closed
+  discard <| IO.Process.output { cmd := "chmod", args := #["600", closed.toString] }
+  for (name, at_, errno) in [("missing", dir / "cwd-missing", (2 : UInt32)), ("a file", file, 20),
+      ("without search permission", closed, 13)] do
+    let r ← trySpawn #["/usr/bin/touch", ran.toString] (cwd := some at_)
+    t.check s!"a cwd {name} fails the spawn at chdir with its errno, and runs nothing"
+      (r == .error { stage := "chdir", errno } && !(← ran.pathExists)) s!"{repr r}"
+  discard <| IO.Process.output { cmd := "chmod", args := #["700", closed.toString] }
+  let r ← trySpawn #[(dir / "missing").toString] (cwd := some (dir / "cwd-missing"))
+  t.check "with a cwd missing and a program missing, chdir is said" (r == .error { stage := "chdir", errno := 2 }) s!"{repr r}"
+  match ← (spawn #["true"] (cwd := some (dir / "cwd-missing"))).toBaseIO with
+  | .error e => t.check "spawn throws why: chdir" (contains (toString e) "chdir: No such file or directory") (toString e)
+  | .ok _ => t.check "spawn throws why: chdir" false
+  -- With the caller's 0 closed: the child's 0 stays closed, and it runs in the directory.
+  let out ← IO.Process.output { cmd := (← IO.appPath).toString, args := #["cwd-closed-stdin", wd.toString] }
+  let lines := out.stdout.splitOn "\n"
+  t.check "cwd with the caller's 0 closed: the child's 0 stays closed, with keep too, and it runs in the directory"
+    (out.exitCode == 0 && match lines with
+      | [zero, pwd, ""] => zero == "0 closed" && pwd == real.toString
+      | _ => false) s!"{out.exitCode} {out.stdout.quote} {out.stderr.quote}"
+  -- No descriptor of the directory is left in the caller, whether the spawn ran or failed after it.
+  -- The spawn opens no other descriptor, so a leaked one would hold the lowest free number.
+  let lowest : IO (UInt32 × UInt32) := do
+    let (a, b) ← Posix.pipe
+    close a; close b
+    return (a, b)
+  let before ← lowest
+  let r ← trySpawn #[(dir / "missing").toString] (cwd := some wd)
+  let afterFailed ← lowest
+  let r2 ← trySpawn #["true"] (cwd := some wd)
+  let afterRan ← lowest
+  if let .ok pid := r2 then discard <| waitpid pid
+  t.check "cwd: the caller keeps no descriptor of the directory, after a spawn that failed and one that ran"
+    (r == .error { stage := "exec", errno := 2 } && r2 matches .ok _ && afterFailed == before && afterRan == before)
+    s!"{repr r} {repr r2}; before {before}, after {afterFailed} {afterRan}"
+  -- The directory's descriptor reaches neither the program nor, with keep, past the kept ones.
+  let limit := 64
+  let line (r : Except SpawnFailure (String × UInt32)) : List Nat :=
+    match r with
+    | .ok (out, 0) => (out.trimAscii.toString.splitOn " ").filterMap String.toNat?
+    | _ => []
+  let app := (← IO.appPath).toString
+  let without := line (← spawnedIn #[app, "open-fds", toString limit] none)
+  let with_ := line (← spawnedIn #[app, "open-fds", toString limit] (some wd))
+  t.check "cwd: the child holds no descriptor of the directory" (with_ == without && with_.contains 1)
+    s!"with cwd {with_}, without {without}"
+  let without := line (← spawnedIn #[app, "open-fds", toString limit] none (keep := some #[]))
+  let with_ := line (← spawnedIn #[app, "open-fds", toString limit] (some wd) (keep := some #[]))
+  t.check "cwd with keep: the same descriptors as without cwd" (with_ == without && with_.contains 1)
+    s!"with cwd {with_}, without {without}"
+
 def spawns (t : T) (dir : System.FilePath) : IO Unit := do
   let r ← spawned #["echo", "hi"]
   t.check "spawn runs a program found on PATH, its stdout on a pipe" (r == .ok ("hi\n", 0)) s!"{repr r}"
@@ -1237,6 +1332,19 @@ def main (args : List String) : IO UInt32 := do
     | .error f => IO.println s!"{f.stage} {f.errno}"
     close s; close m
     return 0
+  | ["cwd-closed-stdin", dir] =>
+    -- Its 0 closed here, just before the spawns (one closed by whoever starts
+    -- this program is taken by the runtime as it starts): the spawn's
+    -- descriptor of `dir` takes no number the child's own 0 would show, with
+    -- `keep` (which inherits an open 0) too. The child is a shell, which opens
+    -- nothing at 0 as it starts.
+    close 0
+    let pid ← spawn #["/bin/sh", "-c", "if (: 9<&0) 2>/dev/null; then echo 0 open; else echo 0 closed; fi"]
+      (keep := some #[]) (cwd := some dir)
+    discard <| waitpid pid
+    let pid ← spawn #["/bin/pwd", "-P"] (cwd := some dir)
+    discard <| waitpid pid
+    return 0
   | ["open-fds", limit] =>
     -- An ioctl on each number, which opens nothing: EBADF (9) when it is closed.
     let open_ ← (List.range (limit.toNat?.getD 0)).filterM fun fd => do
@@ -1320,6 +1428,7 @@ def main (args : List String) : IO UInt32 := do
     processes t
     signals t
     spawns t dir
+    spawnCwd t dir
     term t
   finally
     IO.FS.removeDirAll dir
