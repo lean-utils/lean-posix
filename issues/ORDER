@@ -14,5 +14,6 @@ atkubz lean-posix: test the record barrier with the helper held before it publis
 tzxwsb lean-posix: watchSession's dir as an Option
 xk4ozb lean-posix: `keep` fails with EBADF when the caller was started with its 0 closed
 u7ijrz lean-posix: signal a process by its audit token, so a kill cannot reach a process that took a reused pid (probe first)
+ugxmnw lean-posix: move to the toolchain leanprover/lean4:nightly-2026-11-19, shared by every Lean repository
 
 ## Needs a decision
