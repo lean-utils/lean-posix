@@ -1,5 +1,0 @@
-lean-posix: move to the toolchain leanprover/lean4:nightly-2026-11-19, shared by every Lean repository
-
-Relayed on 2026-11-21 by the gta5-on-macos-aarch64 session as the user's decision of that day: every Lean repository moves to one toolchain, `leanprover/lean4:nightly-2026-11-19`, so that the other toolchains in ~/.elan/toolchains (v4.34.0, nightly-2026-10-25, -11-14, -11-17, about 12 GB) can be removed once all have moved (not removed by this item). lean-posix pins `leanprover/lean4-nightly:nightly-2026-10-25`. Decided by the user 2026-11-21 in the lean-posix session: approved.
-
-Work: set `lean-toolchain`; no Lake dependencies to update; fix what the new nightly breaks (c/ sources built with the toolchain's clang and the SDK, `lean.h` changes, deprecations); update the toolchain line in `AGENTS.project.md`. Consumers (rr, rr2, lean-tui, ffprogress) build lean-posix with their own toolchain, so a consumer still on an older nightly may fail on lean-posix's new code: name in the report which consumers are already on nightly-2026-11-19. Check: `lake build`, `lake test`.
