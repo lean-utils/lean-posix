@@ -445,10 +445,16 @@ def records (t : T) (dir : System.FilePath) : IO Unit := do
   close pr; close pw
 
 /-- The exit status of `tests lock-handed PATH FD` with `fd`, and `open` (a shell
-redirection) before it: 0 once it took over the lock, else the errno or 255. -/
+redirection) before it: 0 once it took over the lock, else the errno or 255, or
+1000 plus the signal that ended it. Started by `spawn` without `keep`, so the
+child gets every descriptor this process has open without close-on-exec, as an
+exec of this process would; a child of Lean's `IO.Process.spawn` inherits no
+descriptor beyond 0, 1 and 2 on this toolchain (`Posix/Spawn.lean`'s module doc). -/
 def handedIn (path : System.FilePath) (fd : UInt32) (open_ : String := "") : IO UInt32 := do
-  let child ← IO.Process.spawn { cmd := "/bin/sh", args := #["-c", s!"exec \"$0\" lock-handed \"$1\" {fd} {open_}", (← IO.appPath).toString, path.toString] }
-  child.wait
+  let pid ← spawn #["/bin/sh", "-c", s!"exec \"$0\" lock-handed \"$1\" {fd} {open_}", (← IO.appPath).toString, path.toString]
+  return match ← waitOutcome pid with
+    | .exited code => code.toUInt32
+    | .signaled sig => 1000 + sig.toUInt32
 
 /-- `lockHanded`: a lock kept across exec, taken over by the next program. -/
 def handed (t : T) (dir : System.FilePath) : IO Unit := do

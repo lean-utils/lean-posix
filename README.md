@@ -30,8 +30,11 @@ timers, DNS, signals, system information and the event loop behind
 watching (libuv's `fs_event` is not bound), no process groups, no exec in the
 same process, no terminal modes, no `flock`, no process's exit as an event and no process's start
 time. `IO.Process` spawns and waits, but
-cannot report a process's exit as an event beside its output, nor kill a group,
-nor tell a program whose exec failed from one that ran and died.
+cannot report a process's exit as an event beside its output, nor kill a group.
+Since leanprover/lean4:nightly-2026-11-19 (`uv_spawn`,
+https://github.com/leanprover/lean4/pull/16418) it throws when the program
+cannot be started, where it used to start a child that exited 255; its child
+inherits no descriptor beyond 0, 1 and 2.
 
 ## Platform
 

@@ -32,3 +32,14 @@ The owner's standing rulings for this repository (AGENTS.md, Rule 5).
   of every consumer (rr, rr2, lean-tui, ffprogress), and `README.md` says so.
   The other bindings stay inline expressions; moving one into `c/` is its own
   change.
+
+## Toolchain
+
+- 2026-11-21, scope: the Lean toolchain of this repository. Every Lean
+  repository of the owner moves to one toolchain,
+  `leanprover/lean4:nightly-2026-11-19`, so that the other toolchains in
+  `~/.elan/toolchains` can be removed once all have moved (their removal is
+  not part of this repository's work). Relayed that day by the
+  gta5-on-macos-aarch64 session as the owner's decision, and approved by the
+  owner in the lean-posix session the same day (item ugxmnw). Moving to
+  another toolchain is a new decision.

@@ -25,7 +25,9 @@
   the build; a number an expression starts using gets its assertion there in
   the same change. `c/*.c` use the headers' names instead. A Linux port would be new work (inotify and
   poll, Linux termios), not a change to a binding.
-- Toolchain: `lean-toolchain` (a Lean nightly); no Lake dependencies.
+- Toolchain: `lean-toolchain`, `leanprover/lean4:nightly-2026-11-19`, the one
+  every Lean repository of the owner uses (the owner's decision of
+  2026-11-21, `DECISIONS.md`, "Toolchain"); no Lake dependencies.
 - Each binding's contract is its doc comment, and consumers rely on it: a
   change to what a public declaration returns, blocks on, or leaves open or
   inherited is a public contract change (AGENTS.md, Human Responsibility).

@@ -5,12 +5,16 @@ import Posix.Fd
 /-!
 # Spawning a program that says whether its exec failed
 
-Lean's `IO.Process.spawn` forks, and a child whose `execvp` fails prints "could
-not execute external process" and exits 255 (Lean nightly-2026-10-25's
-`src/runtime/process.cpp`), so its caller cannot tell a program that did not run
-(no file, no execute bit, a script whose interpreter is missing) from one that ran
-and died at once. `spawn` starts the program with `posix_spawn`, which on macOS
-returns the exec's own errno: when the exec fails, no child is left.
+`spawn` starts the program with `posix_spawn`, which on macOS returns the exec's
+own errno: when the exec fails, no child is left, and the failure comes back as a
+value, its stage and errno. Lean's `IO.Process.spawn`, on this repository's
+toolchain (leanprover/lean4:nightly-2026-11-19, libuv's `uv_spawn` since
+https://github.com/leanprover/lean4/pull/16418), throws when the program cannot
+be started, and its child inherits no descriptor beyond 0, 1 and 2; it has no
+`ctty`, `keep` or `record`. Before that toolchain it forked, and a child whose
+`execvp` failed printed "could not execute external process" and exited 255
+(nightly-2026-10-25's `src/runtime/process.cpp`), like a program that ran and
+died at once.
 
 No `fork`: every Lean program has threads, and on macOS `fork` runs libSystem's
 atfork handlers in the child before its own code; with other threads inside
