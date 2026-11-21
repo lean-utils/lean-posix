@@ -1,4 +1,4 @@
-<!-- AGENTS.md version: 1.24.0 -->
+<!-- AGENTS.md version: 1.25.0 -->
 
 # Architecture and Maintenance Policy
 
@@ -350,6 +350,12 @@ in its reply or sends it to the session that changes the repository. This
 permits only the entry, grants no approval of the work in it, and asks for
 what the work met: no search for gaps, no style trivia.
 
+A queue item, a gap's entry included, starts with its title: a short name
+of what is wrong or wanted, alone on the item's first line (after a list
+item's marker), then an empty line. The statement, evidence, `Question:`
+and `Options:` lines and checks go in the body below it; evidence found
+later is added to the body, never to the first line.
+
 When an agent finds that it broke a rule, it puts the prevention where the
 rule lives (this policy, the global agent rules, a shared hook), for every
 repository the rule covers, or, where that place's approval rules require
@@ -540,6 +546,9 @@ Measure progress by reduced complexity and delivered behavior, not lines added.
   final design merely to split the work.
 - Keep commits coherent and arrange them so they tell the reasoning of the
   change. Do not fragment cohesive work to satisfy a commit-size metric.
+- Review in each consumer's view a migration that adds or fills a field
+  something displays or injects, not only by the migration tool's own
+  invariant (such as a lossless round trip).
 - If an unresolved material architectural choice prevents reviewable work,
   apply Stop and Ask to that choice.
 
