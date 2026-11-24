@@ -1,4 +1,4 @@
-<!-- AGENTS.md version: 1.25.0 -->
+<!-- AGENTS.md version: 1.26.0 -->
 
 # Architecture and Maintenance Policy
 
@@ -352,9 +352,41 @@ what the work met: no search for gaps, no style trivia.
 
 A queue item, a gap's entry included, starts with its title: a short name
 of what is wrong or wanted, alone on the item's first line (after a list
-item's marker), then an empty line. The statement, evidence, `Question:`
-and `Options:` lines and checks go in the body below it; evidence found
+item's marker), then an empty line. The body starts with the
+`Question:`/`Options:` pair if the item has an open question; the
+statement, evidence and checks go below any such pair, and evidence found
 later is added to the body, never to the first line.
+
+An item carries at most one open question; a second question is a second
+item. The question is a pair of lines, the first two of the item's body:
+in `issues/`, right after the empty line under the title; in `TODO.md`,
+the first two indented lines after that empty line, under the item's
+bullet, without a list marker of their own.
+
+```
+Question: <the question>?
+Options: <recommended> | <other> | ...
+```
+
+Each is one physical line however long, never hard-wrapped; `Options:` is
+directly below `Question:`, and neither appears without the other.
+`Options:` has at least two choices separated by ` | `, the recommended
+one first. Details of an option go in prose below the pair, never as a
+list under `Options:`. An item in "Needs a decision" has such a pair; one
+in "Next, in order" has no `Question:` or `Options:` line. When the
+question is settled, the pair is replaced, in its place, by one physical
+line, likewise never hard-wrapped:
+
+```
+Decided by <who> <date> (round <id>): <choice>. Not chosen: <the others>.
+```
+
+`<who>` is whoever made the choice; `(round <id>)` names the consult round
+that informed it and is left out when there was none. Approving an item
+or a merge does not answer a question it carries. When an item is merged
+into another, its evidence and any `Decided` line move to the target; its
+open pair does not: it becomes a new item in "Needs a decision" that links
+to the target, and the target links to it.
 
 When an agent finds that it broke a rule, it puts the prevention where the
 rule lives (this policy, the global agent rules, a shared hook), for every
