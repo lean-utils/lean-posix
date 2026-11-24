@@ -1,5 +1,7 @@
 ## Next, in order
 
+ilovqt Licence: Apache License 2.0, as Lean itself
+
 ## Proposed
 
 2kfkur lean-posix: note for 53zc6j: trySpawn's fork kills children before exec in a multithreaded Lean process (tuvst2 result)
