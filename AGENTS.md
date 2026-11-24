@@ -1,4 +1,4 @@
-<!-- AGENTS.md version: 1.26.0 -->
+<!-- AGENTS.md version: 1.27.0 -->
 
 # Architecture and Maintenance Policy
 
@@ -298,7 +298,10 @@ tasks go to `DECISIONS.md` next to this file: a topical ledger, not a
 chronology, in which each entry states its date, its scope and conditions,
 and what the human said. Recording an approval never
 broadens it; a superseded entry is replaced, naming what replaced it. Each
-decision has one home, and other places link to it.
+decision has one home, and other places link to it. An entry goes under
+its topic, never appended at the end of the file as the next in time: the
+end would be a write point every change shares. A prose ledger is never marked
+`merge=union`, since keeping both texts does not say which ruling governs.
 
 Record reasons and consequences, not a chronology of implementation. Do not
 create decision records for local, obvious, and easily reversible choices.
@@ -335,6 +338,24 @@ grants no approval: an agent's own proposal or follow-up gets there only
 through the rules that approve it. Only one session at a time changes such a
 repository and its `TODO.md`, across all its worktrees; other sessions read
 and answer. This rule creates no `TODO.md` where a repository has none.
+
+Where a tool runs the queue (such as rr2 with `issues/`), the one-session
+rule holds outside the tool's runs. While one of its runs holds the
+repository (from its start until its work is integrated or given up,
+including while a refused integration waits for the human), the run is the
+only writer: every other session and tool, the one that started it
+included, changes only the queue, through the tool's own commands, and changes
+nothing else in the repository; a cross-repository sync (such as
+agent-kit's `sync-policy`) included, which skips a repository a run holds.
+The tool's own runs integrate in the order the tool gives them. A ruling
+the human makes meanwhile is recorded at once as an approved item, after
+the items of earlier rulings not yet started and ahead of every other item
+not yet started; a superseded ruling's item not yet started is closed
+through the tool with a link to the new one. The item states the ruling
+exactly, its scope and what it supersedes; that item's run writes it to `DECISIONS.md` or a decision
+record, and until that run is integrated the item is the ruling's home. If
+the ruling invalidates the running work, the session that recorded it stops
+or redirects the run through the tool and says so in the item.
 
 A gap the current work meets outside its item (behavior it touched or
 relied on without a test, a missing check, a bug, a stale document, an
