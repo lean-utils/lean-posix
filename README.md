@@ -57,7 +57,7 @@ that requires lean-posix, as its executables link that C.
 ## Use
 
 ```lean
-require «lean-posix» from git "https://github.com/rofrol/lean-posix" @ "<commit>"
+require «lean-posix» from git "https://github.com/lean-utils/lean-posix" @ "<commit>"
 ```
 
 and `import Posix`. Pin a commit; each pinned commit carries a tag `pin/<sha12>`
