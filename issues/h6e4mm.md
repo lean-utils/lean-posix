@@ -1,0 +1,3 @@
+Name the Lean libraries' new home, github.com/lean-utils, instead of github.com/rofrol
+
+The user asked on 2026-11-25 to move lean-posix and the other Lean libraries (lean-deps, lean-tui, lean-markdown, lean-zio-http) to the lean-utils GitHub organization and to update the projects that use them. The coordinator transferred them the same day; the old URLs still redirect, and every revision a manifest pins was fetched from the new and the old URL. The work: replace https://github.com/rofrol/<library> with https://github.com/lean-utils/<library> in this repository (lakefile.lean, the `url` fields of lake-manifest.json with the same `rev`, and the docs), and run the repository's checks.
