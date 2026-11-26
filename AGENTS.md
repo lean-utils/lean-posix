@@ -1,4 +1,4 @@
-<!-- AGENTS.md version: 1.28.0 -->
+<!-- AGENTS.md version: 1.29.0 -->
 
 # Architecture and Maintenance Policy
 
@@ -834,6 +834,19 @@ If approval is required but unavailable, do not make the blocked change.
 Record the question and the options considered, continue only with
 independent, reversible work that does not assume an answer, and do not
 weaken, bypass, or reinterpret the approval requirement.
+
+A run stops as blocked only for a stated blocker that the run cannot remove
+under this policy and a named person or external party can, reported with its
+evidence: the command and its last output, or the exact question. A blocker
+applies to the steps that depend on it, not to the whole item; every step
+that is independent of it, as the paragraph above defines, is still done. The
+size, effort or number of steps of the work is never a blocker and is not
+evidence for any condition above; a condition that holds on other evidence
+still holds. Do a large item in steps, starting with those that need nothing
+from outside the run, and record what remains as the item's rewritten
+remainder (Rule 5). A run that ends with part done is blocked only for the
+steps a stated blocker holds and is otherwise not blocked; declining to start
+an item, or stopping it early, for its size is a defect of the run.
 
 ## Reporting
 
