@@ -1,4 +1,4 @@
-<!-- AGENTS.md version: 1.30.0 -->
+<!-- AGENTS.md version: 1.31.0 -->
 
 # Architecture and Maintenance Policy
 
@@ -804,7 +804,39 @@ commit, still the tip, its final message with `git commit --amend`
 (`-F <file>` when unattended) before committing anything else. Never move
 work with `git stash` or `git rebase --autostash`: intent-to-add entries
 make the stash fail, and a conflicting `stash pop` leaves a half-applied
-tree with the work kept only in a stash entry, outside the branch.
+tree with the work kept only in a stash entry, outside the branch; and
+`refs/stash` is one per repository, shared by every worktree of it. Move your
+own work with a commit or a temporary worktree.
+
+When `git status` shows changes that are not yours, the checkout is shared
+unless the runner identifies it as a worktree created for this run alone (its
+record names the path, and that path and `git rev-parse --show-toplevel` are
+the same real path). In a shared checkout (another session works in it), build
+and test in a clean temporary worktree of `HEAD` with only your own hunks and
+new files applied (a shared file may hold another session's hunks too: apply
+yours, not the whole file), and read that tree's `git status` and
+`git diff HEAD` before you build.
+
+In a worktree created for your run, the run's start record is
+`git status --porcelain=v1 -z -uall`, written to a file in the run's
+directory before the run's first write; a later session of the run reads that
+file and never makes its own. A path dirty in it is a stray. Save it in the
+run's directory (else a new directory outside every checkout and not under a
+temporary directory, named in your report): for a tracked path
+`git diff HEAD --binary -- <path>` and `git diff --cached --binary -- <path>`,
+for an untracked one the file itself. Check a non-empty patch with
+`git apply --reverse --check`; move the worktree file into the save directory
+with `mv`, then `git restore --source=HEAD --staged --worktree -- <path>` and
+confirm `git status --porcelain -- <path>` is empty. Report the path, the
+saved files and their SHA-256 as an ANOMALY whose cause is open work, not
+yours to explain away, and continue; your edits to that path start from
+`HEAD`. If the save is empty, a check fails or the status stays non-empty,
+leave the path as it is, commit by explicit pathspec without it, report that
+as the ANOMALY and continue. A stray never enters your commit, and nothing in
+this paragraph is a reason to end BLOCKED. A path that turns dirty after the
+start record and that nothing of yours reproduces, or a moved file that
+differs from its checked save, means another writer: follow the
+shared-checkout rule from there, report it as an ANOMALY and continue.
 
 A commit on the work's own branch, a provisional one like this included,
 is not integration: a review required before a change is committed
