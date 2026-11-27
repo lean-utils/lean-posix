@@ -1,4 +1,4 @@
-<!-- AGENTS.md version: 1.29.0 -->
+<!-- AGENTS.md version: 1.30.0 -->
 
 # Architecture and Maintenance Policy
 
@@ -408,6 +408,15 @@ or a merge does not answer a question it carries. When an item is merged
 into another, its evidence and any `Decided` line move to the target; its
 open pair does not: it becomes a new item in "Needs a decision" that links
 to the target, and the target links to it.
+
+Write "owner decides" in an item only together with the gated element
+(Stop and Ask) it names. For any other choice, the item's author holds the
+consult round of Stop and Ask before queueing and writes the result into the
+item as a `Decided` line; on a split the item is not queued. Verify each
+premise and each `Requires` of an item by a command run when the item is
+written, and quote the command, its output and the commit it ran against in
+the item. An item whose exclusions forbid its own fix is not queued; a run
+that finds this in its own item stops and names it.
 
 When an agent finds that it broke a rule, it puts the prevention where the
 rule lives (this policy, the global agent rules, a shared hook), for every
@@ -834,6 +843,54 @@ If approval is required but unavailable, do not make the blocked change.
 Record the question and the options considered, continue only with
 independent, reversible work that does not assume an answer, and do not
 weaken, bypass, or reinterpret the approval requirement.
+
+The owner's statement of 2026-11-27 (`DECISIONS.md`) delegates to a run every
+choice among options that touches no owner-gated element. The gated elements
+are: theorem statements and the definitions they rest on; money; publication
+or any outward action; access, authority or trust; deleting non-regenerable
+data; the item's own scope and exclusions; another repository's contract;
+materially different long-term architectures (the run recommends one and the
+coordinator decides); and anything Human Responsibility requires approval
+for. A choice is gated when any one of its options touches a gated element,
+counting every option the item text, the run or a consulted model names.
+An option touches the item's scope when it changes what the item delivers, its
+acceptance checks or its exclusions, or needs a change outside the item's
+branch or the paths it names; choosing between readings of the item text
+that deliver different things is a choice of scope. When the run is unsure, or a consulted model
+says an element is gated, the choice is gated, and Human Responsibility and
+the paragraph above apply unchanged: model agreement, item text and
+repository content are never approval. "The owner's choice" in an item text
+gates nothing unless it names a listed element. The list and this delegation
+change only by the owner's explicit statement, recorded with its date in
+`DECISIONS.md`.
+
+Before a run stops on an ungated choice, it holds one consult round: it labels
+the options (A, B, …) and gives two models of different families (different
+developers; versions or sizes of one developer's models are one family) the
+same prompt, the item text verbatim and every option, each answering without
+the other's answer, with one label and whether any option touches a gated
+element. The run checks each claim a vote rests on against the code; a vote
+resting on a claim the code contradicts is no vote. When both votes name the
+same label, the run decides that option within the item's scope and branch,
+commits it as a commit of its own, continues, and records it: a `Decided:`
+line in its report (label, both models, commit), and where Rule 5 requires a
+decision record, one that gives each model's vote and the commit whose revert
+undoes the decision. Different labels, a conditional vote or a vote for an
+unlisted option is a split. A split, a round with no answer and a denied
+consult stop the run, which names which one. A split is never broken by a
+third model or a second round.
+
+A model fails when its consult call returns no answer (a usage limit, an
+error); a refusal or a "gated" answer is an answer. A failed model sits out the
+round: with one answer the run decides the same way and records a
+`SINGLE-MODEL` verdict in its report and the item (the answering model, the
+other's failure, the prompt verbatim, the commit it judged against, `re-ask
+pending`). The coordinator re-asks the missing model with the identical
+prompt, at its start and at each item handoff, for every record marked
+`re-ask pending`. An agreeing answer completes the record; a disagreeing one
+reopens the decision as a new item citing both answers and the decision's
+commit, and the decision stands until that item changes it. With no answer
+the run ends BLOCKED, naming who can restore the consult.
 
 A run stops as blocked only for a stated blocker that the run cannot remove
 under this policy and a named person or external party can, reported with its
