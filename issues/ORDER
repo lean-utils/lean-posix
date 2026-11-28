@@ -5,6 +5,7 @@ wd54aa lean-posix: reclaim the full screen after a stop: report SIGCONT, a re-en
 ilovqt Licence: Apache License 2.0, as Lean itself
 u7ijrz lean-posix: signal a process by its audit token, so a kill cannot reach a process that took a reused pid (probe first)
 xie55v lean-posix: tests that can hang, fail falsely or pass without proving their claim
+hilref lean-posix: recheck what the docs and issue 2kfkur say about IO.Process.spawn on nightly-2026-11-19
 
 ## Proposed
 
@@ -14,7 +15,6 @@ pms2lm lean-posix: a ctty spawn near ARG_MAX fails at the helper where the progr
 4cxhy4 lean-posix: killSession can signal a process that took a member's pid between its second getsid and its kill: accept the window or find a fix
 atkubz lean-posix: test the record barrier with the helper held before it publishes
 xk4ozb lean-posix: `keep` fails with EBADF when the caller was started with its 0 closed
-hilref lean-posix: recheck what the docs and issue 2kfkur say about IO.Process.spawn on nightly-2026-11-19
 cdpga6 lean-posix: killNow, kill and the waits refuse a pid number that means a group or every process by accident
 nmze72 lean-posix: dupPrivate and dup2 report failure, and dupPrivate's copy is close-on-exec from the start
 w6wlep lean-posix: the spawn result pipe's read end stays above 2, and pipe setup failures are checked
