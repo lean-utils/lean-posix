@@ -34,18 +34,28 @@
  * library that does not refuse them signals nothing, and `kill(INT32_MAX, 0)`,
  * a pid no process has, answers 0: how the tests see that the guard is there.
  * With LEAN_POSIX_TEST_REFUSE_MALLOC set to a size (`tests exec-no-memory`),
- * the first `malloc` of exactly that many bytes fails with ENOMEM.
+ * the first `malloc` of exactly that many bytes fails with ENOMEM. With
+ * LEAN_POSIX_TEST_SPAWN_AT_COPY set to a descriptor (`tests dup-spawn`), the
+ * first `dup`, or `fcntl` that duplicates (F_DUPFD, F_DUPFD_CLOEXEC), of it is
+ * followed, before it returns, by a child as another thread's spawn would start
+ * one, and a line on stderr says whether that child has the descriptor and the
+ * copy.
  */
 #include <errno.h>
+#include <fcntl.h>
 #include <libproc.h>
 #include <mach/mach.h>
 #include <sched.h>
 #include <signal.h>
+#include <spawn.h>
 #include <stdatomic.h>
+#include <stdarg.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/event.h>
+#include <sys/wait.h>
 #include <termios.h>
 #include <unistd.h>
 
@@ -100,6 +110,48 @@ static ssize_t robbed_read(int fd, void *buf, size_t n) {
     }
     ssize_t r = read(fd, buf, n);
     done = !(r < 0 && errno == EINTR); /* the caller retries that one */
+    return r;
+}
+
+/* Whether a child started now, with every descriptor not close-on-exec, has
+   `fd`: "open", "closed", or "unknown" when it could not be asked. */
+static const char *in_child(int fd) {
+    char path[32];
+    snprintf(path, sizeof path, "/dev/fd/%d", fd);
+    char *argv[] = {"/bin/test", "-e", path, NULL}, *env[] = {NULL};
+    pid_t pid, r;
+    int status;
+    if (posix_spawn(&pid, argv[0], NULL, NULL, argv, env) != 0) return "unknown";
+    do r = waitpid(pid, &status, 0);
+    while (r < 0 && errno == EINTR);
+    if (r != pid || !WIFEXITED(status) || WEXITSTATUS(status) > 1) return "unknown";
+    return WEXITSTATUS(status) == 0 ? "open" : "closed";
+}
+
+static void spawn_at_copy(int fd, int copy) {
+    static atomic_flag probed = ATOMIC_FLAG_INIT;
+    const char *s = getenv("LEAN_POSIX_TEST_SPAWN_AT_COPY");
+    if (!s || copy < 0 || fd != atoi(s) || atomic_flag_test_and_set(&probed)) return;
+    int e = errno;
+    const char *original = in_child(fd), *copied = in_child(copy);
+    dprintf(STDERR_FILENO, "probe: original %s, copy %s\n", original, copied);
+    errno = e;
+}
+
+static int probed_dup(int fd) {
+    int r = dup(fd);
+    spawn_at_copy(fd, r);
+    return r;
+}
+
+/* `fcntl`'s one optional argument, an int or a pointer, passed on as it came. */
+static int probed_fcntl(int fd, int cmd, ...) {
+    va_list ap;
+    va_start(ap, cmd);
+    void *arg = va_arg(ap, void *);
+    va_end(ap);
+    int r = fcntl(fd, cmd, arg);
+    if (cmd == F_DUPFD || cmd == F_DUPFD_CLOEXEC) spawn_at_copy(fd, r);
     return r;
 }
 
@@ -186,6 +238,16 @@ static void *refused_malloc(size_t size) {
     }
     return malloc(size);
 }
+
+__attribute__((used, section("__DATA,__interpose"))) static const struct {
+    int (*replacement)(int);
+    int (*replacee)(int);
+} interposed_dup = {probed_dup, dup};
+
+__attribute__((used, section("__DATA,__interpose"))) static const struct {
+    int (*replacement)(int, int, ...);
+    int (*replacee)(int, int, ...);
+} interposed_fcntl = {probed_fcntl, fcntl};
 
 __attribute__((used, section("__DATA,__interpose"))) static const struct {
     void *(*replacement)(size_t);

@@ -72,7 +72,7 @@ def fds (t : T) (dir : System.FilePath) : IO Unit := do
   let fd ← handleFd h
   let r1 := text (← read fd 4)
   t.check "read reads at most n bytes" (r1 == "0123") r1.quote
-  let d ← dupPrivate fd
+  let d ← t.fd "dupPrivate gives a copy" (← dupPrivate fd)
   let r2 := text (← read d 2)
   t.check "dupPrivate shares the offset" (r2 == "45") r2.quote
   -- It reads first, so the copy was there to close.
@@ -214,8 +214,9 @@ def pty (t : T) : IO Unit := do
   let back := text (← read m 64)
   t.check "the pty is raw: input reaches the slave as typed, nothing echoed"
     (typed == "q\r\n" && back == "!") s!"{typed.quote} {back.quote}"
-  let d ← dupPrivate s
-  dup2 m d
+  let d ← t.fd "dupPrivate copies a pty's slave" (← dupPrivate s)
+  let r ← dup2 m d
+  t.check "dup2 onto an open descriptor succeeds" (r == .ok ()) s!"{repr r}"
   let w2 ← IO.FS.Handle.mk s!"/dev/fd/{d}" .write
   w2.putStr "z"
   w2.flush
@@ -260,6 +261,19 @@ def pty (t : T) : IO Unit := do
   let out ← IO.Process.output { cmd := "/bin/sh", args := #["-c", "ulimit -S -n 64 && exec \"$0\" open-pty-emfile", self] }
   t.check "openPty with no descriptor left fails with EMFILE, and with one left too, leaving it free"
     (out.exitCode == 0 && out.stdout == "24 24 freed\n") s!"{out.exitCode} {out.stdout.quote} {out.stderr.quote}"
+  -- Failures of the copies, in a child whose limit is 64.
+  let out ← IO.Process.output { cmd := "/bin/sh", args := #["-c", "ulimit -S -n 64 && exec \"$0\" dup-limit", self] }
+  t.check "dupPrivate and dup2 say EBADF for no descriptor and past the limit, dup2 leaving its target; with none left dupPrivate says EMFILE and dup2 still copies; one freed is dupPrivate's again"
+    (out.exitCode == 0 && out.stdout == "closed 9 full 24 from 9 kept past 9 onto ok same ok none 9 again freed\n")
+    s!"{out.exitCode} {out.stdout.quote} {out.stderr.quote}"
+  -- A spawn as soon as the copy exists, between any two calls that would make it.
+  let probe := ((← IO.appPath).parent.getD ".") / "lean-posix-exec-signal.dylib"
+  let out ← IO.Process.output
+    { cmd := self, args := #["dup-spawn"],
+      env := #[("DYLD_INSERT_LIBRARIES", some probe.toString), ("LEAN_POSIX_TEST_SPAWN_AT_COPY", some "200")] }
+  t.check "a child started the moment dupPrivate's copy exists has the original and not the copy"
+    (out.exitCode == 0 && out.stderr == "probe: original open, copy closed\n")
+    s!"{out.exitCode} {out.stdout.quote} {out.stderr.quote}"
   -- loginTty in a child, as it makes a new session.
   let out ← IO.Process.output { cmd := self, args := #["login-tty"] }
   t.check "loginTty fails with EBADF on no descriptor, ENOTTY on a pipe, and makes a pty the controlling terminal and stdio, closing the slave"
@@ -320,9 +334,13 @@ def inherited (t : T) (dir : System.FilePath) : IO Unit := do
   let (m, s) ← t.pty
   let k ← kqOpen
   let (pr, pw) ← Posix.pipe
-  let d ← dupPrivate s
-  dup2 s d
-  let copy ← dupPrivate s
+  let d ← t.fd "dupPrivate gives the copy dup2 takes" (← dupPrivate s)
+  let r ← dup2 s d
+  t.check "dup2 onto a private copy succeeds" (r == .ok ()) s!"{repr r}"
+  let copy ← t.fd "dupPrivate gives a second copy" (← dupPrivate s)
+  -- Onto itself, which leaves it close-on-exec: the child below must not have it.
+  let r ← dup2 copy copy
+  t.check "dup2 of a private copy onto itself succeeds" (r == .ok ()) s!"{repr r}"
   match ← lockFile (dir / "inherited") false with
   | .error e => t.check "lockFile takes a lock" false s!"{e}"; close d
   | .ok lk =>
@@ -362,8 +380,9 @@ def kept (t : T) (dir : System.FilePath) : IO Unit := do
   let .ok lk ← lockFile (dir / "kept") false | t.check "lockFile takes the lock to keep" false
   let (pr, pw) ← Posix.pipe
   -- An inheritable copy, which `keep` leaves out though no close-on-exec is on it.
-  let d ← dupPrivate pr
-  dup2 pr d
+  let d ← t.fd "dupPrivate copies a pipe's end" (← dupPrivate pr)
+  let r ← dup2 pr d
+  t.check "dup2 onto a pipe end's copy succeeds" (r == .ok ()) s!"{repr r}"
   let limit := [lk, pr, pw, d].foldl (fun a x => max a x.toNat) 0 + 1
   let own ← keptFds limit #[]
   let got ← keptFds limit #[lk]
@@ -525,8 +544,9 @@ def handed (t : T) (dir : System.FilePath) : IO Unit := do
   let path := dir / "handed"
   let .ok fd ← lockFile path false | t.check "lockFile takes the lock to hand" false
   -- A copy with close-on-exec cleared, as a program hands it to its next build.
-  let d ← dupPrivate fd
-  dup2 fd d
+  let d ← t.fd "dupPrivate copies the lock's descriptor" (← dupPrivate fd)
+  let r ← dup2 fd d
+  t.check "dup2 onto the lock's copy succeeds" (r == .ok ()) s!"{repr r}"
   unlock fd
   -- The child's exec keeps it, as an exec of this process would.
   let code ← handedIn path d
@@ -2231,7 +2251,7 @@ def main (args : List String) : IO UInt32 := do
   | ["drain-steal"] =>
     let (r, w) ← Posix.pipe
     -- The descriptor LEAN_POSIX_TEST_STEAL_READ names; the write end stays open.
-    dup2 r 200
+    unless (← dup2 r 200) == .ok () do return 2
     discard <| writeAll w (bytes "abc")
     IO.println (text (← drainNow 200))
     return 0
@@ -2304,8 +2324,7 @@ def main (args : List String) : IO UInt32 := do
     -- Every descriptor taken, in at most 100 dups under the limit of 64.
     let mut taken : List UInt32 := []
     for _ in [0:100] do
-      let d ← dupPrivate 0
-      if d ≥ 0x80000000 then break
+      let .ok d ← dupPrivate 0 | break
       taken := d :: taken
     let none_ ← openPty
     let some last := taken.head? | return 1
@@ -2315,11 +2334,51 @@ def main (args : List String) : IO UInt32 := do
     let say : Except UInt32 (UInt32 × UInt32) → String
       | .ok _ => "ok"
       | .error e => toString e
-    IO.println s!"{say none_} {say one} {if again < 0x80000000 then "freed" else "kept"}"
+    IO.println s!"{say none_} {say one} {if again matches .ok _ then "freed" else "kept"}"
+    return 0
+  | ["dup-limit"] =>
+    let (r, w) ← Posix.pipe
+    let say {α : Type} (x : Except UInt32 α) : String :=
+      match x with
+      | .ok _ => "ok"
+      | .error e => toString e
+    let closed ← dupPrivate 999
+    -- Every descriptor taken, in at most 100 copies under the limit of 64.
+    let mut taken : List UInt32 := []
+    let mut stopped : Option UInt32 := none
+    for _ in [0:100] do
+      match ← dupPrivate w with
+      | .ok d => taken := d :: taken
+      | .error e => stopped := some e; break
+    let some errno_ := stopped | return 1
+    let full : Except UInt32 Unit := .error errno_
+    let some last := taken.head? | return 2
+    let from_ ← dup2 999 w
+    -- `drainNow`, which never waits: a byte that does not reach `r` fails the
+    -- check instead of hanging it.
+    let kept := if (← writeAll w (bytes "k")) == 0 && text (← drainNow r) == "k" then "kept" else "lost"
+    let past ← dup2 w 64
+    let onto ← dup2 r last
+    let same ← dup2 w w
+    close last
+    -- Onto itself, a number under the limit that is not open.
+    let none_ ← dup2 last last
+    let again ← dupPrivate w
+    let freed := match again with
+      | .ok d => if d == last then "freed" else s!"{d}, not {last}"
+      | .error e => toString e
+    IO.println s!"closed {say closed} full {say full} from {say from_} {kept} past {say past} onto {say onto} same {say same} none {say none_} again {freed}"
+    return 0
+  | ["dup-spawn"] =>
+    -- The descriptor LEAN_POSIX_TEST_SPAWN_AT_COPY names, left inheritable by
+    -- dup2: the inserted library starts a child as soon as a copy of it exists.
+    let (r, _) ← Posix.pipe
+    unless (← dup2 r 200) == .ok () do return 2
+    let .ok _ ← dupPrivate 200 | return 3
     return 0
   | ["login-tty"] =>
     -- Reports on a copy of stdout, a pipe, which loginTty replaces.
-    let out ← dupPrivate 1
+    let .ok out ← dupPrivate 1 | return 3
     let say : Except UInt32 Unit → String
       | .ok () => "ok"
       | .error e => toString e

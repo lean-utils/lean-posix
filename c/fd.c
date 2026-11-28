@@ -19,18 +19,36 @@
 
 /* The errnos Posix/Fd.lean writes as numbers. */
 _Static_assert(ENOENT == 2, "ENOENT is 2");
+_Static_assert(EINTR == 4, "EINTR is 4");
+_Static_assert(EBADF == 9, "EBADF is 9");
 _Static_assert(EISDIR == 21, "EISDIR is 21");
+_Static_assert(EMFILE == 24, "EMFILE is 24");
 _Static_assert(EFTYPE == 79, "EFTYPE is 79");
 
+/* `Except UInt32 α`: `.error` is constructor 0, `.ok` constructor 1. */
+static lean_object *except_error(uint32_t e) {
+    lean_object *r = lean_alloc_ctor(0, 1, 0);
+    lean_ctor_set(r, 0, lean_box_uint32(e));
+    return r;
+}
+
+static lean_object *except_ok(lean_object *v) {
+    lean_object *r = lean_alloc_ctor(1, 1, 0);
+    lean_ctor_set(r, 0, v);
+    return r;
+}
+
 LEAN_EXPORT lean_obj_res lean_posix_dup2(uint32_t from, uint32_t to) {
-    dup2((int)from, (int)to);
-    return lean_io_result_mk_ok(lean_box(0));
+    return lean_io_result_mk_ok(dup2((int)from, (int)to) < 0 ? except_error((uint32_t)errno)
+                                                             : except_ok(lean_box(0)));
 }
 
 LEAN_EXPORT lean_obj_res lean_posix_dup_private(uint32_t fd) {
-    int d = dup((int)fd);
-    fcntl(d, F_SETFD, FD_CLOEXEC);
-    return lean_io_result_mk_ok(lean_box_uint32((uint32_t)d));
+    /* One call: after a `dup`, a spawn in another thread could come before the
+       `fcntl` that sets close-on-exec. */
+    int d = fcntl((int)fd, F_DUPFD_CLOEXEC, 0);
+    return lean_io_result_mk_ok(d < 0 ? except_error((uint32_t)errno)
+                                      : except_ok(lean_box_uint32((uint32_t)d)));
 }
 
 LEAN_EXPORT lean_obj_res lean_posix_close(uint32_t fd) {
@@ -66,8 +84,7 @@ static lean_object *pair(lean_object *a, lean_object *b) {
     return p;
 }
 
-/* `Except UInt32 (UInt32 × UInt64 × UInt64 × ByteArray)`: `.error` is
- * constructor 0, `.ok` constructor 1. */
+/* `Except UInt32 (UInt32 × UInt64 × UInt64 × ByteArray)`. */
 LEAN_EXPORT lean_obj_res lean_posix_read_file_at_raw(b_lean_obj_arg path, uint64_t offset, size_t n) {
     struct stat st;
     lean_object *res = NULL;
@@ -90,14 +107,10 @@ LEAN_EXPORT lean_obj_res lean_posix_read_file_at_raw(b_lean_obj_arg path, uint64
             lean_object *p = pair(lean_box_uint32((uint32_t)st.st_dev),
                                   pair(lean_box_uint64((uint64_t)st.st_ino),
                                        pair(lean_box_uint64((uint64_t)st.st_size), b)));
-            res = lean_alloc_ctor(1, 1, 0);
-            lean_ctor_set(res, 0, p);
+            res = except_ok(p);
         }
     }
-    if (res == NULL) {
-        res = lean_alloc_ctor(0, 1, 0);
-        lean_ctor_set(res, 0, lean_box_uint32(e));
-    }
+    if (res == NULL) res = except_error(e);
     return lean_io_result_mk_ok(res);
 }
 
@@ -183,13 +196,5 @@ LEAN_EXPORT lean_obj_res lean_posix_append_line(b_lean_obj_arg path, b_lean_obj_
         /* A write's error may come only at the close: said when none came first. */
         if (fd >= 0 && close(fd) != 0 && e == 0) e = (uint32_t)errno;
     }
-    lean_object *res;
-    if (e != 0) {
-        res = lean_alloc_ctor(0, 1, 0);
-        lean_ctor_set(res, 0, lean_box_uint32(e));
-    } else {
-        res = lean_alloc_ctor(1, 1, 0);
-        lean_ctor_set(res, 0, lean_box(cut));
-    }
-    return lean_io_result_mk_ok(res);
+    return lean_io_result_mk_ok(e != 0 ? except_error(e) : except_ok(lean_box(cut)));
 }

@@ -62,7 +62,8 @@ every module; consumers `import Posix`.
 
 Modules, each under `Posix/`, all in `namespace Posix`:
 
-- `Fd.lean`: descriptors. `dup2`, `dupPrivate`, `close`, `read`, `readAt` (by
+- `Fd.lean`: descriptors. `dup2`, `dupPrivate` (close-on-exec from the call
+  that makes the copy; both give the errno on failure), `close`, `read`, `readAt` (by
   path, opened and closed per call), `readFileAt` (device, inode, size and
   bytes from one descriptor; `FileAt`, `noSuchFile`), `appendLine` (a line
   appended after a check of the last byte, on one descriptor), `drainNow` (a pipe's
@@ -226,8 +227,9 @@ Other users, if any, are not known here.
   has `Tests/exec_signal.c`, the Lake target `lean-posix-exec-signal`, inserted
   to send a signal inside its `execve`, and one to refuse a change to raw mode, as
   `tests drain-steal` has it to take a
-  byte before a drain's `read`, `tests kill-faults` to fail the calls `killSession` makes on a member and
-  `tests exec-no-memory` to fail `exec`'s allocation); the exit status is the number of
+  byte before a drain's `read`, `tests kill-faults` to fail the calls `killSession` makes on a member,
+  `tests exec-no-memory` to fail `exec`'s allocation and `tests dup-spawn` to
+  start a child as soon as `dupPrivate`'s copy exists); the exit status is the number of
   failures, at most 255. Some tests run system programs (for
   example `stat(1)`) to compare results.
 - `lake exe spawnstress ROUNDS SPAWNS THREADS [KIND,...]`

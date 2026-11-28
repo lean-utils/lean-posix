@@ -1,20 +1,32 @@
 /-!
 # File descriptors
 
-A file descriptor is a `UInt32`; a negative result of libc arrives as a large one.
+A file descriptor is a `UInt32`; a failure comes back as an errno where a
+binding's doc comment says so.
 The C is `c/fd.c`, which takes `struct stat`, `struct timeval` and every constant
 from the SDK's headers.
 -/
 
 namespace Posix
 
-/-- Makes `to` a copy of `from`. -/
+/-- Makes `to` a copy of `from_` (`dup2`), closing what `to` held, without a word
+of that close's failure. The copy is not close-on-exec, so a child inherits it
+unless its spawn leaves it out (`trySpawn`'s `keep`); when the two are one open
+descriptor nothing changes, close-on-exec included. Or
+the errno: EBADF (9) when `from_` is not open, or `to` is no number this process
+may have (at or above its limit of descriptors), `to` left as it was; EINTR (4),
+which dup(2) lists too, is not retried. -/
 @[extern "lean_posix_dup2"]
-opaque dup2 (from_ to : UInt32) : IO Unit
+opaque dup2 (from_ to : UInt32) : IO (Except UInt32 Unit)
 
-/-- A copy of `fd` that no child inherits. -/
+/-- A copy of `fd` at the lowest free number (0, 1 or 2 when one of those is
+closed), close-on-exec from the call that makes it (`fcntl`'s F_DUPFD_CLOEXEC):
+no program a child executes has it, not even a child another thread starts while
+this runs, unless the copy is given to it. Or the errno, with no copy made: EBADF
+(9) when `fd` is not open, EMFILE (24) when this process has no descriptor
+left. -/
 @[extern "lean_posix_dup_private"]
-opaque dupPrivate (fd : UInt32) : IO UInt32
+opaque dupPrivate (fd : UInt32) : IO (Except UInt32 UInt32)
 
 @[extern "lean_posix_close"]
 opaque close (fd : UInt32) : IO Unit
