@@ -22,7 +22,6 @@ alityj lean-posix: record the owner's accepted limits in DECISIONS.md and state 
 ## Proposed
 
 ybs2ri lean-posix: killSession leaves running a member whose audit token macOS refuses, such as a setuid program a kill by pid ended
-wwkoer lean-posix: a spawn whose wait for the exec fails reports the same stage as one that ran nothing
 
 ## Needs a decision
 
