@@ -205,7 +205,7 @@ private opaque sessionMembersRaw (sid : UInt32) : IO (Except UInt32 (Array UInt3
 
 /-- The pids of the live processes whose session is `sid` (`getsid`), the caller
 excluded, from one pass over `proc_listallpids`: a process made or ended during
-the pass may be missed or listed. A process that exited and is not reaped yet is
+the pass may be missed or listed; each pid is listed once. A process that exited and is not reaped yet is
 no member (macOS's `getsid` says ESRCH for it, measured on macOS 27). A session
 outlives its leader: its other processes keep it, and macOS gives no new process
 a pid that is still a live session's id (`docs/decisions/0006-process-identity.md`:
@@ -222,11 +222,16 @@ empty. -/
 structure SessionKill where
   /-- How many processes SIGKILL was sent to. -/
   killed : Nat
-  /-- Members SIGKILL could not be sent to, each with the errno (EPERM, 1, for a
-  process not the caller's to signal); not tried again. -/
+  /-- Members SIGKILL was not sent to, each with the errno of taking its audit
+  token (`processAuditToken`'s) or of the signal (`signalAuditToken`'s), ESRCH
+  and the lookup's EAGAIN aside; not tried again. EPERM (1) is a member whose
+  token macOS refuses this process, as one running a setuid program (`top`,
+  measured, which a signal by pid ends), or one the caller may not signal. -/
   refused : Array (UInt32 × UInt32)
   /-- Members still there after the last round, `refused` aside: some process of
-  the session made new ones faster than the rounds ended them. -/
+  the session made new ones faster than the rounds ended them, or a member gave
+  no token or took no signal in any round that listed it (it execs again and
+  again, or its exit is held up). -/
   left : Array UInt32
   deriving Repr, BEq
 
@@ -244,8 +249,9 @@ inductive SessionKillError where
   is another effective user's, the leader itself once it executed a setuid
   program such as `sudo` included. Nothing was signalled. -/
   | leaderUnreadable (errno : UInt32)
-  /-- EINVAL (22) for a session no caller may name; or reading the boot's UUID,
-  listing or watching failed, some members perhaps killed by then. -/
+  /-- EINVAL (22) for a session no caller may name; ENOSYS (78) on macOS before
+  14.2, which cannot signal by audit token, nothing signalled; or reading the
+  boot's UUID, listing or watching failed, some members perhaps killed by then. -/
   | errno (errno : UInt32)
   deriving DecidableEq, Repr
 
@@ -281,10 +287,23 @@ that remain, which are ended. Otherwise nothing is signalled
 effective user's) is therefore not ended at all, this user's members included.
 
 Then, in rounds, at most `rounds` of them: each lists the members
-(`sessionMembers`), watches each one's exit (kqueue `NOTE_EXIT`), reads its
-session again and sends it SIGKILL, then blocks until every process it killed has
-exited, so the next round sees what they forked before they died. It ends when a
-round finds no member left to kill. A process SIGKILL cannot end at once (one in
+(`sessionMembers`), and for each one watches its exit (kqueue `NOTE_EXIT`),
+takes its audit token, reads its session again and sends it SIGKILL by that token
+(`signalAuditToken`), never by pid; then it blocks until every process it sent
+the signal to has exited, so the next round sees what they forked before they
+died (but for a member whose pid passed to it from the process watched, between
+the watch and the token, the pid space gone round: it is signalled and not waited
+for). It ends when a listing finds no member left but the refused ones, or after
+the last round. A member that gives no token because it is exiting or in an exec
+(ESRCH, EAGAIN), or whose token is dead by the signal (it exec'd meanwhile), is
+listed again by the next round; a round counts among `rounds` also when it sent
+no signal, and then does not wait. A member whose token is refused, or the signal,
+is in `refused`; a signal that says EPERM is first sent once more by the same
+token, as one to an execing child was seen to say it (macOS 27.2,
+`docs/decisions/0007-kill-session-by-token.md`; two such in a row are not ruled
+out, nor two refusals of a token's lookup: such a member is then in `refused`
+though it could be killed). A
+process SIGKILL cannot end at once (one in
 an uninterruptible wait in the kernel) keeps the call blocked until it exits: a
 caller that needs a deadline calls this on a thread of its own. Members that exit
 meanwhile, zombies and an exited leader are no trouble: the session's processes
@@ -303,9 +322,12 @@ be made with it:
 A caller whose own child leads the session, and who leaves it unreaped until this
 returns, is exposed to none of the three.
 
-Not atomic either: a member that exits and whose pid another process takes between
-the second `getsid` and the `kill` gets the signal instead, as macOS signals by
-pid only; that needs the whole pid space to wrap around in that window.
+A member that exits and whose pid another process takes before the signal does
+not pass it the signal: the token was taken before the session was read again, so
+it names a process that was found in the session, or a dead one (`AuditToken`,
+whose 32 bits of pid version bound this). Ending the session is still not atomic:
+members fork or leave it between a listing and the signals, and one that leaves
+it (`setsid`) after its session was read is signalled all the same.
 
 `.errno` 22 (EINVAL) for a session id 0 or 1 (launchd's), above 2^31-1, or the
 caller's own session, which it would end (said once the leader check passed). -/
@@ -332,10 +354,10 @@ What it is and is not:
 
 - An identity, not an authority: holding a token permits nothing, and a signal by
   token is permitted as one by pid is.
-- One process: not its process group, not its session, not its children. Ending
-  a session by tokens would be no more atomic than `killSession` is: members fork
-  or leave between the listing and the signals, and a session id that was freed
-  and taken again names the wrong session.
+- One process: not its process group, not its session, not its children.
+  `killSession`, which signals each member by token, is not atomic for that:
+  members fork or leave between the listing and the signals, and a session id that
+  was freed and taken again names the wrong session.
 - Dead after the process execs: a signal by it is then ESRCH though the process
   lives on. A program may exec at any time (a shell script's `exec`, `env`,
   macOS's own `/bin/sh`), so take the token when the program meant is known to

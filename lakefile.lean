@@ -86,7 +86,7 @@ target «lean-posix-term-job» pkg : System.FilePath := do
 
 /-- `lean-posix-exec-signal.dylib`, which the tests insert into some jobs, to
 send one a signal inside `execResume`, into `tests drain-steal`, to read
-beside a drain, and into `tests refused-kill`, to refuse a `kill`
+beside a drain, and into `tests kill-faults`, to fail `killSession`'s calls
 (`Tests/exec_signal.c`), for `tests` only. -/
 target «lean-posix-exec-signal» pkg : System.FilePath := do
   let lean ← getLeanInstall

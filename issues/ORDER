@@ -1,6 +1,5 @@
 ## Next, in order
 
-4cxhy4 lean-posix: killSession can signal a process that took a member's pid between its second getsid and its kill: accept the window or find a fix
 ldk3yp lean-posix: entering the full screen twice keeps the terminal as first found
 hkwdnc lean-posix: installHandlers keeps a signal that is ignored ignored, so writeAll to a gone reader says EPIPE
 w6wlep lean-posix: the spawn result pipe's read end stays above 2, and pipe setup failures are checked
@@ -38,5 +37,10 @@ izq5r3 lean-posix: execResume with successorTakes passes on another process's ha
 zszqle lean-posix: takeHanded while the full screen is entered rewrites the saved terminal with the handlers able to read it
 tt3qat lean-posix: lake test has no deadline, so a broken binding hangs it instead of failing it
 mnbhzw lean-posix: trySpawn leaves the child the parent's ignored signals and mask, unlike Lean's spawn
+hrvtk6 lean-posix: killSession may report an execing member as refused and leave it running, after two EPERM in a row
+gujez3 lean-posix: killSession spends rounds without waiting on a member that gives no token or whose token is dead, and can report it left
+ybs2ri lean-posix: killSession leaves running a member whose audit token macOS refuses, such as a setuid program a kill by pid ended
+dl6pfd lean-posix: signalAuditToken can say EPERM for a signal that meets an exec, which its doc and AuditToken's retry recipe do not allow for
+htczpn lean-posix: killSession's exit watch can hold another process than the one signalled when a pid passes between the watch and the token
 
 ## Needs a decision

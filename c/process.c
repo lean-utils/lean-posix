@@ -114,7 +114,8 @@ static int all_pids(pid_t **out) {
 }
 
 /* The live processes of session `sid` but the caller and the `nskip` pids of
-   `skip`, in `*out` (malloc'd): their number, or -1 with errno. getsid fails
+   `skip`, each once (`kill_round` waits for one exit per entry, and a pid has
+   one watch), in `*out` (malloc'd): their number, or -1 with errno. getsid fails
    with ESRCH for a process that has exited (a zombie included), which is no
    member; any other failure of it fails the whole listing. */
 static int members(pid_t sid, const pid_t *skip, size_t nskip, pid_t **out) {
@@ -128,6 +129,7 @@ static int members(pid_t sid, const pid_t *skip, size_t nskip, pid_t **out) {
         if (p <= 0 || p == self) continue;
         int skipped = 0;
         for (size_t j = 0; j < nskip && !skipped; j++) skipped = skip[j] == p;
+        for (int j = 0; j < k && !skipped; j++) skipped = all[j] == p;
         if (skipped) continue;
         pid_t s = getsid(p);
         if (s < 0 && errno == ESRCH) continue;
@@ -190,8 +192,8 @@ LEAN_EXPORT lean_obj_res lean_posix_start_abstime_raw(uint32_t pid) {
 }
 
 /* In libproc from macOS 14.2, declared there without an availability
-   attribute: weak, so that a program on an older macOS loads and
-   `signalAuditToken` says ENOSYS. */
+   attribute: weak, so that a program on an older macOS loads, and
+   `signalAuditToken` and `killSession` say ENOSYS. */
 extern int proc_signal_with_audittoken(audit_token_t *, int) __attribute__((weak_import));
 
 /* The audit token of the task `task` names (a task's port or its name port). */
@@ -223,31 +225,35 @@ LEAN_EXPORT lean_obj_res lean_posix_self_audit_token(void) {
     return lean_io_result_mk_ok(token_ok(&t));
 }
 
-/* `processAuditToken`'s `Except UInt32 ByteArray`. A failure on a pid that
-   getsid still finds live is looked up a second time and then reported: EPERM
-   when the name port was refused both times, EAGAIN when it was refused once or
-   the port stopped being the task's or was never one (an exec or an exit under
-   way), EIO otherwise. */
-LEAN_EXPORT lean_obj_res lean_posix_process_audit_token(uint32_t pid) {
-    if (pid == 0 || pid > (uint32_t)INT32_MAX) return lean_io_result_mk_ok(except_error(EINVAL));
+/* The audit token of the process that has pid `pid` (1 to 2^31-1), in `*t`: 0,
+   or an errno. A failure on a pid that getsid still finds live is looked up a
+   second time and then reported: EPERM when the name port was refused both
+   times, EAGAIN when it was refused once or the port stopped being the task's or
+   was never one (an exec or an exit under way), EIO otherwise; ESRCH when getsid
+   finds no live process. */
+static int pid_token(pid_t pid, audit_token_t *t) {
     int e = 0, refused = 0;
     for (int attempt = 0; attempt < 2; attempt++) {
         mach_port_name_t port = MACH_PORT_NULL;
-        kern_return_t kr = task_name_for_pid(mach_task_self(), (int)pid, &port);
+        kern_return_t kr = task_name_for_pid(mach_task_self(), pid, &port);
         if (kr == KERN_SUCCESS) {
-            audit_token_t t;
-            kr = token_of(port, &t);
+            kr = token_of(port, t);
             if (MACH_PORT_VALID(port)) mach_port_deallocate(mach_task_self(), port);
-            if (kr == KERN_SUCCESS) return lean_io_result_mk_ok(token_ok(&t));
+            if (kr == KERN_SUCCESS) return 0;
             e = in_passing(kr) ? EAGAIN : EIO;
         } else if (kr == KERN_FAILURE) e = ++refused == 2 ? EPERM : EAGAIN;
         else e = EIO;
-        if (getsid((pid_t)pid) < 0 && errno == ESRCH) {
-            e = ESRCH;
-            break;
-        }
+        if (getsid(pid) < 0 && errno == ESRCH) return ESRCH;
     }
-    return lean_io_result_mk_ok(except_error((uint32_t)e));
+    return e;
+}
+
+/* `processAuditToken`'s `Except UInt32 ByteArray`. */
+LEAN_EXPORT lean_obj_res lean_posix_process_audit_token(uint32_t pid) {
+    if (pid == 0 || pid > (uint32_t)INT32_MAX) return lean_io_result_mk_ok(except_error(EINVAL));
+    audit_token_t t;
+    int e = pid_token((pid_t)pid, &t);
+    return lean_io_result_mk_ok(e == 0 ? token_ok(&t) : except_error((uint32_t)e));
 }
 
 /* 0 when the signal was sent, or the errno, which the call itself returns. */
@@ -271,15 +277,26 @@ static void unwatch(int kq, pid_t pid) {
     kevent(kq, &c, 1, NULL, 0, NULL);
 }
 
-/* One round of `killSession` over the members `m`: each one's exit is watched
-   on a new kqueue first, then its session is read again (so the process the
-   watch holds is a member), then SIGKILL is sent; the round blocks until every
-   process it killed has exited, counting each one's exit once and no other
-   event. A pid whose watch fails with ESRCH has exited already and gets no
-   signal. A kill refused with another errno than ESRCH adds the pid and the
-   errno to `refused`. The number of processes killed, or -1 with errno when
-   the kqueue or a watch fails otherwise; no member whose watch failed is
-   signalled. */
+/* One round of `killSession` over the members `m`, each pid in it once: each
+   one's exit is watched on a new kqueue, then its audit token is taken, then its
+   session is read again, then SIGKILL is sent by that token, never by pid. The
+   token is taken before the check, so when the check passes it is the checked
+   process's or a dead one's (`AuditToken`): the signal reaches a member or
+   nothing. The round blocks until the watch of every member the signal was
+   sent to has said its exit, counting each one's once and no other event. The
+   watch holds the process that had the pid when it was made: had the pid passed
+   to another member before the token was taken (the pid space gone round), that
+   member is signalled but not waited for, and the next listing has it while it
+   lives.
+
+   A pid whose watch fails with ESRCH has exited already and gets no signal. A
+   member is left for the next listing, its exit not waited for, when its token's
+   lookup says ESRCH or EAGAIN, or the signal says ESRCH: it exited, or it execs
+   or exec'd and lives on. Any other errno of the lookup (for a member still in
+   the session) or of the signal adds the pid and the errno to `refused`, a
+   signal's EPERM only when the same token gets it twice. The
+   number of processes the signal was sent to, or -1 with errno when the kqueue
+   or a watch fails otherwise; no member whose watch failed is signalled. */
 static int kill_round(pid_t sid, const pid_t *m, int n, pid_t *refused, int *errs, size_t *nref) {
     int kq = kqueue();
     if (kq < 0) return -1;
@@ -298,24 +315,34 @@ static int kill_round(pid_t sid, const pid_t *m, int n, pid_t *refused, int *err
         else if (r.data == ESRCH) continue;
         else if (r.data != 0) failed = (int)r.data;
         if (failed) break;
+        audit_token_t t;
+        int e = pid_token(m[i], &t);
         if (getsid(m[i]) != sid) {
             /* Gone, or the pid is another process's now: not a member. */
             unwatch(kq, m[i]);
             continue;
         }
-        if (kill(m[i], SIGKILL) == 0) {
+        /* EAGAIN is the lookup's word for "later"; of the signal it would be a
+           refusal. */
+        int again = e == EAGAIN;
+        if (e == 0) {
+            e = proc_signal_with_audittoken(&t, SIGKILL);
+            /* A signal to an execing child was seen to say EPERM
+               (docs/decisions/0007): once more by the same token, which reaches
+               no other process; every time seen, it said ESRCH. */
+            if (e == EPERM) e = proc_signal_with_audittoken(&t, SIGKILL);
+        }
+        if (e == 0) {
             killed++;
             awaited[i] = 1;
             waiting++;
-        } else if (errno == ESRCH) {
-            /* Exited between the check and the kill: its watch fires. */
-            awaited[i] = 1;
-            waiting++;
-        } else {
-            refused[*nref] = m[i];
-            errs[(*nref)++] = errno;
-            unwatch(kq, m[i]);
+            continue;
         }
+        if (e != ESRCH && !again) {
+            refused[*nref] = m[i];
+            errs[(*nref)++] = e;
+        }
+        unwatch(kq, m[i]);
     }
     while (waiting > 0 && !failed) {
         struct kevent e[64];
@@ -349,6 +376,7 @@ static int kill_round(pid_t sid, const pid_t *m, int n, pid_t *refused, int *err
    errno above, and the members left after the last round. */
 LEAN_EXPORT lean_obj_res lean_posix_kill_session_raw(uint32_t sid, uint32_t rounds) {
     if (forbidden_session(sid)) return lean_io_result_mk_ok(except_error(EINVAL));
+    if (&proc_signal_with_audittoken == NULL) return lean_io_result_mk_ok(except_error(ENOSYS));
     size_t cap = 64, nref = 0;
     pid_t *refused = malloc(cap * sizeof(pid_t));
     int *errs = malloc(cap * sizeof(int));

@@ -81,7 +81,8 @@ Modules, each under `Posix/`, all in `namespace Posix`:
   absolute time), `SpawnRecord`, its `parse` and `sessionLeader?` (the lines a
   `record` spawn writes, both formats),
   `sessionMembers` and `killSession` (a session's processes, ended by
-  SIGKILL in rounds that wait for their exits on a kqueue, after a check of the
+  SIGKILL sent by audit token, never by pid
+  (`docs/decisions/0007-kill-session-by-token.md`), in rounds that wait for their exits on a kqueue, after a check of the
   leader's identity, decided by `leaderRefusal` with a theorem; `SessionKill`,
   `SessionKillError`; `docs/decisions/0006-process-identity.md`),
   audit tokens (`AuditToken`, private bytes; `selfAuditToken`,
@@ -215,7 +216,7 @@ Other users, if any, are not known here.
   runs on a controlling terminal (`tests term-job`, `tests --resume`; one job
   has `Tests/exec_signal.c`, the Lake target `lean-posix-exec-signal`, inserted
   to send a signal inside its `execve`, as `tests drain-steal` has it to take a
-  byte before a drain's `read` and `tests refused-kill` to refuse a `kill`); the exit status is the number of
+  byte before a drain's `read` and `tests kill-faults` to fail the calls `killSession` makes on a member); the exit status is the number of
   failures, at most 255. Some tests run system programs (for
   example `stat(1)`) to compare results.
 - `lake exe spawnstress ROUNDS SPAWNS THREADS [KIND,...]`

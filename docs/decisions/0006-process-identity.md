@@ -72,7 +72,8 @@ Round 20261128-183358-be05 (sol, fable), both for each point unless said.
   leader is gone too, would be ended (each needs the old session empty and the
   pid space gone round). A caller that keeps its own child, the leader, unreaped
   until the call returns has none of these. The window between a member's second
-  `getsid` and its `kill` stays (item 4cxhy4).
+  `getsid` and its `kill` stays (item 4cxhy4; since closed for a reused pid,
+  `0007-kill-session-by-token.md`).
 - A session whose leader another user owns, a setuid program such as `sudo`
   included, is not ended at all, this user's members in it included.
 - A sandbox may refuse the read of the leader, with the same result.

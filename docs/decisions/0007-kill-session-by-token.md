@@ -1,0 +1,71 @@
+# 0007: killSession signals each member by its audit token
+
+Date: 2026-11-28 (item 4cxhy4)
+
+## Context
+
+`killSession` read a member's session with `getsid` and then killed it by pid. A
+member that exited and whose pid another process took between the two calls would
+have passed it the SIGKILL.
+
+## Decision
+
+Rounds 20261128-165203-476c (sol, fable), decided by the coordinator and the
+models: a round watches the member's exit, takes its audit token, checks
+`getsid` and signals by the token, with no fallback to a signal by pid; a member
+whose token cannot be taken is listed again or reported refused; the test against
+notifyd's session stays; ending a session is still not atomic. Duplicate pids of
+one listing are dropped. Not chosen: accepting the window; a root-run fixture of
+another uid.
+
+How the errnos fall, settled in the implementation:
+
+- The lookup's ESRCH and EAGAIN, and the signal's ESRCH: listed again. The exit
+  is not waited for, as an ESRCH may be an exec's, the process living on.
+- Any other errno of either, for a member still in the session: `refused`.
+- The signal's EPERM is first sent once more by the same token (below).
+- macOS before 14.2: `killSession` says ENOSYS (78) before it signals anything.
+
+## What was found
+
+Measured on macOS 27.2 arm64 (xnu-13432.41.4) with a C probe in the order above,
+the child executing itself 30 times in a row:
+
+- A signal by token that returned 0 ended the child in all of about 200 000
+  sends; the watch, registered while the child execs, reported each exit.
+- `proc_signal_with_audittoken` said EPERM for about 1 send in 10 000, of a live
+  child of this process whose next token lookup succeeded. In 10 cases of 10 the
+  same token, sent again at once, got ESRCH: the token was dead by then, so an
+  exec is the likely cause, but why the kernel says EPERM was not read in any
+  source, nor that a second send always says ESRCH. Without the second send such a
+  member would be `refused` and left running.
+- Lookups of a process on its way out (20 000 children killed) gave a token or,
+  once no live process had the pid, ESRCH; never EPERM or EAGAIN.
+- `/usr/bin/top`, setuid root, started by this user: the lookup said EPERM,
+  while `kill` by pid with SIGKILL succeeded.
+
+Not verified: other macOS versions, Intel and Rosetta, root, a sandboxed caller,
+the ENOSYS path.
+
+## Consequences
+
+- A member that runs a setuid program whose token macOS refuses (measured: `top`)
+  is now `refused`, where a kill by pid ended it. Other setuid programs were not
+  measured.
+- A member that execs without a pause, or whose exit is held up while it gives no
+  token or takes no signal, can use up the rounds and be reported in `left`; a
+  round that sends no signal does not wait.
+- Two EPERM in a row from the signal, or two refused lookups, of an execing
+  member would report it `refused`; neither was seen, neither is ruled out.
+
+Round 20261128-193012-7ac1 (sol, fable), the diff's review, led to: the signal's
+EAGAIN is a refusal; the limit below on the wait; tests that fail where they
+would have passed or hung.
+
+- The watch is made before the token (the decided order), so it holds the process
+  that had the pid then. Had the pid passed to another member before the token
+  was taken, that member is signalled and not waited for; the next listing has it
+  while it lives. A child it was forking when signalled could then be missed by a
+  last listing. It needs the pid space to go round between two calls.
+
+To undo: revert the commit that adds this file.

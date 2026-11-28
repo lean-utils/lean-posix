@@ -1148,8 +1148,7 @@ def sessionWithMember (wait : Bool) : IO (UInt32 × UInt32 × UInt32 × UInt32) 
 /-- What `killSession` refuses by its leader's identity, and what it then ends: a
 record of protocol version 2 gives it none; another boot's, and a wrong start,
 are refused while a member answers; the right one ends the session; a leader
-that is gone leaves its members to be ended; a member whose `kill` is refused is
-reported. -/
+that is gone leaves its members to be ended. -/
 def sessionLeaders (t : T) : IO Unit := do
   let (leader, member, iw, or_) ← sessionWithMember true
   if let some right ← t.identity "processIdentity of a session's leader" leader then
@@ -1194,26 +1193,86 @@ def sessionLeaders (t : T) : IO Unit := do
     t.check "and that member has exited, its stdin still open" (w.gone == #[member']) s!"{w.gone} {w.watching}"
   close iw
   t.check "and every holder of that pipe's write end is gone" ((← readAll or_).size == 0)
-  -- A member whose kill is refused, in a process with `kill` interposed.
-  let (ir, iw) ← Posix.pipe
-  let (or_, ow) ← Posix.pipe
-  let pid ← spawn #["/bin/cat"] #[] ir ow (setsid := true)
-  close ir; close ow
-  if let some who ← t.identity "processIdentity of a leader to be refused" pid then
-    let self ← IO.appPath
-    let lib := (self.parent.getD ".") / "lean-posix-exec-signal.dylib"
-    let out ← IO.Process.output
-      { cmd := self.toString, args := #["refused-kill", toString pid, who.boot, toString who.startAbstime],
-        env := #[("DYLD_INSERT_LIBRARIES", some lib.toString), ("LEAN_POSIX_TEST_REFUSE_KILL", some (toString pid))] }
-    let want : Except SessionKillError SessionKill := .ok { killed := 0, refused := #[(pid, 1)], left := #[] }
-    t.check "killSession reports a member whose kill is refused with EPERM, and does not count it"
-      (out.exitCode == 0 && out.stdout == s!"{reprStr want}\n") s!"{out.exitCode} {out.stdout.quote} {out.stderr.quote}"
-    t.check "and that member answers" (← echoed iw or_ "refused\n")
-    let k ← killSession who
-    t.check "killSession without the refusal ends it"
-      (k == .ok { killed := 1, refused := #[], left := #[] }) s!"{repr k}"
-  close iw; close or_
-  discard <| waitpid pid
+
+/-- What `killSession` does with a member whose token it cannot take or whose
+signal fails, each in a process with the calls interposed (`tests kill-faults`,
+`Tests/exec_signal.c`): a session of one `cat`, which answers after a call that
+left it alive and has died of SIGKILL after one that did not. A `kill` of it by
+pid would end that process with status 4, a wait for a member sent no signal with
+5, a lookup before a refused signal's second send with 6, and a listing that
+names it twice with 7, before `killSession`, which would wait for ever. -/
+def killFaults (t : T) : IO Unit := do
+  let self ← IO.appPath
+  let lib := (self.parent.getD ".") / "lean-posix-exec-signal.dylib"
+  for (fault, rounds, killed, refused, left, what) in
+      [("signal-eperm", 100, 0, true, false, "a signal refused with EPERM is reported, not counted"),
+       ("lookup-refused", 100, 0, true, false, "a member whose token is refused is reported with EPERM, not signalled"),
+       ("lookup-passing", 3, 0, false, true, "a member that gives no token in passing is left, not waited for"),
+       ("lookup-passing-once", 100, 1, false, false, "one that gives no token once is listed again, and ended"),
+       ("signal-eagain", 100, 0, true, false, "a signal's EAGAIN is a refusal"),
+       ("signal-esrch-once", 1, 0, false, true, "a member whose token is dead by the signal is not waited for, and left"),
+       ("signal-esrch-once", 100, 1, false, false, "and the next round ends it"),
+       ("signal-eperm-once", 1, 1, false, false, "a signal's EPERM is sent once more, which ends it"),
+       ("listed-twice", 100, 1, false, false, "a pid the listing gives twice is one member")] do
+    let (ir, iw) ← Posix.pipe
+    let (or_, ow) ← Posix.pipe
+    let pid ← spawn #["/bin/cat"] #[] ir ow (setsid := true)
+    close ir; close ow
+    if let some who ← t.identity s!"processIdentity of a leader for {fault}" pid then
+      let out ← IO.Process.output
+        { cmd := self.toString,
+          args := #["kill-faults", toString pid, who.boot, toString who.startAbstime, toString rounds],
+          env := #[("DYLD_INSERT_LIBRARIES", some lib.toString), ("LEAN_POSIX_TEST_KILL_PID", some (toString pid)),
+            ("LEAN_POSIX_TEST_KILL_FAULT", some fault)] }
+      let members : Except UInt32 (Array UInt32) := .ok #[pid]
+      let errno : UInt32 := if fault == "signal-eagain" then 35 else 1
+      let want : Except SessionKillError SessionKill :=
+        .ok { killed, refused := if refused then #[(pid, errno)] else #[], left := if left then #[pid] else #[] }
+      t.check s!"killSession: {what}"
+        (out.exitCode == 0 && out.stdout == s!"{reprStr members}\n{reprStr want}\n"
+          && (fault != "listed-twice" || contains out.stderr "listed twice"))
+        s!"{out.exitCode} {out.stdout.quote} {out.stderr.quote}"
+      if killed == 0 then t.check s!"and the member answers ({fault})" (← echoed iw or_ "alive\n")
+    close iw
+    let end_ ← waitOutcome pid
+    t.check s!"and that member ended as it should ({fault}, {rounds} rounds)"
+      (end_ == if killed == 0 then .exited 0 else .signaled 9) s!"{repr end_}"
+    close or_
+
+/-- A member that is a setuid program, `top` of root's, in a session of this
+user's: macOS refuses its token, so `killSession` reports it and ends the rest,
+though `kill` by pid ends it. `top`'s first output says it runs. -/
+def setuidMember (t : T) : IO Unit := do
+  let (r, w) ← Posix.pipe
+  let leader ← spawn #["/bin/sh", "-c", "/usr/bin/top -l 0 -s 1 & wait"] (stdout := w) (setsid := true)
+  close w
+  let first ← read r 64
+  let members := ((← sessionMembers leader).toOption.getD #[]).filter (· != leader)
+  match ← t.identity "processIdentity of the leader of a setuid member" leader, members with
+  | some who, #[top] =>
+    -- Whatever fails below, nothing is left to wait for.
+    let cleanUp : IO Unit := do killNow top.toInt32; killNow leader.toInt32
+    t.check "the setuid member runs" (first.size > 0)
+    if (← processAuditToken top) matches .ok _ then
+      t.check "skipped: this process may take a setuid program's token" true
+      discard <| killSession who
+      cleanUp
+    else
+      let k ← killSession who
+      t.check "killSession reports a setuid member as refused with EPERM, and ends the leader"
+        (k == .ok { killed := 1, refused := #[(top, 1)], left := #[] }) s!"{repr k}"
+      let watched ← watchExits #[top]
+      let killed ← kill top.toInt32 9
+      t.check "that member lives on, and a kill by pid is permitted"
+        (watched.watching == #[top] && killed == 0) s!"{watched.watching} {watched.gone} errno {killed}"
+      if killed == 0 then discard watched.wait
+      if k != .ok { killed := 1, refused := #[(top, 1)], left := #[] } then cleanUp
+  | _, _ =>
+    t.check "a session with a leader and one setuid member" false s!"members {members}"
+    for p in members do killNow p.toInt32
+    killNow leader.toInt32
+  discard <| waitpid leader
+  close r
 
 /-- `killSession`: a session whose processes fork and exit while it is ended; a
 session whose leader has exited, its member in a process group of its own; a
@@ -2057,10 +2116,13 @@ def main (args : List String) : IO UInt32 := do
     | .error (.errno e) => IO.println s!"{e}"
     | r => IO.println s!"ran {repr r}"
     return 0
-  | ["refused-kill", pid, boot, start] =>
+  | ["kill-faults", pid, boot, start, rounds] =>
     let who : ProcessIdentity :=
       { boot, pid := (pid.toNat?.getD 0).toUInt32, startAbstime := (start.toNat?.getD 0).toUInt64 }
-    IO.println (reprStr (← killSession who))
+    let members ← sessionMembers who.pid
+    IO.println (reprStr members)
+    if members != .ok #[who.pid] then return 7
+    IO.println (reprStr (← killSession who (rounds.toNat?.getD 0).toUInt32))
     return 0
   | ["winch"] =>
     let kq ← kqOpen
@@ -2255,6 +2317,8 @@ def main (args : List String) : IO UInt32 := do
     exits t
     sessions t
     sessionLeaders t
+    killFaults t
+    setuidMember t
     identities t
     spawnRecords t
     kqView t dir

@@ -12,16 +12,31 @@
  * first `read` of it is preceded by a read of one byte, as by a second reader
  * that came between the caller's look at the pipe and its `read`; a second
  * `read` of it, which could wait for ever for that byte, ends the process with
- * status 3. With LEAN_POSIX_TEST_REFUSE_KILL set to a pid, `kill` of it fails
- * with EPERM and sends nothing, as for a process that is not the caller's
- * (`tests refused-kill`).
+ * status 3. With LEAN_POSIX_TEST_KILL_PID set to a pid (`tests kill-faults`),
+ * LEAN_POSIX_TEST_KILL_FAULT says what meets a `killSession` of it:
+ * "signal-eperm" refuses every signal of it by audit token with EPERM, as for a
+ * process that is not the caller's, and "signal-eperm-once" and
+ * "signal-esrch-once" the first with EPERM or ESRCH, as one that meets an exec,
+ * and a lookup between that EPERM and the next signal ends this process with
+ * status 6; "signal-eagain" says EAGAIN of every signal of it;
+ * "lookup-refused" fails every `task_name_for_pid` of it, as macOS refuses
+ * another user's; "lookup-passing" gives it no port, which `task_info` meets as
+ * a task passing, and "lookup-passing-once" the first two times, one
+ * `killSession` lookup's both tries; "listed-twice" has `proc_listallpids` name
+ * it a second time, and says "listed twice" on stderr when it did. Whatever the
+ * fault, a `kill` of it that sends a signal ends this process with status 4, and
+ * a wait of `killSession`'s (a `kevent` for 64 events with no end) while no
+ * signal of it was sent, which would never return, with status 5.
  */
 #include <errno.h>
+#include <libproc.h>
+#include <mach/mach.h>
 #include <sched.h>
 #include <signal.h>
 #include <stdatomic.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/event.h>
 #include <termios.h>
 #include <unistd.h>
 
@@ -72,17 +87,92 @@ static ssize_t robbed_read(int fd, void *buf, size_t n) {
     return r;
 }
 
-static int refused_kill(pid_t pid, int sig) {
-    const char *s = getenv("LEAN_POSIX_TEST_REFUSE_KILL");
-    if (!s || pid != atoi(s)) return kill(pid, sig);
-    errno = EPERM;
-    return -1;
+/* The pid a fault is for, when it is `fault`'s turn, else 0. */
+static pid_t faulted(const char *fault) {
+    const char *p = getenv("LEAN_POSIX_TEST_KILL_PID"), *f = getenv("LEAN_POSIX_TEST_KILL_FAULT");
+    return p && f && strcmp(f, fault) == 0 ? atoi(p) : 0;
+}
+
+static int watched_kill(pid_t pid, int sig) {
+    const char *p = getenv("LEAN_POSIX_TEST_KILL_PID");
+    if (p && pid == atoi(p) && sig != 0) _exit(4);
+    return kill(pid, sig);
+}
+
+extern int proc_signal_with_audittoken(audit_token_t *, int);
+
+/* One thread calls killSession: whether a signal of the pid was sent, and
+   whether its refused one is to be sent again. */
+static int sent = 0, resend = 0;
+
+static int faulted_signal(audit_token_t *t, int sig) {
+    static int met = 0;
+    pid_t pid = (pid_t)t->val[5]; /* the token's pid, as `audit_token_to_pid` of libbsm reads it */
+    resend = 0;
+    if (pid == faulted("signal-eperm")) return EPERM;
+    if (pid == faulted("signal-eagain")) return EAGAIN;
+    if (!met && pid == faulted("signal-eperm-once")) return met = resend = 1, EPERM;
+    if (!met && pid == faulted("signal-esrch-once")) return met = 1, ESRCH;
+    int r = proc_signal_with_audittoken(t, sig);
+    const char *p = getenv("LEAN_POSIX_TEST_KILL_PID");
+    if (r == 0 && p && pid == atoi(p)) sent = 1;
+    return r;
+}
+
+static int watched_kevent(int kq, const struct kevent *changes, int nchanges, struct kevent *events, int nevents,
+    const struct timespec *timeout) {
+    if (getenv("LEAN_POSIX_TEST_KILL_PID") && !sent && nchanges == 0 && nevents == 64 && !timeout) _exit(5);
+    return kevent(kq, changes, nchanges, events, nevents, timeout);
+}
+
+static kern_return_t faulted_lookup(mach_port_name_t task, int pid, mach_port_name_t *name) {
+    static int passed = 0;
+    if (resend) _exit(6);
+    if (pid != 0 && pid == faulted("lookup-refused")) return KERN_FAILURE;
+    if (pid != 0 && (pid == faulted("lookup-passing") || (passed < 2 && pid == faulted("lookup-passing-once") && ++passed))) {
+        *name = MACH_PORT_NULL;
+        return KERN_SUCCESS;
+    }
+    return task_name_for_pid(task, pid, name);
+}
+
+static int doubled_listallpids(void *buffer, int size) {
+    int n = proc_listallpids(buffer, size);
+    pid_t pid = faulted("listed-twice"), *all = buffer;
+    if (pid != 0 && all && n > 0 && n < size / (int)sizeof(pid_t))
+        for (int i = 0; i < n; i++)
+            if (all[i] == pid) {
+                all[n] = pid;
+                (void)write(STDERR_FILENO, "listed twice\n", 13);
+                return n + 1;
+            }
+    return n;
 }
 
 __attribute__((used, section("__DATA,__interpose"))) static const struct {
     int (*replacement)(pid_t, int);
     int (*replacee)(pid_t, int);
-} interposed_kill = {refused_kill, kill};
+} interposed_kill = {watched_kill, kill};
+
+__attribute__((used, section("__DATA,__interpose"))) static const struct {
+    int (*replacement)(audit_token_t *, int);
+    int (*replacee)(audit_token_t *, int);
+} interposed_signal = {faulted_signal, proc_signal_with_audittoken};
+
+__attribute__((used, section("__DATA,__interpose"))) static const struct {
+    kern_return_t (*replacement)(mach_port_name_t, int, mach_port_name_t *);
+    kern_return_t (*replacee)(mach_port_name_t, int, mach_port_name_t *);
+} interposed_lookup = {faulted_lookup, task_name_for_pid};
+
+__attribute__((used, section("__DATA,__interpose"))) static const struct {
+    int (*replacement)(int, const struct kevent *, int, struct kevent *, int, const struct timespec *);
+    int (*replacee)(int, const struct kevent *, int, struct kevent *, int, const struct timespec *);
+} interposed_kevent = {watched_kevent, kevent};
+
+__attribute__((used, section("__DATA,__interpose"))) static const struct {
+    int (*replacement)(void *, int);
+    int (*replacee)(void *, int);
+} interposed_listing = {doubled_listallpids, proc_listallpids};
 
 __attribute__((used, section("__DATA,__interpose"))) static const struct {
     int (*replacement)(const char *, char *const[], char *const[]);
