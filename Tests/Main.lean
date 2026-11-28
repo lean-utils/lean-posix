@@ -874,13 +874,17 @@ def refusals (t : T) (dir : System.FilePath) : IO Unit := do
      ("an env name to remove", atExec, trySpawn #["/usr/bin/true"] #["HOME\x00tail"]),
      ("cwd", { stage := "chdir", errno := 22 }, trySpawn #["/usr/bin/true"] (cwd := some ⟨dir.toString ++ "\x00tail"⟩)),
      ("an argument, through the helper", atExec, trySpawn touch (setsid := true) (ctty := true))]
-  let free ← lowestFree
+  -- Every open number below 256: an ioctl on each, which opens nothing.
+  let openFds : IO (List Nat) := (List.range 256).filterM fun fd => do
+    return match ← winSizeOf fd.toUInt32 with | .error 9 => false | _ => true
+  let before ← openFds
   for (what, f, spawned) in tries do
     let r ← spawned
     if let .ok pid := r then discard <| waitpid pid
     t.check s!"trySpawn with a NUL byte in {what} fails with EINVAL" (refused r f) s!"{repr r}"
   t.check "and none of them ran" (!(← made.pathExists))
-  t.check "nor left a descriptor open" ((← lowestFree) == free)
+  let after ← openFds
+  t.check "nor left a descriptor open" (after == before) s!"{before} {after}"
   -- `exec` and `execResume` return only when they did not become the program,
   -- which is `false`: one that did ends this run as failed.
   exec #["/usr/bin/false", "a\x00b"] "tests: exec refused, as meant"

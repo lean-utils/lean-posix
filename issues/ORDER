@@ -1,7 +1,5 @@
 ## Next, in order
 
-qf3j2y lean-posix: refuse strings and offsets that libc would read as something else
-
 ## Proposed
 
 pms2lm lean-posix: a ctty spawn near ARG_MAX fails at the helper where the program alone would start
@@ -53,5 +51,6 @@ x45cjn lean-posix: a helper spawn now fails with EMFILE for a child with no free
 q2os2e lean-posix: a failed helper spawn blocks for ever when the caller may no longer signal the helper
 n77rdd lean-posix: test the exec acknowledgement's failed wait, refused watch of an exited helper and the helper's own watch report
 wwkoer lean-posix: a spawn whose wait for the exec fails reports the same stage as one that ran nothing
+bzwy6h lean-posix: the reads allocate the whole requested size before knowing a byte can be read
 
 ## Needs a decision
