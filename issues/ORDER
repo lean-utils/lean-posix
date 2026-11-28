@@ -40,7 +40,6 @@ swib6l lean-posix: installHandlers leaves the terminal unrestored when abort or 
 4huuwf lean-posix: a signal set to ignored on another thread during installHandlers can get the handler
 sqd2aa lean-posix: `keep` still fails with EBADF for an inherited 0, 1 or 2 that is close-on-fork or a kqueue
 zcab24 lean-posix: the inline expressions left in the tests and Diag write declarations and constants by hand, unchecked
-swdrgi lean-posix: exec and spawn cut an argument, path or env entry at a NUL byte
 7oodhl lean-posix: kqSetup's errno does not say which watch failed, nor whether SIGWINCH is watched
 acatpe lean-posix: the helper can wait for a foreign holder of the go pipe when its caller execs or a debugger takes it over
 ha6ddo rr2 runs: the search hook demands fff MCP tools that the run does not have
