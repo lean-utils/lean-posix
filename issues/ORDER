@@ -13,11 +13,11 @@ w6wlep lean-posix: the spawn result pipe's read end stays above 2, and pipe setu
 xk4ozb lean-posix: `keep` fails with EBADF when the caller was started with its 0 closed
 ushjt5 lean-posix: openPty starts the slave's termios from the pty's own attributes
 rrorao lean-posix: lakefile rebuilds the C when the deployment target changes, and say where a dependency's ctty helper lands
+7jmon7 lean-posix: retire c/abi.c and the inline-expression rules now that Posix/ has no extern c inline
 
 ## Proposed
 
 tuw6vt lean-posix: Posix.exec with an empty argv passes NULL to execvp
-7jmon7 lean-posix: retire c/abi.c and the inline-expression rules now that Posix/ has no extern c inline
 pms2lm lean-posix: a ctty spawn near ARG_MAX fails at the helper where the program alone would start
 atkubz lean-posix: test the record barrier with the helper held before it publishes
 cdpga6 lean-posix: killNow, kill and the waits refuse a pid number that means a group or every process by accident
