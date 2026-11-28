@@ -7,6 +7,7 @@ izq5r3 lean-posix: execResume with successorTakes passes on another process's ha
 zszqle lean-posix: takeHanded while the full screen is entered rewrites the saved terminal with the handlers able to read it
 jr7cxd lean-posix: installHandlers unblocks signals a program blocked on purpose
 jkzky7 lean-posix: `leave` drops the terminal as found when restoring it fails
+7rg2bc lean-posix: a second signal during the handler's cleanup can end the process before the terminal's modes are restored
 
 ## Proposed
 
@@ -19,7 +20,6 @@ eqihuw lean-posix: an ending signal handled on another thread during a terminal 
 a6a5uz lean-posix: the ending-signal handler blocks for ever in its write when the terminal takes no output
 vemygf lean-posix: a hand-over written by another process is not taken by takeHanded, and does not stay for grandchildren
 w67hpa lean-posix: a successor started in the background with a pending signal dies leaving the full screen entered
-7rg2bc lean-posix: a second signal during the handler's cleanup can end the process before the terminal's modes are restored
 skeuqi lean-posix: a signal another thread is handling when execResume's execv ends that thread is lost
 rmn3f2 lean-posix: let a successor read or set the handed mouse mode without clearing the screen
 cl4upm lean-posix: push main and the pin/<sha12> tag of 3pbobp to origin after its integration
