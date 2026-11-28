@@ -1,7 +1,6 @@
 lean-posix: a second signal during the handler's cleanup can end the process before the terminal's modes are restored
 
-Question: should the handler restore the terminal's modes before it writes, with the signals that could cut it short blocked or ignored?
-Options: restore modes first and ignore SIGPIPE around the write, after a reproducing test | keep as is and state the limit
+Decided by the coordinator and the models 2026-11-29 (round 20261129-000501-655d): restore the terminal's modes first, then write, after a reproducing test; do not change the SIGPIPE disposition. Not chosen: ignoring SIGPIPE around the write, a process-wide change the reorder makes unnecessary; keeping the order.
 
 Found by sol (round 20261128-170609-8add), from reading `c/term.c`; predates item
 3pbobp; not reproduced. `handler` has SA_RESETHAND and SA_NODEFER, and `leave`
