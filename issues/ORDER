@@ -9,6 +9,7 @@ hilref lean-posix: recheck what the docs and issue 2kfkur say about IO.Process.s
 4cxhy4 lean-posix: killSession can signal a process that took a member's pid between its second getsid and its kill: accept the window or find a fix
 ldk3yp lean-posix: entering the full screen twice keeps the terminal as first found
 hkwdnc lean-posix: installHandlers keeps a signal that is ignored ignored, so writeAll to a gone reader says EPIPE
+w6wlep lean-posix: the spawn result pipe's read end stays above 2, and pipe setup failures are checked
 
 ## Proposed
 
@@ -19,7 +20,6 @@ atkubz lean-posix: test the record barrier with the helper held before it publis
 xk4ozb lean-posix: `keep` fails with EBADF when the caller was started with its 0 closed
 cdpga6 lean-posix: killNow, kill and the waits refuse a pid number that means a group or every process by accident
 nmze72 lean-posix: dupPrivate and dup2 report failure, and dupPrivate's copy is close-on-exec from the start
-w6wlep lean-posix: the spawn result pipe's read end stays above 2, and pipe setup failures are checked
 fqhwlg lean-posix: watchSession, ExitWatch and processStart report their real failures
 hnqfnr lean-posix: state or fix what the pid, session and spawn contracts do not keep
 
