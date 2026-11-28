@@ -1,7 +1,6 @@
 lean-posix: publish main with its breaking changes, after the consumers' adaptations are verified
 
-Question: how should the unpublished commits on main, which hold breaking changes, be published?
-Options: once, after the queued breaking items land and rr2's and lean-tui's adaptations pass their checks | push main now without any pin tag | push main and a pin tag now, without the consumer check Rule 6 asks for
+Decided by user 2026-11-28: once, after the queued breaking items land and rr2's and lean-tui's adaptations pass their checks. Not chosen: push main now without any pin tag | push main and a pin tag now, without the consumer check Rule 6 asks for.
 
 Holds the merged items pye4nf (push for wd54aa), cl4upm (push for 3pbobp), c6yafn (nmze72) and 426fnd (fqhwlg). The coordinator and the models recommend the first option (round 20261129-000501-655d, sol, hydrogen and fable). lean-posix has no entry in the owner's rr2 registry, so no standing approval covers a push.
 
