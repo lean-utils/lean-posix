@@ -1,5 +1,7 @@
 ## Next, in order
 
+tt3qat lean-posix: lake test has no deadline, so a broken binding hangs it instead of failing it
+
 ## Proposed
 
 pms2lm lean-posix: a ctty spawn near ARG_MAX fails at the helper where the program alone would start
@@ -21,7 +23,6 @@ h3zm2i lean-posix: an audit token kept across a restart of its holder, bound to 
 gow7ql lean-posix: an audit token kept for 2^32 forks and execs can match a later process
 izq5r3 lean-posix: execResume with successorTakes passes on another process's hand-over, and the next build starts with its signals blocked
 zszqle lean-posix: takeHanded while the full screen is entered rewrites the saved terminal with the handlers able to read it
-tt3qat lean-posix: lake test has no deadline, so a broken binding hangs it instead of failing it
 mnbhzw lean-posix: trySpawn leaves the child the parent's ignored signals and mask, unlike Lean's spawn
 hrvtk6 lean-posix: killSession may report an execing member as refused and leave it running, after two EPERM in a row
 gujez3 lean-posix: killSession spends rounds without waiting on a member that gives no token or whose token is dead, and can report it left
