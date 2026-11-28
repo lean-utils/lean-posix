@@ -17,12 +17,12 @@ rrorao lean-posix: lakefile rebuilds the C when the deployment target changes, a
 cdpga6 lean-posix: killNow, kill and the waits refuse a pid number that means a group or every process by accident
 tuw6vt lean-posix: Posix.exec with an empty argv passes NULL to execvp
 nmze72 lean-posix: dupPrivate and dup2 report failure, and dupPrivate's copy is close-on-exec from the start
+fqhwlg lean-posix: watchSession, ExitWatch and processStart report their real failures
 
 ## Proposed
 
 pms2lm lean-posix: a ctty spawn near ARG_MAX fails at the helper where the program alone would start
 atkubz lean-posix: test the record barrier with the helper held before it publishes
-fqhwlg lean-posix: watchSession, ExitWatch and processStart report their real failures
 hnqfnr lean-posix: state or fix what the pid, session and spawn contracts do not keep
 
 ## Needs a decision
