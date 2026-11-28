@@ -11,6 +11,7 @@ ldk3yp lean-posix: entering the full screen twice keeps the terminal as first fo
 hkwdnc lean-posix: installHandlers keeps a signal that is ignored ignored, so writeAll to a gone reader says EPIPE
 w6wlep lean-posix: the spawn result pipe's read end stays above 2, and pipe setup failures are checked
 xk4ozb lean-posix: `keep` fails with EBADF when the caller was started with its 0 closed
+ushjt5 lean-posix: openPty starts the slave's termios from the pty's own attributes
 
 ## Proposed
 
