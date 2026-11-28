@@ -18,7 +18,7 @@ nmze72 lean-posix: dupPrivate and dup2 report failure, and dupPrivate's copy is 
 fqhwlg lean-posix: watchSession, ExitWatch and processStart report their real failures
 hnqfnr lean-posix: a helper that dies before its exec fails the spawn, a refused pid does not hide a later member, and openPty's doc matches trySpawn
 qf3j2y lean-posix: refuse strings and offsets that libc would read as something else
-d2vdz6 lean-posix: the theoretical limits the audit found: state them, fix them or leave them
+d2vdz6 lean-posix: environment writes beside a spawn's read, a drain that a second reader blocks, and the stated SIGCHLD limit
 
 ## Proposed
 
