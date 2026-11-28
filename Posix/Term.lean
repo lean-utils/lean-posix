@@ -6,6 +6,20 @@ terminal is put back however the program ends: on its own, on an error, and on
 every signal that ends a process and can be caught. A program can also hand the
 terminal as found to the next build of itself that it executes in the same process
 (`Posix.execResume`), through the environment variable `LEAN_POSIX_TERMIOS`.
+
+## After a stop
+
+A process stopped by SIGSTOP finds, when it is continued, the terminal in whatever
+mode the shell left it. Nothing here reclaims it from a signal handler, which could
+write in the middle of a frame: `Posix.kqSetup`'s kqueue reports SIGCONT
+(`KqEvents.continued`) and the program's own loop calls `termCtl (.reenter mouse)`,
+then repaints. A shell's `fg` of a job that runs in the background sends no
+SIGCONT, so a program continued in the background should call it at once and not
+draw until it returns; it then reads until `termRead` gives `.nothing`. A read of the terminal in that loop is `termRead`, which
+never waits for a line when the terminal is not raw.
+
+The one number written by hand here is `termRead`'s EWOULDBLOCK (35), asserted in
+`c/abi.c`; the C is `c/term.c`, with the SDK's headers.
 -/
 
 namespace Posix
@@ -26,17 +40,56 @@ inductive TermMouse where
 - `enter mouse` enters the full screen (the alternate screen, no cursor, no
   autowrap, cleared) in raw mode, with the mouse reports `mouse` names; 1 when
   stdin is no terminal;
+- `reenter mouse` takes the full screen again after the process was stopped: raw
+  mode made from the terminal as found (the current mode is never read, as it may
+  be the shell's), then the end of a partial escape sequence and of synchronized
+  output (CAN, ST, `ESC [ ? 2026 l`), then what `enter mouse` writes, which clears
+  the screen: the program repaints it all, and then reads with `termRead` until it
+  gives `.nothing`, as input typed while the terminal was in canonical mode raises
+  no event on `Posix.kqSetup`'s kqueue when raw mode makes it readable. The mode is set first, with SIGTTOU at
+  its default action and unblocked (both put back after), so in the background
+  the kernel stops the process group there, nothing written, again each time it is
+  continued in the background, and the call goes through only in the foreground;
+  an interrupted call is retried. 0 on success; 1 when the full screen is not
+  entered, nothing done, or when a signal left it during the call and did not end
+  the process (another thread having changed that signal); else the errno, nothing written: EIO (5) when the process
+  group is orphaned in the background, so no shell will ever continue it there;
+  the screen is then given up (a later `leave` or signal writes nothing and leaves
+  the terminal alone) and the program should end without writing to the terminal.
+  The check of the foreground (the kernel's, in the change of mode) and the writes
+  after it are not atomic: a process stopped and put in the background between them
+  writes there. An ending signal sent while it is stopped, whichever thread it is
+  delivered to, ends the process here, the screen left, before it would stop again,
+  unless the calling thread blocks that signal. For that, `reenter` and
+  `installHandlers` keep a kqueue that records the ending signals as they are
+  sent; so a signal the program ignored or caught elsewhere and later gave back its
+  default or this handler, with no `installHandlers` or `reenter` between, ends the
+  process at the next `reenter`. Not covered, the process then staying stopped
+  until continued once more: a signal sent between that check and a change of mode
+  that stops the process; a kqueue that could not be made; and a process stopped
+  inside another call on the terminal (`termRead`, a write under TOSTOP,
+  `leave`). And a signal handled on another thread while `enter` or `reenter`
+  changes the mode or writes is not held off: the process may end with the
+  terminal raw or the full screen entered. The `continued` of the SIGCONT that ended a stop here is still reported
+  by the program's kqueue afterwards, and a second `reenter` for it is harmless;
 - `leave` leaves it, turning every kind of mouse report off and putting the
   pointer shape back to the terminal's default whichever way it was entered (a
   build started by `execResume` does not know how its predecessor entered it),
-  and puts the terminal back as found;
+  and puts the terminal back as found; it writes first what ends a partial escape
+  sequence and synchronized output, as `reenter` does. Called in the background it
+  is stopped by SIGTTOU like any change of the terminal's mode;
 - `installHandlers` installs a handler of every signal that ends a process and
   can be caught, and ignores SIGTSTP (so `kill -TSTP` cannot stop the program
   with the terminal raw); an ignored signal survives exec, so a child started
   after it inherits SIGTSTP ignored unless it calls `Posix.defaultSignals`
   first. Such a signal arriving leaves the full screen, then ends the process
   by that signal, as the handler has reset itself; a signal arriving while the
-  terminal is being restored restores it again before it ends the process;
+  terminal is being restored restores it again before it ends the process. In the
+  background (stdin the controlling terminal, its foreground another process
+  group's) it writes what leaves the full screen, with SIGTTOU blocked, and
+  leaves the terminal's mode as it is, so the signal ends the process instead of
+  SIGTTOU stopping it. A stopped process runs the handler only once it is
+  continued (a shell's `kill` of a stopped job sends SIGCONT too);
 - `handOver` puts the terminal as found into the environment, as
   `LEAN_POSIX_TERMIOS` in hex, for the next build `execResume` starts (1 when the
   full screen was not entered), and `dropHanded` takes it out again when that
@@ -46,6 +99,7 @@ inductive TermMouse where
   is written and nothing cleared (1 when it is not there or not whole). -/
 inductive TermOp where
   | enter (mouse : TermMouse)
+  | reenter (mouse : TermMouse)
   | leave
   | installHandlers
   | handOver
@@ -59,6 +113,9 @@ private def TermOp.code : TermOp → UInt32
   | .enter .buttons => 0
   | .enter .off => 1005
   | .enter .anyMotion => 1006
+  | .reenter .buttons => 1007
+  | .reenter .off => 1008
+  | .reenter .anyMotion => 1009
   | .leave => 1000
   | .installHandlers => 1001
   | .takeHanded => 1002
@@ -68,7 +125,8 @@ private def TermOp.code : TermOp → UInt32
 /-- Two ops never share a number, so the C does what the op names. Private, as
 `TermOp.code` is: a check of the encoding, not something to apply outside. -/
 private theorem TermOp.code_injective (a b : TermOp) (h : a.code = b.code) : a = b := by
-  rcases a with ((_ | _ | _) | _ | _ | _ | _ | _) <;> rcases b with ((_ | _ | _) | _ | _ | _ | _ | _) <;>
+  rcases a with ((_ | _ | _) | (_ | _ | _) | _ | _ | _ | _ | _) <;>
+    rcases b with ((_ | _ | _) | (_ | _ | _) | _ | _ | _ | _ | _) <;>
     first | rfl | (simp [TermOp.code] at h)
 
 /-- No op is a signal's number (1 to 31: macOS's `NSIG` is 32, asserted in
@@ -76,13 +134,14 @@ private theorem TermOp.code_injective (a b : TermOp) (h : a.code = b.code) : a =
 for a number no op encodes; this keeps the two sets of numbers apart all the
 same, so neither can be read as the other. Private, as `TermOp.code` is. -/
 private theorem TermOp.code_no_signal (op : TermOp) : ¬ (1 ≤ op.code ∧ op.code ≤ 31) := by
-  rcases op with ((_ | _ | _) | _ | _ | _ | _ | _) <;> decide
+  rcases op with ((_ | _ | _) | (_ | _ | _) | _ | _ | _ | _ | _) <;> decide
 
 @[extern "lean_posix_term_ctl"]
 private opaque termCtlRaw (op : UInt32) : IO UInt32
 
 /-- Does `op` (see `TermOp`) to the terminal at stdin and stdout: 0 on success, 1
-where `TermOp` says it fails; the other ops always give 0.
+where `TermOp` says it fails, and for `reenter` the errno of a failed change of
+mode; the other ops always give 0.
 
 Leaving resets the pointer shape a program may have set with OSC 22 by writing
 `ESC ] 22 ; ESC \`, before leaving the alternate screen, whose shape stack is the
@@ -97,7 +156,8 @@ process-global. The handler `installHandlers` installs is a `void handler(int)`
 there, with SA_RESETHAND, which resets it as the signal arrives, and SA_NODEFER,
 which leaves the signal unblocked while it runs, so `raise` ends the process at
 once with the default action. It is plain C that calls nothing of Lean's, only
-`write`, `tcsetattr` and `raise`, which are async-signal-safe; `raise` returns
+`write`, `tcsetattr`, `tcgetpgrp`, `getpgrp`, `pthread_sigmask`, the signal set
+operations and `raise`, which are async-signal-safe; `raise` returns
 only when the signal is ignored or blocked by then (another thread changing the
 signal), and errno is then put back. -/
 def termCtl (op : TermOp) : IO UInt32 :=
@@ -110,5 +170,40 @@ reports, the pointer moving with no button held, when `motion`
 Leave it with `termCtl .leave`. -/
 def termEnter (mouse : Bool := true) (motion : Bool := false) : IO UInt32 :=
   termCtl (.enter (if motion then .anyMotion else if mouse then .buttons else .off))
+
+/-- What `termRead` found. -/
+inductive TermRead where
+  /-- The bytes that were there, at least one. -/
+  | bytes (bytes : ByteArray)
+  /-- Nothing to read now: in canonical mode, no whole line. -/
+  | nothing
+  /-- The end of the input: the terminal hung up, or in canonical mode the
+  end-of-file character on an empty line. -/
+  | ended
+  /-- The errno: ENOTTY (25) when stdin is no terminal, EIO (5) in the background
+  with SIGTTIN ignored or blocked or the process group orphaned, or that of the
+  open or the read. -/
+  | failed (errno : UInt32)
+
+/-- `termRead`'s result from the C's: 35 is EWOULDBLOCK. -/
+private def TermRead.ofRaw : Except UInt32 ByteArray → TermRead
+  | .error e => if e == 35 then .nothing else .failed e
+  | .ok b => if b.isEmpty then .ended else .bytes b
+
+@[extern "lean_posix_term_read"]
+private opaque termReadRaw (n : USize) : IO (Except UInt32 ByteArray)
+
+/-- At most `n` bytes of the terminal at stdin, without ever waiting for them,
+whatever mode the terminal is in: `Posix.read` of descriptor 0 waits for a whole
+line when the shell has put the terminal back in canonical mode, even after a wait
+that found input. It opens the terminal again, non-blocking, for the one read
+(/dev/tty when stdin is the controlling terminal, so another user than the
+terminal's owner can; else by its name), so the flags of descriptor 0, which the
+shell shares, stay as they are.
+In the background the kernel stops the process with SIGTTIN, as for any read of
+the terminal, until it is continued. `n` 0 reads nothing (`.nothing`). -/
+def termRead (n : USize) : IO TermRead := do
+  if n == 0 then return .nothing
+  return TermRead.ofRaw (← termReadRaw n)
 
 end Posix

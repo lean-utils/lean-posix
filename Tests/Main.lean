@@ -6,7 +6,7 @@ import Posix
 Each binding against the system it binds, in a temporary directory. A failure
 prints what was expected and what came; the exit status is the number of failures.
 `tests term` and `tests term-signal` are the children the terminal tests start on
-a pty.
+a pty, and `tests term-job` the job that `Tests/term_job.c` stops and continues.
 -/
 
 open Posix
@@ -510,6 +510,15 @@ the errno. -/
 def disposition (sig : UInt32) : IO String := do
   return match ← dispositionRaw sig with
     | 0 => "dfl" | 1 => "ign" | 2 => "caught" | e => s!"errno {e - 1000}"
+
+/-- Whether the calling thread blocks signal `sig`: `sigprocmask` (how SIG_BLOCK,
+1, with no new set) reads its mask, a 32-bit `sigset_t`. -/
+@[extern c inline "({ extern int sigprocmask(int, const unsigned*, unsigned*); unsigned m = 0; sigprocmask(1, 0, &m); lean_io_result_mk_ok(lean_box((m >> (#1 - 1)) & 1u)); })"]
+opaque blocked (sig : UInt32) : IO Bool
+
+/-- Whether stdin is the controlling terminal: `tcgetpgrp` succeeds on it only. -/
+@[extern c inline "({ extern int tcgetpgrp(int); (void)(#1); lean_io_result_mk_ok(lean_box(tcgetpgrp(0) >= 0)); })"]
+opaque controlling (_ : Unit) : IO Bool
 
 /-- The calling thread's `pthread_t`, for `signalThread`. -/
 @[extern c inline "({ extern void* pthread_self(void); lean_io_result_mk_ok(lean_box_uint64((uint64_t)pthread_self())); })"]
@@ -1153,6 +1162,30 @@ def term (t : T) : IO Unit := do
   t.check "termCtl .takeHanded with nothing handed over fails" ((← termCtl .takeHanded) == 1)
   t.check "termCtl .handOver outside the full screen fails" ((← termCtl .handOver) == 1)
   discard <| termCtl .dropHanded
+  t.check "termCtl (.reenter .buttons) outside the full screen fails" ((← termCtl (.reenter .buttons)) == 1)
+  let out ← IO.Process.output { cmd := (← IO.appPath).toString, args := #["term-read-no-tty"] } (some "x")
+  t.check "termRead of a stdin that is no terminal is ENOTTY, and of 0 bytes reads nothing"
+    (out.exitCode == 0 && out.stdout == "failed 25 nothing\n") s!"{out.exitCode} {out.stdout.quote}"
+  let (m, s) ← t.pty
+  -- Its report comes on a pipe, whose end a child that dies early gives.
+  let (r, w) ← Posix.pipe
+  let pid ← spawn #[(← IO.appPath).toString, "term-read-other"] (stdin := s) (stdout := w)
+  close w
+  let ready := text (← read r 4096)
+  discard <| writeAll m "z".toUTF8
+  let code ← waitOutcome pid
+  let got := text (← read r 4096)
+  close r
+  close s
+  close m
+  t.check "termRead of a terminal that is not the controlling one reads what is there and never waits"
+    (ready == "ready" && code == .exited 0 && got == "nothing, read z, nothing.") s!"{ready} {repr code} {got.quote}"
+  -- A pipe kept open as stdin, so that no input comes beside the signal.
+  let (r, w) ← Posix.pipe
+  let code ← waitOutcome (← spawn #[(← IO.appPath).toString, "continued"] (stdin := r))
+  close r
+  close w
+  t.check "kqSetup reports SIGCONT as continued and nothing else" (code == .exited 0) s!"{repr code}"
   let enter := "\x1b[?1049h"
   let leave := "\x1b[?1049l"
   let (out, code) ← onPty "term"
@@ -1166,7 +1199,8 @@ def term (t : T) : IO Unit := do
   let pointerReset := "\x1b]22;\x1b\\"
   -- The whole leave string, in its order: the pointer reset before the alternate
   -- screen is left, as each screen has a shape stack of its own.
-  let leaveAll := s!"\x1b[?1006l{motionOff}\x1b[?1000l{pointerReset}\x1b[0m\x1b[?7h\x1b[?25h{leave}"
+  let cancel := "\x18\x1b\\\x1b[?2026l"
+  let leaveAll := s!"{cancel}\x1b[?1006l{motionOff}\x1b[?1000l{pointerReset}\x1b[0m\x1b[?7h\x1b[?25h{leave}"
   t.check "termCtl (.enter .buttons) does not turn any-motion reports on, and leaving resets them and the pointer"
     (!contains out motionOn && contains out leaveAll) out.quote
   -- 256 hex digits, 128 bytes, as every build before `c/term.c` wrote and read
@@ -1209,6 +1243,71 @@ def term (t : T) : IO Unit := do
     | _ => false
   t.check "termCtl .installHandlers ignores SIGTSTP, leaves SIGCONT alone, and defaultSignals puts SIGTSTP back"
     (out.exitCode == 0 && ok) s!"{out.exitCode} {out.stdout.quote}"
+
+def sayRead : TermRead → String
+  | .bytes b => s!"read {text b}"
+  | .nothing => "nothing"
+  | .ended => "ended"
+  | .failed e => s!"failed {e}"
+
+/-- A full-screen program's loop, as the job `Tests/term_job.c` runs on its
+controlling terminal, reporting each step as a line on stderr, so that only
+`termCtl` writes to the terminal. With `peek` it reads before it takes the
+terminal back. `q` ends it. -/
+partial def termJob (peek : Bool) : IO UInt32 := do
+  let say (line : String) : IO Unit := do
+    let err ← IO.getStderr
+    err.putStr (line ++ "\n")
+    err.flush
+  let read : IO String := sayRead <$> termRead 16
+  discard <| termCtl .installHandlers
+  if (← termEnter) != 0 then return 3
+  let kq ← kqOpen
+  kqSetup kq
+  say "ready"
+  -- Reads until nothing is left, at most `n` times: whether `q` came.
+  let rec readAll : Nat → IO Bool
+    | 0 => return false
+    | n + 1 => do
+      let got ← read
+      say got
+      if got == "read q" then return true
+      if got.startsWith "read " then readAll n else return false
+  let rec loop : IO UInt32 := do
+    let .ok ev ← kqWait kq false | return 4
+    if ev.continued then
+      if peek then say s!"before {← read}"
+      let r ← termCtl (.reenter .buttons)
+      say s!"reentered {r}"
+      -- SIGTTOU (22) as the job started with it, after `reenter` changed both.
+      if r == 0 && (← disposition 22) == "ign" then
+        say s!"ttou ignored, {if (← blocked 22) then "blocked" else "unblocked"}"
+      if r != 0 then
+        discard <| termCtl .leave
+        say "end"
+        return 0
+    -- What was typed while the terminal was cooked raises no event of its own.
+    if ev.input || ev.continued then
+      if ← readAll 100 then
+        discard <| termCtl .leave
+        return 0
+    loop
+  loop
+
+/-- `Tests/term_job.c`'s scenarios, each in a session of its own. -/
+def termStops (t : T) : IO Unit := do
+  let self ← IO.appPath
+  let some dir := self.parent | t.check "the tests have a directory" false
+  for (scenario, name) in [
+      ("foreground", "continued in the foreground: SIGCONT is reported, a read in canonical mode does not wait, reenter makes the terminal raw and the queued key is read"),
+      ("background", "continued in the background: reenter stops by SIGTTOU, ignored and blocked though it was, having written nothing, and goes through in the foreground"),
+      ("term-ttou", "SIGTERM to a background job stopped by SIGTTOU ends it, the screen left, the shell's terminal mode kept"),
+      ("term-stop", "SIGTERM to a background job stopped by SIGSTOP ends it the same way"),
+      ("term-running", "SIGTERM to a job running in the background ends it, the screen left, the shell's terminal mode kept"),
+      ("orphan", "reenter in an orphaned process group gives EIO, and nothing more is written")] do
+    let out ← IO.Process.output
+      { cmd := (dir / "lean-posix-term-job").toString, args := #[scenario, self.toString], setsid := true }
+    t.check name (out.exitCode == 0) s!"{out.exitCode} {out.stdout.quote} {out.stderr.quote}"
 
 def main (args : List String) : IO UInt32 := do
   match args with
@@ -1407,6 +1506,33 @@ def main (args : List String) : IO UInt32 := do
     defaultSignals
     IO.print s!"defaultSignals 18 {← disposition 18} 19 {← disposition 19}\n"
     return 0
+  | ["term-read-other"] =>
+    -- A terminal at stdin that is not the controlling one.
+    let a ← termRead 16
+    IO.print (if ← controlling () then "controlling" else "ready")
+    (← IO.getStdout).flush
+    let kq ← kqOpen
+    kqSetup kq
+    discard <| kqWait kq false
+    let b ← termRead 16
+    let c ← termRead 16
+    IO.print s!"{sayRead a}, {sayRead b}, {sayRead c}."
+    (← IO.getStdout).flush
+    return 0
+  | ["continued"] =>
+    let kq ← kqOpen
+    kqSetup kq
+    if (← kill (← IO.Process.getPID).toInt32 19) != 0 then return 3
+    -- A kqueue records a signal as it is sent, so a look finds it.
+    let ev ← kqWait kq true
+    unless ev == .ok { continued := true } do IO.println s!"{repr ev}"; return 4
+    return 0
+  | ["term-read-no-tty"] =>
+    let a ← termRead 16
+    let b ← termRead 0
+    IO.println s!"{sayRead a} {sayRead b}"
+    return 0
+  | ["term-job", mode] => termJob (mode == "peek")
   | ["term-signal"] =>
     discard <| termCtl .installHandlers
     if (← termCtl (.enter .buttons)) != 0 then return 3
@@ -1436,6 +1562,7 @@ def main (args : List String) : IO UInt32 := do
     spawns t dir
     spawnCwd t dir
     term t
+    termStops t
   finally
     IO.FS.removeDirAll dir
   return (← t.bad.get).toUInt32

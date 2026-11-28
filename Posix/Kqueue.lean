@@ -9,7 +9,7 @@ ways of waiting a program built on this library uses, each one blocking `kevent`
 - a process and its output pipe (`watchSession`, `nextEvent`): its end is the
   process exiting (EVFILT_PROC, NOTE_EXIT), not its output closing, which an orphan
   holding the pipe can put off for ever; and a directory, written to by others;
-- stdin, the window size, files and the exits of processes (`kqOpen`, `kqSetup`,
+- stdin, the window size, a continue after a stop, files and the exits of processes (`kqOpen`, `kqSetup`,
   `watch`, `watchExit`, `kqWait`, `kqWaitFor`), for a full-screen program that
   wakes on events only, or also when a given time has passed;
 - the exits of processes that need not be this program's children
@@ -74,8 +74,9 @@ opaque unwatchRead (kq fd : UInt32) : IO Unit
 @[extern "lean_posix_kq_open"]
 opaque kqOpen : IO UInt32
 
-/-- Watches stdin for input and SIGWINCH, which is ignored by default and still
-reaches the kqueue. -/
+/-- Watches stdin for input, SIGWINCH and SIGCONT. Neither signal's disposition is
+changed: at their defaults (SIGWINCH ignored, SIGCONT continuing a stopped
+process) both still reach the kqueue. -/
 @[extern "lean_posix_kq_setup"]
 opaque kqSetup (kq : UInt32) : IO Unit
 
@@ -86,8 +87,8 @@ before it watched and caught (EINVAL (22) for SIGKILL, SIGSTOP or a number that 
 no signal). Each is watched on `kq` before it is caught, so one that comes in
 between still has the effect it had before the call (its default, unless the
 program changed it), never a lost event. `nextSignal` reads them; `kqWait` would report
-any of them as `resized`, a new window size, so give them a kqueue of their own (from
-`kqOpen`) when the program also uses `kqWait`.
+any of them but SIGCONT (`continued`) as `resized`, a new window size, so give them
+a kqueue of their own (from `kqOpen`) when the program also uses `kqWait`.
 
 Caught, not ignored: an ignored signal stays ignored across exec, so a child
 started afterwards (by `spawn`, `trySpawn`, Lean's spawn, `posix_spawn`) would not
@@ -139,8 +140,13 @@ structure KqEvents where
   /-- stdin is readable (watched by `kqSetup`). -/
   input : Bool := false
   /-- SIGWINCH came, a new window size (watched by `kqSetup`), or another signal
-  watched on the kqueue. -/
+  but SIGCONT watched on the kqueue. -/
   resized : Bool := false
+  /-- SIGCONT came (watched by `kqSetup`): the process was continued, or was sent
+  the signal while running. A full-screen program takes its terminal again
+  (`termCtl (.reenter mouse)`) before it reads input or draws, then reads what
+  `termRead` has, which may raise no `input`. -/
+  continued : Bool := false
   /-- The descriptors of the files watched with tag 0 (`watch`) that changed. -/
   changed : Array UInt32 := #[]
   /-- A file watched with another tag changed. -/
@@ -149,14 +155,16 @@ structure KqEvents where
   exited : Array UInt32 := #[]
   deriving Repr, DecidableEq
 
-/-- `kqWaitUntil`'s result, encoded: or-ed, 1 input, 2 a signal, 8 a file with a
+/-- `kqWaitUntil`'s result, encoded: or-ed, 1 input, 2 a signal other than SIGCONT,
+32 SIGCONT, 8 a file with a
 tag other than 0 (4 and 16 mark the descriptors and pids that follow), or
 0x80000000 or-ed with the errno when the wait failed; the descriptors of the files
 of tag 0 that changed; the pids that exited. -/
 private def ofWaitRaw : UInt32 × Array UInt32 × Array UInt32 → Except UInt32 KqEvents
   | (m, changed, exited) =>
     if m &&& 0x80000000 != 0 then .error (m &&& 0x7fffffff)
-    else .ok { input := m &&& 1 != 0, resized := m &&& 2 != 0, changed, tagged := m &&& 8 != 0, exited }
+    else .ok { input := m &&& 1 != 0, resized := m &&& 2 != 0, continued := m &&& 32 != 0, changed,
+               tagged := m &&& 8 != 0, exited }
 
 /-- The wait of `kqWait` and `kqWaitFor`: with `forever`, until something happens;
 otherwise for at most `ms` milliseconds from the call, an interrupted wait

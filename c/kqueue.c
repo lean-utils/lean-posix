@@ -72,10 +72,11 @@ LEAN_EXPORT lean_obj_res lean_posix_kq_open(void) {
 }
 
 LEAN_EXPORT lean_obj_res lean_posix_kq_setup(uint32_t kq) {
-    struct kevent c[2];
+    struct kevent c[3];
     EV_SET(&c[0], STDIN_FILENO, EVFILT_READ, EV_ADD, 0, 0, NULL);
     EV_SET(&c[1], SIGWINCH, EVFILT_SIGNAL, EV_ADD, 0, 0, NULL);
-    kevent((int)kq, c, 2, NULL, 0, NULL);
+    EV_SET(&c[2], SIGCONT, EVFILT_SIGNAL, EV_ADD, 0, 0, NULL);
+    kevent((int)kq, c, 3, NULL, 0, NULL);
     return lean_io_result_mk_ok(lean_box(0));
 }
 
@@ -128,7 +129,7 @@ LEAN_EXPORT lean_obj_res lean_posix_watch(uint32_t kq, b_lean_obj_arg path, uint
  * which go into their arrays. */
 static uint32_t bit(const struct kevent *e) {
     return e->filter == EVFILT_READ     ? 1
-           : e->filter == EVFILT_SIGNAL ? 2
+           : e->filter == EVFILT_SIGNAL ? (e->ident == SIGCONT ? 32 : 2)
            : e->filter == EVFILT_PROC   ? 16
            : e->udata                   ? 8
                                         : 4;

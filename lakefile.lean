@@ -68,12 +68,28 @@ target «lean-posix-ctty» pkg : System.FilePath := do
     buildFileUnlessUpToDate' exe (compileExe exe #[o.toString, "-isysroot", sdk] lean.cc)
     return exe
 
+/-- `lean-posix-term-job`, the tests' C harness (`Tests/term_job.c`), which stops
+and continues a full-screen job on a pty as a shell does: built like
+`lean-posix-ctty`, for `tests` only. -/
+target «lean-posix-term-job» pkg : System.FilePath := do
+  let lean ← getLeanInstall
+  let (sdk, sdkTrace) ← macSdk
+  let obj ← buildO (pkg.buildDir / "test" / "term_job.o") (← inputTextFile (pkg.dir / "Tests" / "term_job.c"))
+    #["-I", (lean.includeDir / "clang").toString, "-isysroot", sdk] #["-O2", "-Wall", "-Wextra", "-Werror"]
+    lean.cc sdkTrace
+  let exe := pkg.binDir / "lean-posix-term-job"
+  obj.mapM fun o => do
+    addTrace (← sdkTrace)
+    addPlatformTrace
+    buildFileUnlessUpToDate' exe (compileExe exe #[o.toString, "-isysroot", sdk] lean.cc)
+    return exe
+
 /-- `lake test`: each binding against the system it binds. -/
 @[test_driver]
 lean_exe tests where
   srcDir := "Tests"
   root := `Main
-  needs := #[«lean-posix-ctty»]
+  needs := #[«lean-posix-ctty», «lean-posix-term-job»]
 
 /-- `lake exe spawnstress ROUNDS SPAWNS THREADS`: a diagnostic stress run of
 `trySpawn` while other threads call into libSystem, not a test

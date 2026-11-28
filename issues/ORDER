@@ -1,6 +1,5 @@
 ## Next, in order
 
-wd54aa lean-posix: reclaim the full screen after a stop: report SIGCONT, a re-entry op, a read that cannot block in canonical mode, and a background-safe ending handler
 3pbobp lean-posix: keep the terminal restorable across a hand-over to a new build: signals blocked over execv, taken by a constructor, SA_ONSTACK
 ilovqt Licence: Apache License 2.0, as Lean itself
 u7ijrz lean-posix: signal a process by its audit token, so a kill cannot reach a process that took a reused pid (probe first)
@@ -25,6 +24,11 @@ qf3j2y lean-posix: refuse strings and offsets that libc would read as something 
 
 pms2lm lean-posix: a ctty spawn near ARG_MAX fails at the helper where the program alone would start
 atkubz lean-posix: test the record barrier with the helper held before it publishes
+pye4nf lean-posix: push main and the pin/<sha12> tag of wd54aa to origin after its integration
+eqihuw lean-posix: an ending signal handled on another thread during a terminal change can leave the terminal raw
+42f4wb lean-posix: a signal the program once ignored or caught can end it at a later reenter
+6o3k65 lean-posix: a background program can stay stopped after SIGTERM in the windows reenter does not cover
+a6a5uz lean-posix: the ending-signal handler blocks for ever in its write when the terminal takes no output
 
 ## Needs a decision
 

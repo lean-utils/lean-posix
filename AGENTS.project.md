@@ -97,7 +97,7 @@ Modules, each under `Posix/`, all in `namespace Posix`:
 - `Kqueue.lean` (imports `Fd`): four kinds of waiting. A process and its
   output pipe and a directory (`openEvents`, `watchSession` and its
   `SessionWatch`, `nextEvent`,
-  `unwatchRead`); a full-screen program's stdin, SIGWINCH, files and process
+  `unwatchRead`); a full-screen program's stdin, SIGWINCH, SIGCONT, files and process
   exits (`kqOpen`, `kqSetup`, `watch`, `watchExit`, `unwatchExit`, `kqWait`,
   `kqWaitFor` and their `KqEvents`); the exits of processes that need not be children
   (`watchExits`, `ExitWatch`, `ExitWatch.forget`, `ExitWatch.wait`,
@@ -106,12 +106,15 @@ Modules, each under `Posix/`, all in `namespace Posix`:
   with `struct kevent`, `struct sigaction` and the constants from the SDK's
   headers; `ExitWatch`'s bookkeeping is Lean.
 - `Term.lean`: `termCtl` (one entry point by a `TermOp`: enter with a
-  `TermMouse` mode, leave, install signal handlers, hand the terminal across
-  exec through `LEAN_POSIX_TERMIOS`; its numbers private to the module, with
-  theorems that they are distinct and no signal's) and `termEnter`. Its C is
-  `c/term.c`, which keeps the saved terminal and an "entered" flag in two
-  statics, so the terminal state is process-global; a signal arrives only at
-  its handler, never through `termCtl`.
+  `TermMouse` mode, take it again after a stop, leave, install signal handlers,
+  hand the terminal across exec through `LEAN_POSIX_TERMIOS`; its numbers private
+  to the module, with theorems that they are distinct and no signal's),
+  `termEnter` and `termRead` (the terminal read without waiting, through an open
+  of its own; `TermRead`). Its C is `c/term.c`, which keeps the saved terminal,
+  an "entered" flag and a kqueue recording the ending signals as they are sent in
+  statics, so the terminal state is process-global; a signal
+  arrives only at its handler, never through `termCtl`
+  (`docs/decisions/0003-reenter-after-stop.md`).
 - `c/abi.c`: no code, only `_Static_assert`s of the inline expressions'
   numbers and struct layouts against the SDK's.
 
@@ -133,7 +136,9 @@ module imports another; nothing here imports a consumer. The tests import
   `catchSignals` catches the signals it is given process-wide with a no-op handler; `termCtl`
   installs handlers for every catchable terminating signal, ignores SIGTSTP,
   changes stdin's termios and writes escape sequences to stdout;
-  `defaultSignals`/`defaultPipe` change signal dispositions; `trySpawn`
+  `defaultSignals`/`defaultPipe` change signal dispositions; `termCtl .reenter`
+  stops the process group (SIGTTOU) in the background, and ends this process when
+  an ending signal was sent meanwhile; `trySpawn`
   starts processes with `posix_spawn`, never `fork`, and a `ctty` spawn runs
   (and a `record` one) the executable `lean-posix-ctty` it finds next to `IO.appPath` with the
   child's descriptors and environment: whoever can write that directory
@@ -168,7 +173,9 @@ Other users, if any, are not known here.
 - `lake test`: the `tests` executable (`Tests/Main.lean`, which needs the
   `lean-posix-ctty` target, built next to it), each binding
   against the real system in a temporary directory, the terminal tests in
-  children it starts on a pty (`tests term`, `tests term-signal`); the exit
+  children it starts on a pty (`tests term`, `tests term-signal`) and, for stops
+  and continues, in jobs that the C harness `Tests/term_job.c` (the Lake target
+  `lean-posix-term-job`) runs on a controlling terminal (`tests term-job`); the exit
   status is the number of failures. Some tests run system programs (for
   example `stat(1)`) to compare results.
 - `lake exe spawnstress ROUNDS SPAWNS THREADS [KIND,...]`
