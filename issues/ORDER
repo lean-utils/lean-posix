@@ -12,6 +12,7 @@ gcygzj lean-posix: reenter can end the process for a signal sent while installHa
 htczpn lean-posix: killSession's exit watch can hold another process than the one signalled when a pid passes between the watch and the token
 dl6pfd lean-posix: signalAuditToken can say EPERM for a signal that meets an exec, which its doc and AuditToken's retry recipe do not allow for
 dszbfy lean-posix: `enter` and `reenter` report success when writing the screen fails
+bzwy6h lean-posix: the reads allocate the whole requested size before knowing a byte can be read
 
 ## Proposed
 
@@ -52,6 +53,5 @@ x45cjn lean-posix: a helper spawn now fails with EMFILE for a child with no free
 q2os2e lean-posix: a failed helper spawn blocks for ever when the caller may no longer signal the helper
 n77rdd lean-posix: test the exec acknowledgement's failed wait, refused watch of an exited helper and the helper's own watch report
 wwkoer lean-posix: a spawn whose wait for the exec fails reports the same stage as one that ran nothing
-bzwy6h lean-posix: the reads allocate the whole requested size before knowing a byte can be read
 
 ## Needs a decision
