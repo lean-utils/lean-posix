@@ -1,7 +1,6 @@
 lean-posix: ExitWatch.wait can close a descriptor number reused since, and block on a consumed exit
 
-Question: should ExitWatch own its kqueue privately (one-shot wait, waitAny and close), removing the public `kq`?
-Options: private one-shot owner with wait, waitAny and close | keep `kq` public and add only a taken state that stops a second close | keep the type and document both limits
+Decided by the coordinator and the models 2026-11-29 (round 20261129-000501-655d): keep `kq` public and add only a taken state that stops a second close (a later wait gives EBADF); a never-opened watch gives its errno, not 0. An exit consumed through the public `kq` stays a documented limit. Not chosen: a private one-shot owner with `waitAny` and `close`, which breaks rr2's uses of the public parts; documenting only.
 
 The part of item fqhwlg that was not done: its run changed neither `ExitWatch` nor `wait`. Both consult answers of round 20261128-205600-62e1 put consumer adaptation behind the owner's decision, and fable put removing the public `kq` and adding `waitAny` and `close` there too (another repository's contract and the item's scope).
 
