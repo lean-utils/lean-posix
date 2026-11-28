@@ -36,7 +36,6 @@ h3zm2i lean-posix: an audit token kept across a restart of its holder, bound to 
 gow7ql lean-posix: an audit token kept for 2^32 forks and execs can match a later process
 izq5r3 lean-posix: execResume with successorTakes passes on another process's hand-over, and the next build starts with its signals blocked
 zszqle lean-posix: takeHanded while the full screen is entered rewrites the saved terminal with the handlers able to read it
-nmmuhi lean-posix: killSession can end a later session that took the number, in windows its leader check does not cover
 adu5o3 lean-posix: killSession cannot end a session whose leader belongs to another user, this user's members included
 3llfb4 lean-posix: push main and the pin/<sha12> tag of svjnfu to origin after its integration
 prrsic rr2: move the lean-posix pin to the process identity: read the lpr3 record and call killSession with the leader's identity
@@ -44,3 +43,5 @@ tt3qat lean-posix: lake test has no deadline, so a broken binding hangs it inste
 mnbhzw lean-posix: trySpawn leaves the child the parent's ignored signals and mask, unlike Lean's spawn
 
 ## Needs a decision
+
+nmmuhi lean-posix: killSession can end a later session that took the number, in windows its leader check does not cover
