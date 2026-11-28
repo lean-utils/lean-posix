@@ -1,6 +1,7 @@
 ## Next, in order
 
 u7ijrz lean-posix: signal a process by its audit token, so a kill cannot reach a process that took a reused pid (probe first)
+b4a5vv Add .rr2/check: run lake test on every merge candidate, so integration no longer records the check as undeclared
 xie55v lean-posix: tests that can hang, fail falsely or pass without proving their claim
 hilref lean-posix: recheck what the docs and issue 2kfkur say about IO.Process.spawn on nightly-2026-11-19
 4cxhy4 lean-posix: killSession can signal a process that took a member's pid between its second getsid and its kill: accept the window or find a fix
