@@ -4,7 +4,8 @@ import Posix
 # `lake test`
 
 Each binding against the system it binds, in a temporary directory. A failure
-prints what was expected and what came; the exit status is the number of failures.
+prints what was expected and what came; the exit status is the number of failures,
+at most 255 (the kernel keeps eight bits of it, so 256 would read as 0).
 `tests term` and `tests term-signal` are the children the terminal tests start on
 a pty, and `tests term-job` the job that `Tests/term_job.c` stops and continues.
 -/
@@ -1902,4 +1903,4 @@ def main (args : List String) : IO UInt32 := do
     termStops t
   finally
     IO.FS.removeDirAll dir
-  return (← t.bad.get).toUInt32
+  return (min (← t.bad.get) 255).toUInt32

@@ -87,6 +87,9 @@ screen entered with and without mouse reports, left, and left on a signal, with 
 turned off and the pointer shape reset, stopped and continued, and handed to a new build with
 signals arriving on the way, in children on a pty.
 
+Before a change lands on `main`, the queue runner rr2 runs `main`'s `.rr2/check`
+on it: `lake test`, which builds every default target and runs these tests.
+
 ## License
 
 Apache License 2.0, see `LICENSE`.

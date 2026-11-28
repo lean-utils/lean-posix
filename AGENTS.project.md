@@ -2,13 +2,25 @@
 
 - Everything is Lean or C: the bindings, their tests, the checks (`lake build`,
   `lake test`) and any helper or stand-in a test needs. No shell, bash, perl or
-  Python files in this repository. A binding's C is either its own
+  Python files in this repository; the one exception is `.rr2/check` (below).
+  A binding's C is either its own
   `@[extern c inline "..."]` expression, which declares every function it calls,
   or a function in `c/*.c` bound with `@[extern "lean_posix_..."]`, which
   includes the SDK's headers (`DECISIONS.md`, "C files"). In `c/`, exported
   symbols are `lean_posix_*` and everything else is `static`. Lake compiles
   `c/*.c` (the `leanposixc` extern_lib in `lakefile.lean`) with the toolchain's
   clang against the macOS SDK, every warning an error.
+- `.rr2/check` is the check rr2 runs (from `main`'s tree) on each rebased merge
+  candidate before it lands: one shebang line, `#!/usr/bin/env -S lake test --`,
+  mode 100755.
+  - The `--` hands the script's own path, which the kernel appends, to the test
+    driver; Lake refuses it as an argument of `lake test` itself.
+    `Tests/Main.lean`'s `main` runs the whole suite for arguments it does not
+    name, so no name it matches may be such a path.
+  - `lake test` builds what `lake build` builds because the driver `needs` every
+    default target (`lakefile.lean`); a new default target goes there too.
+  - rr2 refuses a branch that changes `.rr2/check` until the owner approves it
+    (rr2's README, "The repository's checks at integration").
 - The queue is `issues/ORDER` with one `issues/ID.md` per item, in rr's format:
   sections `## Next, in order`, `## Proposed`, `## Needs a decision`; one
   `ID TITLE` line per item, ID six characters of a-z and 2-7; the item's file
@@ -193,7 +205,7 @@ Other users, if any, are not known here.
   runs on a controlling terminal (`tests term-job`, `tests --resume`; one job
   has `Tests/exec_signal.c`, the Lake target `lean-posix-exec-signal`, inserted
   to send a signal inside its `execv`); the exit status is the number of
-  failures. Some tests run system programs (for
+  failures, at most 255. Some tests run system programs (for
   example `stat(1)`) to compare results.
 - `lake exe spawnstress ROUNDS SPAWNS THREADS [KIND,...]`
   (`Diag/SpawnStress.lean`): a diagnostic stress run of `trySpawn` in fresh

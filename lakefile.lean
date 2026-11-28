@@ -99,12 +99,14 @@ target «lean-posix-exec-signal» pkg : System.FilePath := do
     buildFileUnlessUpToDate' lib (compileSharedLib lib #[o.toString, "-isysroot", sdk] lean.cc)
     return lib
 
-/-- `lake test`: each binding against the system it binds. -/
+/-- `lake test`: each binding against the system it binds. It needs every default
+target, so that `lake test` alone, the check `.rr2/check` runs, also builds what
+`lake build` builds; a new default target goes into `needs` too. -/
 @[test_driver]
 lean_exe tests where
   srcDir := "Tests"
   root := `Main
-  needs := #[«lean-posix-ctty», «lean-posix-term-job», «lean-posix-exec-signal»]
+  needs := #[Posix, leanposixc, «lean-posix-ctty», «lean-posix-term-job», «lean-posix-exec-signal»]
 
 /-- `lake exe spawnstress ROUNDS SPAWNS THREADS`: a diagnostic stress run of
 `trySpawn` while other threads call into libSystem, not a test
