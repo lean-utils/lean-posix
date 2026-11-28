@@ -140,7 +140,9 @@ Modules, each under `Posix/`, all in `namespace Posix`:
   `awaitExits`); catchable signals as events, each caught by a no-op handler
   that exec resets (`catchSignals`, `nextSignal`). Its C is `c/kqueue.c`,
   with `struct kevent`, `struct sigaction` and the constants from the SDK's
-  headers; `ExitWatch`'s bookkeeping is Lean.
+  headers; `ExitWatch`'s bookkeeping is Lean, its kqueue owned by a state
+  under a `Std.Mutex`, so one `wait` closes it
+  (`docs/decisions/0009-exit-watch-taken.md`).
 - `Term.lean`: `termCtl` (one entry point by a `TermOp`: enter with a
   `TermMouse` mode, take it again after a stop, leave, install signal handlers,
   hand the terminal across exec, as `LEAN_POSIX_TERMIOS` in the exec's own
@@ -158,7 +160,8 @@ Modules, each under `Posix/`, all in `namespace Posix`:
   (`docs/decisions/0004-hand-over-signals.md`).
 
 Allowed dependency directions: `Spawn` and `Kqueue` may import `Fd`
-(`Spawn` also imports `Std.Sync.Mutex` and `Std.Tactic.BVDecide`); no other
+(`Spawn` also imports `Std.Sync.Mutex` and `Std.Tactic.BVDecide`, `Kqueue`
+`Std.Sync.Mutex`); no other
 module imports another; nothing here imports a consumer. The tests import
 `Posix` only.
 

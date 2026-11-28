@@ -18,6 +18,7 @@
 #include "cstr.h"
 
 /* The errnos Posix/Kqueue.lean writes as numbers. */
+_Static_assert(ENOENT == 2, "ENOENT is 2");
 _Static_assert(ESRCH == 3, "ESRCH is 3");
 _Static_assert(EIO == 5, "EIO is 5");
 _Static_assert(EBADF == 9, "EBADF is 9");
@@ -237,9 +238,10 @@ LEAN_EXPORT lean_obj_res lean_posix_watch_exit(uint32_t kq, uint32_t pid) {
     return lean_io_result_mk_ok(lean_box_uint32(r));
 }
 
+/* `unwatchExitRaw`: 0 or the errno. */
 LEAN_EXPORT lean_obj_res lean_posix_unwatch_exit(uint32_t kq, uint32_t pid) {
-    change((int)kq, pid, EVFILT_PROC, EV_DELETE, 0, NULL);
-    return lean_io_result_mk_ok(lean_box(0));
+    uint32_t r = change((int)kq, pid, EVFILT_PROC, EV_DELETE, 0, NULL) != 0 ? (uint32_t)errno : 0;
+    return lean_io_result_mk_ok(lean_box_uint32(r));
 }
 
 LEAN_EXPORT lean_obj_res lean_posix_await_exits(uint32_t kq, uint32_t n) {

@@ -1,4 +1,5 @@
 import Posix.Fd
+import Std.Sync.Mutex
 
 /-!
 # kqueue: file, process and signal events
@@ -231,35 +232,72 @@ not its pid: a process that takes the pid after this one exited is not reported.
 @[extern "lean_posix_watch_exit"]
 opaque watchExit (kq pid : UInt32) : IO UInt32
 
-/-- Stops watching the exit of `pid` on `kq`. -/
+/-- `unwatchExit`'s result: 0 or the errno of the delete. -/
 @[extern "lean_posix_unwatch_exit"]
-opaque unwatchExit (kq pid : UInt32) : IO Unit
+private opaque unwatchExitRaw (kq pid : UInt32) : IO UInt32
+
+/-- Stops watching the exit of `pid` on `kq`; an exit that came and was not read
+is dropped with the watch. A failure is not said. -/
+def unwatchExit (kq pid : UInt32) : IO Unit :=
+  discard <| unwatchExitRaw kq pid
 
 /-- Blocks until `n` exits watched on `kq` have come: 0 then, or the errno of a
 failed wait. `kq` holds exit watches only; every event it gives counts as one. -/
 @[extern "lean_posix_await_exits"]
 opaque awaitExits (kq n : UInt32) : IO UInt32
 
-/-- The exits `watchExits` watches, and what it found of each pid it was given. -/
+/-- What an `ExitWatch` from `watchExits` still owns, shared by every copy of
+the value. -/
+private inductive ExitState where
+  /-- The kqueue, to be closed by `wait`, and the pids it watches. -/
+  | live (kq : UInt32) (watching : Array UInt32)
+  /-- No kqueue could be opened. -/
+  | unopened (errno : UInt32)
+  /-- A `wait` took the kqueue. -/
+  | taken
+
+/-- The exits `watchExits` watches, and what it found of each pid it was given.
+
+A value from `watchExits` and its copies (`{ w with .. }`, `forget`'s result)
+share one `state`, which holds the kqueue and the pids still watched: `wait` and
+`forget` act on those, whatever `kq` and `watching` of the value say, and only
+one `wait` ever has the kqueue. `kq` is public, and what is done through it the
+state does not see: an exit read from it (`kqWait`, `awaitExits`) or a pid
+deleted from it (`unwatchExit`) leaves `wait` waiting for an event that does not
+come, and a pid added to it (`watchExit`) may end the wait early. A caller that
+closes `kq` itself calls neither `wait` nor `forget` afterwards, as another
+kqueue may have taken the number, and does not close it during a call of
+either.
+
+A value built by hand has no `state`: `wait` and `forget` act on its `kq` and
+`watching`, and nothing stops a second `wait` from closing what took the number
+since. -/
 structure ExitWatch where
+  /-- The kqueue, which no child inherits, or 0xffffffff when none could be
+  opened. `wait` closes it. -/
   kq : UInt32
-  /-- Live when watched; each one's exit is reported once. -/
+  /-- Live when watched, those `forget` removed left out; each one's exit is
+  reported once. -/
   watching : Array UInt32
   /-- No live process had the pid: it has exited already, or never was. -/
   gone : Array UInt32
   /-- Not watched, each with the errno of why. -/
   failed : Array (UInt32 × UInt32)
+  /-- What the value owns, made by `watchExits`; none in a value built by
+  hand. -/
+  state : Option (Std.Mutex ExitState) := none
 
 /-- Watches the exits of `pids`, each pid once however often it is given. A kqueue
-that cannot be opened fails every pid with the errno of why, and `kq` is then
-0xffffffff, which is no descriptor. -/
+that cannot be opened fails every pid with the errno of why, `kq` is then
+0xffffffff, which is no descriptor, and `wait` gives that errno. -/
 def watchExits (pids : Array UInt32) : IO ExitWatch := do
   let kq ← match ← kqOpen with
     | .ok kq => pure kq
     | .error e =>
       let failed := pids.foldl (init := #[]) fun f pid =>
         if f.any (·.1 == pid) then f else f.push (pid, e)
-      return { kq := 0xffffffff, watching := #[], gone := #[], failed }
+      let state ← Std.Mutex.new (ExitState.unopened e)
+      return { kq := 0xffffffff, watching := #[], gone := #[], failed, state := some state }
   let mut w : ExitWatch := { kq, watching := #[], gone := #[], failed := #[] }
   for pid in pids do
     if w.watching.contains pid || w.gone.contains pid || w.failed.any (·.1 == pid) then continue
@@ -267,19 +305,64 @@ def watchExits (pids : Array UInt32) : IO ExitWatch := do
     | 0 => w := { w with watching := w.watching.push pid }
     | 3 => w := { w with gone := w.gone.push pid }
     | e => w := { w with failed := w.failed.push (pid, e) }
-  return w
+  let state ← Std.Mutex.new (ExitState.live kq w.watching)
+  return { w with state := some state }
 
-/-- Stops watching `pid`, which leaves `watching`. -/
+/-- Deletes the watch of `pid` from `kq`: whether no event of it can come any
+more, because it was deleted or `kq` holds none (ENOENT, 2: its exit was read). -/
+private def dropExit (kq pid : UInt32) : IO Bool := do
+  let e ← unwatchExitRaw kq pid
+  return e == 0 || e == 2
+
+/-- Stops watching `pid`: the value given back has it out of `watching`, and no
+`wait` of this watch, of an older copy either, waits for it. A pid whose watch
+cannot be deleted stays (EBADF, say, of a `kq` the caller closed); for a pid not
+watched nothing is deleted. The `watching` given back is what the watch still
+holds, which another `forget` may have made smaller than `w`'s. After a `wait`
+took the kqueue, one still blocked included (that wait is not changed), and for a
+watch that has no kqueue, nothing is done and `w` comes back. -/
 def ExitWatch.forget (w : ExitWatch) (pid : UInt32) : IO ExitWatch := do
-  unless w.watching.contains pid do return w
-  unwatchExit w.kq pid
-  return { w with watching := w.watching.filter (· != pid) }
+  match w.state with
+  | none =>
+    unless w.watching.contains pid do return w
+    unless ← dropExit w.kq pid do return w
+    return { w with watching := w.watching.filter (· != pid) }
+  | some state =>
+    -- Under the lock, so that no `wait` closes `kq` before the delete.
+    state.atomically do
+      let .live kq watching ← get | return w
+      unless watching.contains pid do return { w with watching }
+      unless ← dropExit kq pid do return { w with watching }
+      let watching := watching.filter (· != pid)
+      set (ExitState.live kq watching)
+      return { w with watching }
 
-/-- Blocks until every process in `watching` has exited, then closes the kqueue: 0
-when each has, or the errno of a failed wait, after which some may live. -/
-def ExitWatch.wait (w : ExitWatch) : IO UInt32 := do
-  let r ← if w.watching.isEmpty then pure 0 else awaitExits w.kq w.watching.size.toUInt32
-  close w.kq
+/-- Waits for `n` exits on `kq` and closes it, but not on EBADF (9): the number
+is then no kqueue of the watch's to close, and may be another's descriptor. -/
+private def awaitAndClose (kq n : UInt32) : IO UInt32 := do
+  let r ← if n == 0 then pure 0 else awaitExits kq n
+  unless r == 9 do close kq
   return r
+
+/-- Blocks until every process still watched has exited, then closes the kqueue: 0
+when each has, or the errno of a failed wait, after which some may live. The
+kqueue is closed then too: a watch is waited on once. A later `wait`, or one
+beside it, gives EBADF (9) and touches no descriptor. A watch whose kqueue could
+not be opened gives the errno of why, each time. A failed wait that says EBADF
+closes nothing. For a value built by hand see `ExitWatch`: one whose `kq` is
+0xffffffff gives EBADF. -/
+def ExitWatch.wait (w : ExitWatch) : IO UInt32 := do
+  match w.state with
+  | none =>
+    if w.kq == 0xffffffff then return 9
+    awaitAndClose w.kq w.watching.size.toUInt32
+  | some state =>
+    let s ← state.atomically <| modifyGet fun
+      | .unopened e => (ExitState.unopened e, ExitState.unopened e)
+      | s => (s, ExitState.taken)
+    match s with
+    | .live kq watching => awaitAndClose kq watching.size.toUInt32
+    | .unopened e => return e
+    | .taken => return 9
 
 end Posix

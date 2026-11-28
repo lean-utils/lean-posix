@@ -1058,8 +1058,8 @@ def kq (t : T) (dir : System.FilePath) : IO Unit := do
     t.check name
       (out.exitCode == 0 && out.stdout == want) s!"{out.exitCode} {out.stdout.quote} {out.stderr.quote}"
   let out ← IO.Process.output { cmd := "/bin/sh", args := #["-c", "ulimit -S -n 64 && exec \"$0\" kq-emfile", self] }
-  t.check "with no descriptor left, watchSession and kqOpen give EMFILE and watchExits fails each pid once with it"
-    (out.exitCode == 0 && out.stdout == "24 24 true true ok\n") s!"{out.exitCode} {out.stdout.quote} {out.stderr.quote}"
+  t.check "with no descriptor left, watchSession and kqOpen give EMFILE, watchExits fails each pid once with it and its wait gives it"
+    (out.exitCode == 0 && out.stdout == "24 24 true true ok 24 24 24\n") s!"{out.exitCode} {out.stdout.quote} {out.stderr.quote}"
   for (mode, errno_) in [("kq-first", "9"), ("kq-takes-0", "22")] do
     let out ← IO.Process.output { cmd := self, args := #["kq-setup-closed", mode] }
     t.check s!"kqSetup with stdin closed ({mode}) gives {errno_} and still watches SIGWINCH and SIGCONT"
@@ -1078,7 +1078,110 @@ def waiter : IO (UInt32 × IO.Process.Child { stdin := .piped, stdout := .null }
   let child ← IO.Process.spawn { cmd := "cat", stdin := .piped, stdout := .null }
   return (child.pid, child)
 
+/-- `ExitWatch`'s ownership of its kqueue: closed once, by `wait`, and nothing
+done to a number that is no longer the watch's. -/
+def exitOwnership (t : T) : IO Unit := do
+  let end_ (pid : UInt32) : IO Unit := discard <| killNow pid.toInt32
+  let (r, wr) ← Posix.pipe
+  -- A second wait over a number that another descriptor took, nothing watched
+  -- and then a process watched.
+  let w ← watchExits #[]
+  let first ← w.wait
+  let closed ← nonblocking w.kq
+  let took ← dup2 r w.kq
+  let second ← w.wait
+  let kept ← nonblocking w.kq
+  t.check "ExitWatch.wait closes the kqueue, and a second gives EBADF and leaves the number's new descriptor open (nothing watched)"
+    (first == 0 && closed == 2 && took == .ok () && second == 9 && kept == 0)
+    s!"{first} {closed} {repr took} {second} {kept}"
+  close w.kq
+  let (a, ca) ← waiter
+  let w ← watchExits #[a]
+  end_ a
+  let first ← w.wait
+  discard ca.wait
+  let closed ← nonblocking w.kq
+  let took ← dup2 r w.kq
+  let second ← w.wait
+  let kept ← nonblocking w.kq
+  t.check "ExitWatch.wait closes the kqueue, and a second gives EBADF and leaves the number's new descriptor open (a process watched)"
+    (first == 0 && closed == 2 && took == .ok () && second == 9 && kept == 0)
+    s!"{first} {closed} {repr took} {second} {kept}"
+  close w.kq
+  -- Another kqueue takes the number: a delete there would say ENOENT, and the
+  -- pid would be dropped.
+  let k ← newKq
+  let high ← highCopy k
+  close k
+  let took ← dup2 high w.kq
+  let after ← w.forget a
+  t.check "ExitWatch.forget after wait does nothing to a kqueue that took the number"
+    (took == .ok () && after.watching == #[a]) s!"{repr took} {after.watching}"
+  close high
+  close w.kq
+  -- The caller closed the kqueue and another descriptor, no kqueue, took the number.
+  let (b, cb) ← waiter
+  let w ← watchExits #[b]
+  close w.kq
+  let took ← dup2 r w.kq
+  let kept ← w.forget b
+  let res ← w.wait
+  let still ← nonblocking w.kq
+  t.check "ExitWatch.forget that cannot delete keeps the pid" (kept.watching == #[b]) s!"{kept.watching}"
+  t.check "ExitWatch.wait on a number that is no kqueue gives EBADF and does not close it"
+    (took == .ok () && res == 9 && still == 0) s!"{repr took} {res} {still}"
+  close w.kq
+  -- A value from before a `forget` waits for what the watch still holds.
+  let (c, cc) ← waiter
+  let w ← watchExits #[b, c]
+  let w1 ← w.forget b
+  let w2 ← w.forget c
+  t.check "ExitWatch.forget of a value from before another forget gives what the watch still holds"
+    (w1.watching == #[c] && w2.watching.isEmpty) s!"{w1.watching} {w2.watching}"
+  t.check "ExitWatch.wait of a value from before forget does not wait for the forgotten" ((← w.wait) == 0)
+  -- An exit read through the public `kq`: `forget` removes its pid.
+  let w ← watchExits #[b, c]
+  end_ c
+  let read ← kqWait w.kq false
+  let w1 ← w.forget c
+  end_ b
+  let res ← w1.wait
+  t.check "ExitWatch.forget removes a pid whose exit was read from the kqueue already"
+    (read == .ok { exited := #[c] } && w1.watching == #[b] && res == 0) s!"{repr read} {w1.watching} {res}"
+  discard cb.wait
+  discard cc.wait
+  -- Two waits at once: one is refused while the process lives.
+  let (d, cd) ← waiter
+  let w ← watchExits #[d]
+  let one ← IO.asTask w.wait .dedicated
+  let two ← IO.asTask w.wait .dedicated
+  let refused ← IO.ofExcept (← IO.waitAny [one, two])
+  let pending := !((← IO.hasFinished one) && (← IO.hasFinished two))
+  end_ d
+  let a ← IO.ofExcept one.get
+  let b ← IO.ofExcept two.get
+  t.check "of two ExitWatch.waits one gives EBADF at once and the other waits for the exit"
+    (refused == 9 && pending && ((a == 9 && b == 0) || (a == 0 && b == 9))) s!"{refused} {pending} {a} {b}"
+  discard cd.wait
+  -- A copy made with `with` shares what the watch owns.
+  let w ← watchExits #[]
+  let copy : ExitWatch := { w with gone := #[1] }
+  let first ← copy.wait
+  let second ← w.wait
+  t.check "ExitWatch.wait of a copy takes the watch from the value it was made of" (first == 0 && second == 9)
+    s!"{first} {second}"
+  -- A value built by hand, as a stand-in for a watch that failed.
+  let none_ : ExitWatch := { kq := 0xffffffff, watching := #[], gone := #[], failed := #[(1, 9)] }
+  let some_ : ExitWatch := { kq := 0xffffffff, watching := #[1], gone := #[], failed := #[] }
+  let x ← none_.wait
+  let y ← some_.wait
+  t.check "ExitWatch.wait of a hand-built value on no kqueue gives EBADF, watching nothing or not"
+    (x == 9 && y == 9) s!"{x} {y}"
+  close r
+  close wr
+
 def exits (t : T) : IO Unit := do
+  exitOwnership t
   let end_ (pid : UInt32) : IO Unit := discard <| killNow pid.toInt32
   -- Live processes, watched, then ended: the wait returns once both have exited.
   let (a, ca) ← waiter
@@ -2645,9 +2748,10 @@ def main (args : List String) : IO UInt32 := do
     let w ← watchExits #[me, me]
     let failed := w.watching.isEmpty && w.gone.isEmpty && w.failed == #[(me, 24)]
     let noKq := w.kq == 0xffffffff
+    let waits := (← w.wait, ← w.wait, ← (← watchExits #[]).wait)
     let some last := taken.head? | return 1
     close last
-    IO.println s!"{sayErrno session} {sayErrno kq} {failed} {noKq} {sayErrno (← kqOpen)}"
+    IO.println s!"{sayErrno session} {sayErrno kq} {failed} {noKq} {sayErrno (← kqOpen)} {waits.1} {waits.2.1} {waits.2.2}"
     return 0
   | ["kq-setup-closed", mode] =>
     -- Stdin closed here, before the kqueue takes its number or after.
