@@ -12,7 +12,6 @@ tuw6vt lean-posix: Posix.exec with an empty argv passes NULL to execvp
 pms2lm lean-posix: a ctty spawn near ARG_MAX fails at the helper where the program alone would start
 4cxhy4 lean-posix: killSession can signal a process that took a member's pid between its second getsid and its kill: accept the window or find a fix
 atkubz lean-posix: test the record barrier with the helper held before it publishes
-tzxwsb lean-posix: watchSession's dir as an Option
 xk4ozb lean-posix: `keep` fails with EBADF when the caller was started with its 0 closed
 hilref lean-posix: recheck what the docs and issue 2kfkur say about IO.Process.spawn on nightly-2026-11-19
 cdpga6 lean-posix: killNow, kill and the waits refuse a pid number that means a group or every process by accident
@@ -23,3 +22,5 @@ hnqfnr lean-posix: state or fix what the pid, session and spawn contracts do not
 ldk3yp lean-posix: entering the full screen twice keeps the terminal as first found
 
 ## Needs a decision
+
+tzxwsb lean-posix: watchSession's dir as an Option
