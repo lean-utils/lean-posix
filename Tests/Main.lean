@@ -470,6 +470,12 @@ def records (t : T) (dir : System.FilePath) : IO Unit := do
     let refused ← (do discard act; pure false) <|> pure true
     t.check s!"a record descriptor that is {name} is refused before anything starts" refused
   close pr; close pw
+  -- With the caller's 0 closed, the result pipe takes no number the child's own
+  -- 0 would show, with `keep` (which inherits an open 0).
+  let out ← IO.Process.output
+    { cmd := (← IO.appPath).toString, args := #["record-closed-stdin", (dir / "record-closed").toString] }
+  t.check "record with the caller's 0 closed and keep: the child's 0 stays closed"
+    (out.exitCode == 0 && out.stdout == "0 closed\n") s!"{out.exitCode} {out.stdout.quote} {out.stderr.quote}"
 
 /-- The exit status of `tests lock-handed PATH FD` with `fd`, and `open` (a shell
 redirection) before it: 0 once it took over the lock, else the errno or 255, or
@@ -2245,6 +2251,17 @@ def main (args : List String) : IO UInt32 := do
     let pid ← spawn #["/bin/pwd", "-P"] (cwd := some dir)
     discard <| waitpid pid
     return 0
+  | ["record-closed-stdin", path] =>
+    -- Its 0 closed here, as in `cwd-closed-stdin`, after the record's file is
+    -- open, so that the result pipe is the first to find the number free. The
+    -- child is a shell, which opens nothing at 0 as it starts.
+    let .ok fd ← lockFile path false | return 1
+    close 0
+    let pid ← spawn #["/bin/sh", "-c", "if (: 9<&0) 2>/dev/null; then echo 0 open; else echo 0 closed; fi"]
+      (keep := some #[]) (record := some fd)
+    let code ← waitpid pid
+    unlock fd
+    return code
   | ["open-fds", limit] =>
     -- An ioctl on each number, which opens nothing: EBADF (9) when it is closed.
     let open_ ← (List.range (limit.toNat?.getD 0)).filterM fun fd => do

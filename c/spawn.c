@@ -17,16 +17,26 @@
 
 #include <lean/lean.h>
 
+/* A pipe in `p`, both ends close-on-exec: 0, or -1 with errno and no end left
+   open. */
+static int pipe_cloexec(int p[2]) {
+    if (pipe(p) != 0) return -1;
+    if (fcntl(p[0], F_SETFD, FD_CLOEXEC) == 0 && fcntl(p[1], F_SETFD, FD_CLOEXEC) == 0) return 0;
+    int e = errno;
+    close(p[0]);
+    close(p[1]);
+    errno = e;
+    return -1;
+}
+
 /* Both ends close-on-exec, the read end in the low 32 bits; or the high bit
    or-ed with the errno. */
 LEAN_EXPORT lean_obj_res lean_posix_pipe_raw(void) {
     int p[2];
     uint64_t r;
-    if (pipe(p) != 0) {
+    if (pipe_cloexec(p) != 0) {
         r = (1ULL << 63) | (uint32_t)errno;
     } else {
-        fcntl(p[0], F_SETFD, FD_CLOEXEC);
-        fcntl(p[1], F_SETFD, FD_CLOEXEC);
         r = (uint64_t)(uint32_t)p[0] | ((uint64_t)(uint32_t)p[1] << 32);
     }
     return lean_io_result_mk_ok(lean_box_uint64(r));
@@ -266,15 +276,21 @@ LEAN_EXPORT lean_obj_res lean_posix_spawn(b_lean_obj_arg paths, b_lean_obj_arg a
         if (nul < 0) res = failed(STAGE_DEVNULL, errno);
     }
     if (!res && helped) {
-        if (pipe(p) != 0) res = failed(STAGE_PIPE, errno);
+        if (pipe_cloexec(p) != 0) res = failed(STAGE_PIPE, errno);
         else {
-            fcntl(p[0], F_SETFD, FD_CLOEXEC);
-            fcntl(p[1], F_SETFD, FD_CLOEXEC);
-            /* Above 2, so that no stream of the child's overwrites it. */
-            p[1] = above2(p[1]);
-            if (p[1] < 0) {
+            /* Both above 2: so that no stream of the child's overwrites the
+               write end, and so that a 0, 1 or 2 the parent has closed, whose
+               number either end may have taken, stays closed in the child. */
+            p[0] = above2(p[0]);
+            if (p[0] < 0) {
                 res = failed(STAGE_PIPE, errno);
-                close(p[0]);
+                close(p[1]);
+            } else {
+                p[1] = above2(p[1]);
+                if (p[1] < 0) {
+                    res = failed(STAGE_PIPE, errno);
+                    close(p[0]);
+                }
             }
         }
     }

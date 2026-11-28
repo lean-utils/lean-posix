@@ -1,6 +1,5 @@
 ## Next, in order
 
-w6wlep lean-posix: the spawn result pipe's read end stays above 2, and pipe setup failures are checked
 xk4ozb lean-posix: `keep` fails with EBADF when the caller was started with its 0 closed
 ushjt5 lean-posix: openPty starts the slave's termios from the pty's own attributes
 rrorao lean-posix: lakefile rebuilds the C when the deployment target changes, and say where a dependency's ctty helper lands
