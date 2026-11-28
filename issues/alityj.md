@@ -9,4 +9,27 @@ Each item's full text is in git history: `git log --diff-filter=D -p -- issues/<
 Check: `lake test`.
 
 Accepted:
-- pms2lm eqihuw 42f4wb 6o3k65 a6a5uz w67hpa skeuqi rmn3f2 on3gu4 h3zm2i gow7ql hrvtk6 gujez3 h7zhbo swib6l 4huuwf sqd2aa zcab24 7oodhl acatpe ndd5tm x45cjn q2os2e wwkoer: 
+- pms2lm: a ctty spawn near ARG_MAX fails at the helper where the program alone would start
+- eqihuw: an ending signal handled on another thread during a terminal change can leave the terminal raw
+- 42f4wb: a signal the program once ignored or caught can end it at a later reenter
+- 6o3k65: a background program can stay stopped after SIGTERM in the windows reenter does not cover
+- a6a5uz: the ending-signal handler blocks for ever in its write when the terminal takes no output
+- w67hpa: a successor started in the background with a pending signal dies leaving the full screen entered
+- skeuqi: a signal another thread is handling when execResume's execv ends that thread is lost
+- rmn3f2: let a successor read or set the handed mouse mode without clearing the screen
+- on3gu4: processAuditToken could say EPERM of a live child of the same user that execs
+- h3zm2i: an audit token kept across a restart of its holder, bound to the boot
+- gow7ql: an audit token kept for 2^32 forks and execs can match a later process
+- hrvtk6: killSession may report an execing member as refused and leave it running, after two EPERM in a row
+- gujez3: killSession spends rounds without waiting on a member that gives no token or whose token is dead, and can report it left
+- h7zhbo: a background enter gives 1 after `fg` instead of entering
+- swib6l: installHandlers leaves the terminal unrestored when abort or a fault meets an ignored signal
+- 4huuwf: a signal set to ignored on another thread during installHandlers can get the handler
+- sqd2aa: `keep` still fails with EBADF for an inherited 0, 1 or 2 that is close-on-fork or a kqueue
+- zcab24: the inline expressions left in the tests and Diag write declarations and constants by hand, unchecked
+- 7oodhl: kqSetup's errno does not say which watch failed, nor whether SIGWINCH is watched
+- acatpe: the helper can wait for a foreign holder of the go pipe when its caller execs or a debugger takes it over
+- ndd5tm: a helper that dies before greeting can keep a spawn waiting for a foreign holder of the result pipe
+- x45cjn: a helper spawn now fails with EMFILE for a child with no free descriptor
+- q2os2e: a failed helper spawn blocks for ever when the caller may no longer signal the helper
+- wwkoer: a spawn whose wait for the exec fails reports the same stage as one that ran nothing
