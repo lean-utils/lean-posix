@@ -42,9 +42,9 @@ default and none blocked.
 ## Platform
 
 macOS only: the constants (flags, errnos, ioctl numbers, struct layouts) are
-macOS's. The C files take them from the SDK's headers; the errnos and signal
-numbers the Lean sources and their doc comments write as numbers are macOS's too,
-those listed in `c/abi.c` checked against the SDK.
+macOS's. The C files take them from the SDK's headers; the errnos the Lean
+sources and their doc comments write as numbers are macOS's too, each also
+asserted against the SDK in its module's C file.
 
 The deployment target is the compiler's default (none is set), or
 `MACOSX_DEPLOYMENT_TARGET`. The C picks between an API and its older `_np` name

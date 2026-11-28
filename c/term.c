@@ -20,6 +20,11 @@
 
 #include <lean/lean.h>
 
+/* The errnos Posix/Term.lean writes as numbers. */
+_Static_assert(EIO == 5, "EIO is 5");
+_Static_assert(ENOTTY == 25, "ENOTTY is 25");
+_Static_assert(EWOULDBLOCK == 35, "EWOULDBLOCK is 35");
+
 /* The terminal as found, and whether the full screen is entered (so `saved` is
  * to be put back). `on` is read by the signal handler. */
 static struct termios saved;

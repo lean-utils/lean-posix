@@ -26,13 +26,12 @@ or the Command Line Tools, found by `xcrun --show-sdk-path` at build time) and
 Lean's headers, every warning an error: `c/term.c`, `c/kqueue.c`, `c/pty.c`,
 `c/fd.c`, `c/lock.c`, `c/process.c` and `c/spawn.c`, the bindings of
 `Posix/Term.lean`, `Posix/Kqueue.lean`, `Posix/Pty.lean`, `Posix/Fd.lean`,
-`Posix/Lock.lean`, `Posix/Process.lean` and `Posix/Spawn.lean`, and `c/abi.c`, which
-links nothing and fails the build when a
-number or struct layout an inline expression writes by hand differs from the
-SDK's. The SDK's path and build version and `MACOSX_DEPLOYMENT_TARGET` are part
-of each object's trace (`macSdk`), so another SDK or deployment target compiles
-and checks them again. A default target, so `lake build` checks them too; Lake
-links this library into every executable of a package that requires
+`Posix/Lock.lean`, `Posix/Process.lean` and `Posix/Spawn.lean`. Their
+`_Static_assert`s of the errnos `Posix/` writes as numbers fail the build when
+the SDK's differ. The SDK's path and build version and `MACOSX_DEPLOYMENT_TARGET`
+are part of each object's trace (`macSdk`), so another SDK or deployment target
+compiles and checks them again. A default target, so `lake build` checks them
+too; Lake links this library into every executable of a package that requires
 lean-posix. -/
 @[default_target]
 extern_lib leanposixc pkg := do
@@ -109,6 +108,16 @@ target «lean-posix-exec-signal» pkg : System.FilePath := do
     buildFileUnlessUpToDate' lib (compileSharedLib lib #[o.toString, "-isysroot", sdk] lean.cc)
     return lib
 
+/-- `Tests/support.c`, the externs of `Tests/Main.lean` on signal actions and
+masks: an object compiled like `leanposixc`'s, linked into `tests`
+only. -/
+target «lean-posix-test-support» pkg : System.FilePath := do
+  let lean ← getLeanInstall
+  let (sdk, sdkTrace) ← macSdk
+  buildO (pkg.buildDir / "test" / "support.o") (← inputTextFile (pkg.dir / "Tests" / "support.c"))
+    #["-I", lean.includeDir.toString, "-I", (lean.includeDir / "clang").toString, "-isysroot", sdk]
+    #["-O2", "-fPIC", "-Wall", "-Wextra", "-Werror"] lean.cc sdkTrace
+
 /-- `lake test`: each binding against the system it binds. It needs every default
 target, so that `lake test` alone, the check `.rr2/check` runs, also builds what
 `lake build` builds; a new default target goes into `needs` too. -/
@@ -116,6 +125,7 @@ target, so that `lake test` alone, the check `.rr2/check` runs, also builds what
 lean_exe tests where
   srcDir := "Tests"
   root := `Main
+  moreLinkObjs := #[«lean-posix-test-support»]
   needs := #[Posix, leanposixc, «lean-posix-ctty», «lean-posix-term-job», «lean-posix-exec-signal»]
 
 /-- `lake exe spawnstress ROUNDS SPAWNS THREADS`: a diagnostic stress run of

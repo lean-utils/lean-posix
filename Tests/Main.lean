@@ -8,6 +8,8 @@ prints what was expected and what came; the exit status is the number of failure
 at most 255 (the kernel keeps eight bits of it, so 256 would read as 0).
 `tests term` and `tests term-signal` are the children the terminal tests start on
 a pty, and `tests term-job` the job that `Tests/term_job.c` stops and continues.
+The externs here on `struct sigaction` and `sigset_t` are in `Tests/support.c`,
+with the SDK's headers.
 -/
 
 open Posix
@@ -555,27 +557,26 @@ def handed (t : T) (dir : System.FilePath) : IO Unit := do
   | .ok fd => t.check "closing the descriptor taken over lets the lock go" true; unlock fd
   | .error e => t.check "closing the descriptor taken over lets the lock go" false s!"errno {e}"
 
-/-- Takes SA_RESTART (2) off the handler `sig` has, so a blocking call the signal
+/-- Takes SA_RESTART off the handler `sig` has, so a blocking call the signal
 interrupts fails with EINTR: 0, or the errno. A test's own, as no binding installs
-a handler that returns without SA_RESTART. `struct sigaction` as macOS lays it out
-(handler, a 32-bit mask, flags). -/
-@[extern c inline "({ extern int sigaction(int, const void*, void*); extern int* __error(void); struct { void (*h)(int); unsigned m; int f; } a; unsigned r = 0; if (sigaction((int)#1, 0, &a) != 0) r = (unsigned)*__error(); else { a.f &= ~2; if (sigaction((int)#1, &a, 0) != 0) r = (unsigned)*__error(); } lean_io_result_mk_ok(lean_box_uint32(r)); })"]
+a handler that returns without SA_RESTART. -/
+@[extern "lean_posix_test_no_restart"]
 opaque noRestart (sig : UInt32) : IO UInt32
 
 /-- `disposition`'s code: 0, 1 or 2, or 1000 plus the errno. -/
-@[extern c inline "({ extern int sigaction(int, const void*, void*); extern int* __error(void); struct { void (*h)(int); unsigned m; int f; } a; uint32_t r; if (sigaction((int)#1, 0, &a) != 0) r = 1000u + (unsigned)*__error(); else r = a.h == (void (*)(int))0 ? 0u : a.h == (void (*)(int))1 ? 1u : 2u; lean_io_result_mk_ok(lean_box_uint32(r)); })"]
+@[extern "lean_posix_test_disposition"]
 opaque dispositionRaw (sig : UInt32) : IO UInt32
 
 /-- What signal `sig` does in this process, as `sigaction` reads it: "dfl" for its
-default (SIG_DFL, 0), "ign" when ignored (SIG_IGN, 1), "caught" for a handler, or
+default (SIG_DFL), "ign" when ignored (SIG_IGN), "caught" for a handler, or
 the errno. -/
 def disposition (sig : UInt32) : IO String := do
   return match ← dispositionRaw sig with
     | 0 => "dfl" | 1 => "ign" | 2 => "caught" | e => s!"errno {e - 1000}"
 
-/-- Whether the calling thread blocks signal `sig`: `sigprocmask` (how SIG_BLOCK,
-1, with no new set) reads its mask, a 32-bit `sigset_t`. -/
-@[extern c inline "({ extern int sigprocmask(int, const unsigned*, unsigned*); unsigned m = 0; sigprocmask(1, 0, &m); lean_io_result_mk_ok(lean_box((m >> (#1 - 1)) & 1u)); })"]
+/-- Whether the calling thread blocks signal `sig`, as its mask says
+(`pthread_sigmask` with no new set). -/
+@[extern "lean_posix_test_blocked"]
 opaque blocked (sig : UInt32) : IO Bool
 
 /-- Whether stdin is the controlling terminal: `tcgetpgrp` succeeds on it only. -/
@@ -1854,8 +1855,8 @@ opaque setEnv (name value : @& String) : IO Bool
 @[extern c inline "({ extern int pthread_main_np(void); lean_io_result_mk_ok(lean_box(pthread_main_np() != 0)); })"]
 opaque onFirstThread : IO Bool
 
-/-- Adds signal `sig` to the calling thread's mask (SIG_BLOCK, 1 on macOS). -/
-@[extern c inline "({ extern int pthread_sigmask(int, const unsigned int*, unsigned int*); unsigned int s = 1u << (#1 - 1); lean_io_result_mk_ok(lean_box(pthread_sigmask(1, &s, 0) != 0)); })"]
+/-- Adds signal `sig` to the calling thread's mask: whether that failed. -/
+@[extern "lean_posix_test_block_signal"]
 opaque blockSignal (sig : UInt32) : IO Bool
 
 /-- A line of a job's report, on its stderr. -/

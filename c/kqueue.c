@@ -15,6 +15,10 @@
 
 #include <lean/lean.h>
 
+/* The errnos Posix/Kqueue.lean writes as numbers. */
+_Static_assert(ESRCH == 3, "ESRCH is 3");
+_Static_assert(EINVAL == 22, "EINVAL is 22");
+
 /* Applies one change to `kq`: kevent's result. */
 static int change(int kq, uintptr_t ident, int16_t filter, uint16_t flags, uint32_t fflags, void *udata) {
     struct kevent c;

@@ -33,7 +33,9 @@ The owner's standing rulings for this repository (AGENTS.md, Rule 5).
   The other bindings stay inline expressions; moving one into `c/` is its own
   change.
 - 2026-11-28, a note on the state, no new ruling: since then the other bindings
-  moved into `c/` too, and `Posix/` holds no inline expression.
+  moved into `c/` too, and `Posix/` holds no inline expression; `c/abi.c` is
+  deleted (item 7jmon7), the errnos the Lean sources write as numbers asserted
+  in each module's C file instead.
 
 ## Toolchain
 

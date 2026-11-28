@@ -3,11 +3,12 @@
 - Everything is Lean or C: the bindings, their tests, the checks (`lake build`,
   `lake test`) and any helper or stand-in a test needs. No shell, bash, perl or
   Python files in this repository; the one exception is `.rr2/check` (below).
-  A binding's C is either its own
-  `@[extern c inline "..."]` expression, which declares every function it calls,
-  or a function in `c/*.c` bound with `@[extern "lean_posix_..."]`, which
-  includes the SDK's headers (`DECISIONS.md`, "C files"). In `c/`, exported
-  symbols are `lean_posix_*` and everything else is `static`. Lake compiles
+  A binding's C is a function in `c/*.c` bound with
+  `@[extern "lean_posix_..."]`, which includes the SDK's headers
+  (`DECISIONS.md`, "C files"). The tests' externs on `struct sigaction` and
+  `sigset_t` are in `Tests/support.c`, linked into `tests` only, its symbols
+  `lean_posix_test_*`. In `c/`, exported symbols are `lean_posix_*` and
+  everything else is `static`. Lake compiles
   `c/*.c` (the `leanposixc` extern_lib in `lakefile.lean`) with the toolchain's
   clang against the macOS SDK, every warning an error.
 - `.rr2/check` is the check rr2 runs (from `main`'s tree) on each rebased merge
@@ -30,13 +31,14 @@
   each change committed at once; never by hand or with `ad todo`, which edits
   without the lock. An agent rr2 runs on an item changes no file under
   `issues/`: rr2 finishes the item and adds its proposals.
-- macOS only: every constant (flags, errnos, ioctl numbers, struct layouts,
-  `__error()` for errno) is macOS's. In an inline expression it is written as a
-  number, listed in its module's header and, when it has a header name,
-  asserted against the SDK in `c/abi.c` (`_Static_assert`), so a wrong one fails
-  the build; a number an expression starts using gets its assertion there in
-  the same change. `c/*.c` use the headers' names instead. A Linux port would be new work (inotify and
-  poll, Linux termios), not a change to a binding.
+- macOS only: every constant (flags, errnos, ioctl numbers, struct layouts) is
+  macOS's. `c/*.c` take them from the SDK's headers by name. Each errno that
+  `Posix/` writes as a number, in code or a doc comment, is also asserted
+  against the SDK in that module's C file (`_Static_assert`); one a module
+  starts writing gets its assertion there in the same change. The assertion is
+  a second copy: that the Lean number matches it is kept by hand. A Linux port
+  would be new work (inotify and poll, Linux termios), not a change to a
+  binding.
 - Toolchain: `lean-toolchain`, `leanprover/lean4:nightly-2026-11-19`, the one
   every Lean repository of the owner uses (the owner's decision of
   2026-11-21, `DECISIONS.md`, "Toolchain"); no Lake dependencies.
@@ -144,8 +146,6 @@ Modules, each under `Posix/`, all in `namespace Posix`:
   runs in every program that links it, before Lean's runtime starts: it takes a
   terminal handed to this process and unblocks the signals `execResume` blocks
   (`docs/decisions/0004-hand-over-signals.md`).
-- `c/abi.c`: no code, only `_Static_assert`s of the inline expressions'
-  numbers and struct layouts against the SDK's.
 
 Allowed dependency directions: `Spawn` and `Kqueue` may import `Fd`
 (`Spawn` also imports `Std.Sync.Mutex` and `Std.Tactic.BVDecide`); no other
@@ -154,11 +154,14 @@ module imports another; nothing here imports a consumer. The tests import
 
 ## Trust, effects and failure
 
-- Every binding is FFI into libc on macOS, unchecked by Lean: an expression's
-  struct layout or constant that is wrong for the running OS is undefined
-  behavior. `c/abi.c` checks those with a header name against the SDK the
-  build uses; a hand-written function declaration in an expression is not
-  checked, and the rest is caught only by `lake test` on that OS.
+- Every binding is FFI into libc on macOS, unchecked by Lean. `c/*.c` take
+  declarations, struct layouts and constants from the SDK the build uses, and
+  assert the errnos `Posix/` writes. Not checked, and caught only by `lake
+  test` on that OS: that an `opaque`'s type and its C function agree (signature,
+  result encoding), and that a number in Lean matches the C's. The
+  `@[extern c inline]` expressions left in `Tests/Main.lean` and
+  `Diag/SpawnStress.lean` write their declarations, and in the tests some
+  constants and layouts, by hand, unchecked.
 - Privileged or process-wide effects: `exec`/`execResume` replace the
   process; `killNow` and `kill` signal any pid or group the caller names, and
   `killSession` every process of the session whose leader's identity it is given,
@@ -207,10 +210,11 @@ Other users, if any, are not known here.
 ## Verification
 
 - `lake build`: the library and `leanposixc`, the C of `c/` (which fails on a
-  wrong number in `c/abi.c`); the macOS SDK (Xcode or the Command Line Tools,
+  false `_Static_assert`); the macOS SDK (Xcode or the Command Line Tools,
   `xcrun --show-sdk-path`) is a build requirement, of every consumer too.
 - `lake test`: the `tests` executable (`Tests/Main.lean`, which needs the
-  `lean-posix-ctty` target, built next to it), each binding
+  `lean-posix-ctty` target, built next to it, and links `Tests/support.c`, the
+  Lake target `lean-posix-test-support`), each binding
   against the real system in a temporary directory, the terminal tests in
   children it starts on a pty (`tests term`, `tests term-signal`) and, for stops
   and continues, and for the hand-over to a new build and stack overflows, in jobs
@@ -241,8 +245,8 @@ normative; the post is not required reading.
   is a sum whose constructors carry only the data valid in that phase (no bag
   of flags and Options); decisions are a pure
   `step : State → Input → State × Array Out`, effects done by a thin IO
-  shell. In this library most code is the shell: a binding is one C
-  expression, and what it decides there cannot be proved in Lean.
+  shell. In this library most code is the shell: a binding is a C
+  function, and what it decides there cannot be proved in Lean.
 - Make illegal states and illegal arguments unrepresentable where the type
   says it plainly: an inductive instead of a numeric code (an `op`, a stage
   number, a bit in a mask), an `Except` or a structure instead of a high bit

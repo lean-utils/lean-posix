@@ -17,6 +17,11 @@
 
 #include <lean/lean.h>
 
+/* The errnos Posix/Fd.lean writes as numbers. */
+_Static_assert(ENOENT == 2, "ENOENT is 2");
+_Static_assert(EISDIR == 21, "EISDIR is 21");
+_Static_assert(EFTYPE == 79, "EFTYPE is 79");
+
 LEAN_EXPORT lean_obj_res lean_posix_dup2(uint32_t from, uint32_t to) {
     dup2((int)from, (int)to);
     return lean_io_result_mk_ok(lean_box(0));

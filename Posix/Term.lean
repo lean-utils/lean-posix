@@ -57,8 +57,8 @@ SIGCONT, so a program continued in the background should call it at once and not
 draw until it returns; it then reads until `termRead` gives `.nothing`. A read of the terminal in that loop is `termRead`, which
 never waits for a line when the terminal is not raw.
 
-The one number written by hand here is `termRead`'s EWOULDBLOCK (35), asserted in
-`c/abi.c`; the C is `c/term.c`, with the SDK's headers.
+The C is `c/term.c`, with the SDK's headers, which asserts the errnos written
+here as numbers, `termRead`'s EWOULDBLOCK (35) among them.
 -/
 
 namespace Posix

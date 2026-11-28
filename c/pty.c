@@ -14,6 +14,11 @@
 
 #include <lean/lean.h>
 
+/* The errnos Posix/Pty.lean writes as numbers. */
+_Static_assert(EBADF == 9, "EBADF is 9");
+_Static_assert(EMFILE == 24, "EMFILE is 24");
+_Static_assert(ENOTTY == 25, "ENOTTY is 25");
+
 static lean_object *pair(uint32_t a, uint32_t b) {
     lean_object *p = lean_alloc_ctor(0, 2, 0);
     lean_ctor_set(p, 0, lean_box_uint32(a));

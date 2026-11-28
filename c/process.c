@@ -19,6 +19,14 @@
 
 #include <lean/lean.h>
 
+/* The errnos Posix/Process.lean writes as numbers. */
+_Static_assert(EPERM == 1, "EPERM is 1");
+_Static_assert(ESRCH == 3, "ESRCH is 3");
+_Static_assert(EIO == 5, "EIO is 5");
+_Static_assert(EINVAL == 22, "EINVAL is 22");
+_Static_assert(EAGAIN == 35, "EAGAIN is 35");
+_Static_assert(ENOSYS == 78, "ENOSYS is 78");
+
 LEAN_EXPORT lean_obj_res lean_posix_exec(b_lean_obj_arg argv, b_lean_obj_arg what) {
     size_t n = lean_array_size(argv);
     char **v = malloc((n + 1) * sizeof(char *));

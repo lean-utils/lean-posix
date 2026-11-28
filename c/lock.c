@@ -11,6 +11,12 @@
 
 #include <lean/lean.h>
 
+/* The errnos Posix/Lock.lean writes as numbers. */
+_Static_assert(ENOENT == 2, "ENOENT is 2");
+_Static_assert(EEXIST == 17, "EEXIST is 17");
+_Static_assert(ENOTDIR == 20, "ENOTDIR is 20");
+_Static_assert(EWOULDBLOCK == 35, "EWOULDBLOCK is 35");
+
 /* `flock(fd, op)`, asked again after each EINTR: flock's result. */
 static int lock(int fd, int op) {
     int k;
