@@ -40,5 +40,3 @@ tt3qat lean-posix: lake test has no deadline, so a broken binding hangs it inste
 mnbhzw lean-posix: trySpawn leaves the child the parent's ignored signals and mask, unlike Lean's spawn
 
 ## Needs a decision
-
-3llfb4 lean-posix: push main and the pin/<sha12> tag of svjnfu to origin after its integration
