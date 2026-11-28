@@ -33,6 +33,8 @@
  * INT32_MIN ends this process with status 7 before it reaches the kernel, so a
  * library that does not refuse them signals nothing, and `kill(INT32_MAX, 0)`,
  * a pid no process has, answers 0: how the tests see that the guard is there.
+ * With LEAN_POSIX_TEST_REFUSE_MALLOC set to a size (`tests exec-no-memory`),
+ * the first `malloc` of exactly that many bytes fails with ENOMEM.
  */
 #include <errno.h>
 #include <libproc.h>
@@ -166,6 +168,29 @@ static int doubled_listallpids(void *buffer, int size) {
             }
     return n;
 }
+
+/* Read once, as this library is loaded, never in `malloc`: with a `getenv` there
+   the jobs of `execResume` and of a refused raw mode failed. */
+static size_t refused_size = 0;
+
+__attribute__((constructor)) static void read_refused_size(void) {
+    const char *s = getenv("LEAN_POSIX_TEST_REFUSE_MALLOC");
+    if (s) refused_size = strtoull(s, NULL, 10);
+}
+
+static void *refused_malloc(size_t size) {
+    static atomic_flag refused = ATOMIC_FLAG_INIT;
+    if (refused_size != 0 && size == refused_size && !atomic_flag_test_and_set(&refused)) {
+        errno = ENOMEM;
+        return NULL;
+    }
+    return malloc(size);
+}
+
+__attribute__((used, section("__DATA,__interpose"))) static const struct {
+    void *(*replacement)(size_t);
+    void *(*replacee)(size_t);
+} interposed_malloc = {refused_malloc, malloc};
 
 __attribute__((used, section("__DATA,__interpose"))) static const struct {
     int (*replacement)(pid_t, int);

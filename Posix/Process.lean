@@ -16,7 +16,9 @@ namespace Posix
 
 /-- Becomes the command `argv` (looked up on `PATH`, `argv[0]` its name), in this
 process with this environment. Should that fail it says why after `what` on
-stderr, and returns. -/
+stderr, and returns. So it does, with no `execvp`, for an empty `argv`, which names
+no command (EINVAL), and when there is no memory for the array `execvp` takes
+(ENOMEM). -/
 @[extern "lean_posix_exec"]
 opaque exec (argv : @& Array String) (what : @& String) : IO Unit
 

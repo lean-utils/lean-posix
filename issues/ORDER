@@ -1,6 +1,5 @@
 ## Next, in order
 
-tuw6vt lean-posix: Posix.exec with an empty argv passes NULL to execvp
 nmze72 lean-posix: dupPrivate and dup2 report failure, and dupPrivate's copy is close-on-exec from the start
 fqhwlg lean-posix: watchSession, ExitWatch and processStart report their real failures
 hnqfnr lean-posix: a helper that dies before its exec fails the spawn, a refused pid does not hide a later member, and openPty's doc matches trySpawn
@@ -44,5 +43,6 @@ urs4gu lean-posix: test that the spawn's /dev/null and result pipe write end sta
 sqd2aa lean-posix: `keep` still fails with EBADF for an inherited 0, 1 or 2 that is close-on-fork or a kqueue
 oxhcpy lakefile: with no MACOSX_DEPLOYMENT_TARGET, the host's macOS version is in no trace of the C objects
 zcab24 lean-posix: the inline expressions left in the tests and Diag write declarations and constants by hand, unchecked
+swdrgi lean-posix: exec and spawn cut an argument, path or env entry at a NUL byte
 
 ## Needs a decision

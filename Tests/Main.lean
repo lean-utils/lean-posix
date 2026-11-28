@@ -1041,6 +1041,25 @@ def throwsEINVAL (wait : IO α) : IO Bool := do
     | .invalidArgument _ 22 _ => return true
     | _ => return false
 
+/-- What `exec` refuses without an `execvp`: an empty `argv`, and an array for
+which no memory is given (`Tests/exec_signal.c` fails the allocation). Each in a
+child, which says "returned" when `exec` does. -/
+def execRefusals (t : T) : IO Unit := do
+  let app := (← IO.appPath).toString
+  let out ← IO.Process.output { cmd := app, args := #["exec-empty"] }
+  t.check "exec of an empty argv says EINVAL after what, and returns"
+    (out.exitCode == 0 && out.stdout == "returned\n" && out.stderr == "x: Invalid argument\n")
+    s!"{out.exitCode} {out.stdout.quote} {out.stderr.quote}"
+  let faults := ((← IO.appPath).parent.getD ".") / "lean-posix-exec-signal.dylib"
+  -- 12346 pointers: `exec`'s array for the child's 12345 arguments.
+  let out ← IO.Process.output
+    { cmd := app, args := #["exec-no-memory"],
+      env := #[("DYLD_INSERT_LIBRARIES", some faults.toString),
+        ("LEAN_POSIX_TEST_REFUSE_MALLOC", some (toString (12346 * 8)))] }
+  t.check "exec with no memory for its array says ENOMEM after what, and returns"
+    (out.exitCode == 0 && out.stdout == "returned\n" && out.stderr == "x: Cannot allocate memory\n")
+    s!"{out.exitCode} {out.stdout.quote} {out.stderr.quote}"
+
 /-- The pid numbers `kill`, `killNow` and the waits refuse, and a group, which
 the first two still signal. -/
 def pidNumbers (t : T) : IO Unit := do
@@ -2216,6 +2235,15 @@ def main (args : List String) : IO UInt32 := do
     discard <| writeAll w (bytes "abc")
     IO.println (text (← drainNow 200))
     return 0
+  | ["exec-empty"] =>
+    exec #[] "x"
+    IO.println "returned"
+    return 0
+  | ["exec-no-memory"] =>
+    -- An exec that ran would be `true`'s, which says nothing.
+    exec (Array.replicate 12345 "true") "x"
+    IO.println "returned"
+    return 0
   | ["refused-pids"] =>
     -- Nothing is refused or signalled before the guard has answered.
     unless (← kill 0x7fffffff 0) == 0 do IO.println "unguarded"; return 1
@@ -2523,6 +2551,7 @@ def main (args : List String) : IO UInt32 := do
     starts t
     processes t
     pidNumbers t
+    execRefusals t
     auditTokens t
     signals t
     spawns t dir

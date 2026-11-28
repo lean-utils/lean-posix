@@ -226,7 +226,8 @@ Other users, if any, are not known here.
   has `Tests/exec_signal.c`, the Lake target `lean-posix-exec-signal`, inserted
   to send a signal inside its `execve`, and one to refuse a change to raw mode, as
   `tests drain-steal` has it to take a
-  byte before a drain's `read` and `tests kill-faults` to fail the calls `killSession` makes on a member); the exit status is the number of
+  byte before a drain's `read`, `tests kill-faults` to fail the calls `killSession` makes on a member and
+  `tests exec-no-memory` to fail `exec`'s allocation); the exit status is the number of
   failures, at most 255. Some tests run system programs (for
   example `stat(1)`) to compare results.
 - `lake exe spawnstress ROUNDS SPAWNS THREADS [KIND,...]`

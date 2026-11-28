@@ -29,10 +29,15 @@ _Static_assert(ENOSYS == 78, "ENOSYS is 78");
 
 LEAN_EXPORT lean_obj_res lean_posix_exec(b_lean_obj_arg argv, b_lean_obj_arg what) {
     size_t n = lean_array_size(argv);
-    char **v = malloc((n + 1) * sizeof(char *));
-    for (size_t i = 0; i < n; i++) v[i] = (char *)lean_string_cstr(lean_array_get_core(argv, i));
-    v[n] = NULL;
-    execvp(v[0], v);
+    /* An empty `argv` has no `v[0]` for execvp to look up. */
+    char **v = n == 0 ? NULL : malloc((n + 1) * sizeof(char *));
+    if (v) {
+        for (size_t i = 0; i < n; i++) v[i] = (char *)lean_string_cstr(lean_array_get_core(argv, i));
+        v[n] = NULL;
+        execvp(v[0], v);
+    } else {
+        errno = n == 0 ? EINVAL : ENOMEM;
+    }
     perror(lean_string_cstr(what));
     free(v);
     return lean_io_result_mk_ok(lean_box(0));
