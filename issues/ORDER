@@ -1,6 +1,5 @@
 ## Next, in order
 
-hnqfnr lean-posix: a helper that dies before its exec fails the spawn, a refused pid does not hide a later member, and openPty's doc matches trySpawn
 qf3j2y lean-posix: refuse strings and offsets that libc would read as something else
 
 ## Proposed
@@ -47,5 +46,12 @@ nfixjs lean-posix: ExitWatch.wait can close a descriptor number reused since, an
 7oodhl lean-posix: kqSetup's errno does not say which watch failed, nor whether SIGWINCH is watched
 4uft6y lean-posix: nextEvent reports a failed wait as the process's exit
 426fnd lean-posix: publish fqhwlg's breaking watchSession, kqOpen and kqSetup change, paired with rr2 and lean-tui
+acatpe lean-posix: the helper can wait for a foreign holder of the go pipe when its caller execs or a debugger takes it over
+ha6ddo rr2 runs: the search hook demands fff MCP tools that the run does not have
+ndd5tm lean-posix: a helper that dies before greeting can keep a spawn waiting for a foreign holder of the result pipe
+x45cjn lean-posix: a helper spawn now fails with EMFILE for a child with no free descriptor
+q2os2e lean-posix: a failed helper spawn blocks for ever when the caller may no longer signal the helper
+n77rdd lean-posix: test the exec acknowledgement's failed wait, refused watch of an exited helper and the helper's own watch report
+wwkoer lean-posix: a spawn whose wait for the exec fails reports the same stage as one that ran nothing
 
 ## Needs a decision

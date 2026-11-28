@@ -52,8 +52,7 @@ or a `posix_spawn` without `POSIX_SPAWN_CLOEXEC_DEFAULT`) in that window gives
 its child such copies, and the write end's delays the end of the pipe until every
 process that holds it has closed it or exited (of the helper's pipes only the
 wait for its greeting meets that: the exec is not told by a pipe's end, and the
-helper watches for its caller's exit and exec too, from the moment it begins to
-wait). Lean's own spawn gives its child
+helper watches for its caller's exit and exec too, once it has that watch). Lean's own spawn gives its child
 none.
 
 The spawn asks for no change of signals, unlike Lean's: a signal the parent
@@ -160,7 +159,7 @@ structure SpawnFailure where
   executing the program or saying why (killed, say), or with the errno of the
   kqueue, watch or write that kept the parent from learning of the exec (the
   program then not run) or of a wait for it that failed (the program, which may
-  have started by then, killed), `record` when the identity
+  have started by then, its process killed, not any it made), `record` when the identity
   record of a `record` spawn could not be obtained, written, synced or closed (the
   program then not run), or `ctty helper` when the helper of a `ctty` or `record`
   spawn could not be started (the errno of its `posix_spawn`, ENOENT when it is

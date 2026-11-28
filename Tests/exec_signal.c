@@ -61,7 +61,10 @@
  * them, its pid said on stdout as "holder PID"; the caller, once it watches for
  * the exec, goes no further, so it never lets the helper go on; and the helper,
  * as it begins to wait, ends the caller with SIGKILL ("exit"), or has it execute
- * `/bin/cat` ("exec"), by SIGUSR2, which this library blocks as it is loaded.
+ * `/bin/cat` ("exec"), by SIGUSR2, which this library blocks as it is loaded, in
+ * the helper and so in its program too. The holder closes its stdout, so that the
+ * stream ends when the helper and the program are gone. A hook that cannot do its
+ * part ends its process with status 9.
  */
 #include <errno.h>
 #include <fcntl.h>
@@ -225,7 +228,11 @@ static int faulted_signal(audit_token_t *t, int sig) {
 /* Whether this process is the ctty helper. */
 static int in_helper(void) { return strcmp(getprogname(), "lean-posix-ctty") == 0; }
 
+/* The parent this process had as the library was loaded. */
+static pid_t first_parent = 0;
+
 __attribute__((constructor)) static void block_for_lost_caller(void) {
+    first_parent = getppid();
     const char *s = getenv("LEAN_POSIX_TEST_LOSE_CALLER");
     if (!s || strcmp(s, "exec") != 0) return;
     sigset_t set;
@@ -238,8 +245,11 @@ static int held_posix_spawn(pid_t *pid, const char *path, const posix_spawn_file
     const posix_spawnattr_t *at, char *const argv[], char *const env[]) {
     if (getenv("LEAN_POSIX_TEST_LOSE_CALLER") && !in_helper()) {
         pid_t holder = fork();
-        if (holder == 0)
+        if (holder == 0) {
+            close(STDOUT_FILENO);
             for (;;) pause();
+        }
+        if (holder < 0) _exit(9);
         dprintf(STDOUT_FILENO, "holder %d\n", (int)holder);
     }
     return posix_spawn(pid, path, fa, at, argv, env);
@@ -264,11 +274,18 @@ static int watched_kevent(int kq, const struct kevent *changes, int nchanges, st
         return -1;
     }
     const char *lose = getenv("LEAN_POSIX_TEST_LOSE_CALLER");
-    if (lose && in_helper() && nchanges == 0) kill(getppid(), strcmp(lose, "exec") == 0 ? SIGUSR2 : SIGKILL);
+    static int lost = 0; /* the helper is single-threaded */
+    if (lose && in_helper() && nchanges == 0 && !lost) {
+        lost = 1;
+        if (getppid() != first_parent || kill(first_parent, strcmp(lose, "exec") == 0 ? SIGUSR2 : SIGKILL) != 0) _exit(9);
+    }
     if (getenv("LEAN_POSIX_TEST_EXIT_BEFORE_WAIT") && !in_helper() && nchanges == 0 && kq == exec_kq) {
         siginfo_t info;
         exec_kq = -1;
-        while (waitid(P_PID, (id_t)exec_pid, &info, WEXITED | WNOWAIT) < 0 && errno == EINTR) {}
+        int waited;
+        do waited = waitid(P_PID, (id_t)exec_pid, &info, WEXITED | WNOWAIT);
+        while (waited < 0 && errno == EINTR);
+        if (waited != 0) _exit(9);
     }
     int r = kevent(kq, changes, nchanges, events, nevents, timeout);
     if (exec_watch) {

@@ -202,7 +202,8 @@ static int watch_exec(int kq, pid_t pid) {
    closed, by an exec or by a death. The watch is made before the helper is let
    go on, so no exec goes unseen. `go`'s read end is still open here, so the
    write raises no SIGPIPE. The kqueue is moved above 2, so that another thread
-   that puts a stream back on a closed 0, 1 or 2 does not replace it. */
+   that puts a stream back on a closed 0, 1 or 2 during the wait does not replace
+   it (one that does so before the move still can). */
 static uint64_t await_exec(pid_t pid, int result, int go) {
     int kq = kqueue();
     if (kq >= 0) kq = above2(kq);
@@ -231,8 +232,8 @@ static uint64_t await_exec(pid_t pid, int result, int go) {
     /* The helper is gone (an exit without an exec, or before the watch), and ran
        no program; or the watch or the write failed, and it is ended here while it
        still waits for `go`, which the caller closes only after this; or the wait
-       itself failed after the write, and the program may have started, to be
-       ended here. */
+       itself failed after the write, and the program may have started: its
+       process, not any it made, is ended here. */
     kill_and_reap(pid);
     if (e != 0 && e != ESRCH) return failed(STAGE_RESULT, e);
     /* What the helper said before it ended, if anything: read without waiting,

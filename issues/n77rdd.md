@@ -1,0 +1,3 @@
+lean-posix: test the exec acknowledgement's failed wait, refused watch of an exited helper and the helper's own watch report
+
+Item hnqfnr added `await_exec` (`c/spawn.c`) and `await_go` (`helper/ctty.c`). `lake test` forces the helper's death before its exec, a refused caller watch, a coalesced exec and exit event and the caller's exit and exec. Not forced: the caller's waiting `kevent` failing after the go byte (assert the errno and whether the program ran), `watch_exec` returning ESRCH for a helper that has exited with a report on the result pipe (reached only by a race), and the helper's report when its own `kqueue` fails with EMFILE. Seen by reading `Tests/Main.lean` and `Tests/exec_signal.c` (rounds 20261128-212318-be8c and 20261128-213255-190a).
