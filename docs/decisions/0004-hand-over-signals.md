@@ -75,6 +75,16 @@ From the diff reviews (rounds 20261128-171844-10d4 and 20261128-172754-6dce):
 8. A handler already running on another thread when the `execv` comes (fable):
    `execResume` ends the process itself, as the handler was about to.
 
+Item izq5r3 (2026-11-29):
+
+9. `execResume` with `successorTakes` holding another process's hand-over, whose
+   successor's constructor unblocks nothing (choice 3).
+   - Options: treat it as no hand-over that takes (pass it on, block nothing);
+     the next build's constructor unblocks for a foreign pid; doc comments only.
+   - Choice: the first, by the coordinator and the models (round
+     20261129-000501-655d). It also stays held when the exec fails, the NUL path
+     included, as without `successorTakes`.
+
 ## Limits
 
 Stated in the doc comments of `Posix/Term.lean` and `Posix/Process.lean`.

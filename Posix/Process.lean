@@ -27,18 +27,26 @@ opaque exec (argv : @& Array String) (what : @& String) : IO Unit
 /-- Executes `path` as `path --resume`, in this process, with this environment;
 returns only when that fails, with the errno. A `path` with a NUL byte fails so
 with EINVAL (22), nothing executed and no signal's action or mask changed; with
-`successorTakes` the hand-over is dropped, as after a failed `execv`. A terminal handed over
+`successorTakes` the hand-over is dropped, as after a failed `execv`, but another
+process's (below). A terminal handed over
 (`termCtl .handOver`, or one this build was started with and has not taken) goes to
 the new program as `LEAN_POSIX_TERMIOS`, in an environment made for this exec: this
 process's own is never changed. That environment is read from this process's during
 the call, so no other thread may change it (`setenv`, `unsetenv`, `putenv`)
 meanwhile.
 
+Another process's hand-over is one held that names a pid other than this one's:
+one this build was started with (a child that inherited the variable) and neither
+took nor replaced, or one a parent held across a `fork`. For it `successorTakes` changes nothing: it is passed on, no
+signal blocked or sent on, and stays held when the exec fails, as the program at
+`path` holds it for `takeHanded` and unblocks nothing.
+
 `successorTakes` says that the program at `path` is built with a lean-posix whose
 constructor takes a handed terminal and unblocks the signals: give it only for
 such a program, as any other starts with those signals blocked and, unless it
 unblocks them, cannot be ended by them. With it, and the terminal handed over
-(`termCtl .handOver`; without a hand-over held it changes nothing), the signals that end a
+(`termCtl .handOver`; without a hand-over held, or with another process's, it
+changes nothing), the signals that end a
 process and come from outside the running code (SIGHUP, SIGINT, SIGQUIT,
 SIGPIPE, SIGALRM, SIGTERM, SIGXCPU, SIGXFSZ, SIGVTALRM, SIGPROF, SIGUSR1,
 SIGUSR2; never a fault's) are blocked in this thread across the `execv`, and one

@@ -426,7 +426,8 @@ static void insert_library(const char *tests) {
 /* A build handing its terminal over, as `kind` says: it leaves the terminal raw
  * (not for "cooked"), puts the hand-over in the environment as c/term.c writes it
  * (the pid and mouse mode zero for the "old" kind, another pid for "foreign", no
- * hex at all for "malformed"), blocks the signals (not for the "old" kind),
+ * hex at all for "malformed"), blocks the signals (not for the "old" and
+ * "foreign-pass" kinds),
  * ignores SIGHUP for "carry",
  * raises SIGTERM for the kinds that die of it, so that it is pending across the
  * exec, and executes `tests --resume`, which does what LEAN_POSIX_TEST_NEXT
@@ -450,7 +451,7 @@ static int predecessor(const char *kind, const char *tests) {
     }
     expect(setenv("LEAN_POSIX_TERMIOS", hex, 1) == 0, "setenv");
     expect(setenv("LEAN_POSIX_TEST_NEXT", dies ? "die" : kind, 1) == 0, "setenv");
-    if (!old) {
+    if (!old && strcmp(kind, "foreign-pass")) {
         sigset_t s = held();
         expect(sigprocmask(SIG_BLOCK, &s, NULL) == 0, "block");
     }
@@ -616,6 +617,12 @@ static void handed_scenarios(const char *self, const char *scenario, const char 
     } else if (!strcmp(scenario, "handover-foreign")) {
         hand_over_from(self, "foreign", tests);
         await_said("foreign: gone true, blocked true, took 0\n");
+        exits_restored();
+    } else if (!strcmp(scenario, "handover-foreign-pass")) {
+        hand_over_from(self, "foreign-pass", tests);
+        await_said("foreign-pass: exec 2 22, term false\n");
+        await_said("mask []\n");
+        await_said("foreign-passed: gone true, blocked false, took 0\n");
         exits_restored();
     } else fail("no such scenario");
 }

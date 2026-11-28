@@ -36,7 +36,8 @@ held for `takeHanded`), it unblocks the signals `Posix.execResume` blocks, whate
 blocked them: one that arrived during the hand-over is delivered there, and every
 later thread and child inherits them unblocked. A hand-over naming another pid (a
 child that inherited the variable) is held for `takeHanded` and nothing else is
-done, the mask left too. So a signal in the hand-over finds the terminal as handed
+done, the mask left too; `execResume` passes such a one on and blocks nothing for
+it, whatever `successorTakes` says. So a signal in the hand-over finds the terminal as handed
 and puts it back.
 
 Not covered, the terminal then left as it was: a signal in the new program before

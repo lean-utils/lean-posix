@@ -1,6 +1,5 @@
 ## Next, in order
 
-izq5r3 lean-posix: execResume with successorTakes passes on another process's hand-over, and the next build starts with its signals blocked
 zszqle lean-posix: takeHanded while the full screen is entered rewrites the saved terminal with the handlers able to read it
 jr7cxd lean-posix: installHandlers unblocks signals a program blocked on purpose
 jkzky7 lean-posix: `leave` drops the terminal as found when restoring it fails

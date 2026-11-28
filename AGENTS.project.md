@@ -187,8 +187,9 @@ module imports another; nothing here imports a consumer. The tests import
   changes stdin's termios and writes escape sequences to stdout;
   `defaultSignals`/`defaultPipe` change signal dispositions; `termCtl .reenter`
   stops the process group (SIGTTOU) in the background, and ends this process when
-  an ending signal was sent meanwhile; `execResume` with `successorTakes` blocks
-  ending signals in its thread and replaces their actions across the `execv`; the
+  an ending signal was sent meanwhile; `execResume` with `successorTakes` and a
+  hand-over held that is not another process's blocks ending signals in its thread
+  and replaces their actions across the `execv`; the
   constructor of `c/term.c`, when `LEAN_POSIX_TERMIOS` is set, unsets it and
   changes the terminal, the handlers and the mask; `trySpawn`
   starts processes with `posix_spawn`, never `fork`, and a `ctty` spawn runs

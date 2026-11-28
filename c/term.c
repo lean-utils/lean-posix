@@ -271,6 +271,13 @@ static int parse_wire(const char *h, unsigned char wire[WIRE]) {
     return !h[2 * WIRE];
 }
 
+/* Whether `wire` names another process: a pid, and not this one. */
+static int foreign(const unsigned char wire[WIRE]) {
+    uint32_t pid = 0;
+    for (int i = 0; i < 4; i++) pid |= (uint32_t)wire[WIRE_PID + i] << (8 * i);
+    return pid != 0 && pid != (uint32_t)getpid();
+}
+
 static void take(const unsigned char wire[WIRE]) {
     memcpy(&saved, wire, sizeof saved);
     mouse_wire = wire[WIRE_MOUSE] <= MOUSE_MOTION + 1 ? wire[WIRE_MOUSE] : 0;
@@ -333,6 +340,15 @@ static int held_handover(unsigned char wire[WIRE], int drop) {
 static void drop_handover(void) {
     unsigned char wire[WIRE];
     (void)held_handover(wire, 1);
+}
+
+/* Drops the hand-over held unless it is another process's. No call makes the one
+ * held another process's (`hand_over` names this one; only the constructor, before
+ * any other thread, and a `fork` leave such a one), so none appears between the
+ * two calls. */
+static void drop_unless_foreign(void) {
+    unsigned char wire[WIRE];
+    if (held_handover(wire, 0) && !foreign(wire)) drop_handover();
 }
 
 /* 0 when the full screen held was taken from a predecessor, by the constructor
@@ -448,9 +464,7 @@ __attribute__((constructor)) static void take_at_start(void) {
     unsetenv(HANDED);
     if (!readable) repair();
     else {
-        uint32_t pid = 0;
-        for (int i = 0; i < 4; i++) pid |= (uint32_t)wire[WIRE_PID + i] << (8 * i);
-        if (pid != 0 && pid != (uint32_t)getpid()) {
+        if (foreign(wire)) {
             hold(wire);
             return;
         }
@@ -477,7 +491,9 @@ static void forward(int sig) {
 
 /* `Posix.execResume`: the errno of a failed exec. A hand-over held goes to the
  * successor in an environment of the `execve`'s own, this process's unchanged;
- * without one this is `execv`. With `takes`, and a
+ * without one this is `execv`. Another process's hand-over is passed on as
+ * without `takes`, nothing blocked and nothing dropped: the successor's
+ * constructor holds it and unblocks nothing. With `takes`, and any other
  * hand-over held, the successor unblocks `held`, so it is blocked
  * here: a signal then stays pending until the successor has taken the terminal.
  * The mask is this thread's only, and the process's first thread, which Lean
@@ -490,10 +506,11 @@ static void forward(int sig) {
  * `execv` would stop it halfway. */
 LEAN_EXPORT lean_obj_res lean_posix_exec_resume(b_lean_obj_arg path, uint8_t takes) {
     if (has_nul(path)) {
-        /* Refused as a failed `execv` is left: with `takes`, no hand-over held. */
+        /* Refused as a failed `execv` is left: with `takes`, no hand-over held
+         * but another process's. */
         if (takes) {
             pthread_mutex_lock(&exec_lock);
-            drop_handover();
+            drop_unless_foreign();
             pthread_mutex_unlock(&exec_lock);
         }
         return lean_io_result_mk_ok(lean_box_uint32(EINVAL));
@@ -503,8 +520,12 @@ LEAN_EXPORT lean_obj_res lean_posix_exec_resume(b_lean_obj_arg path, uint8_t tak
     if (takes) pthread_mutex_lock(&exec_lock);
     /* Read under the lock: another call's failure drops it. */
     unsigned char wire[WIRE];
-    if (!held_handover(wire, 0)) {
-        if (takes) pthread_mutex_unlock(&exec_lock);
+    int there = held_handover(wire, 0);
+    if (takes && (!there || foreign(wire))) {
+        pthread_mutex_unlock(&exec_lock);
+        takes = 0;
+    }
+    if (!there) {
         execv(p, a);
         return lean_io_result_mk_ok(lean_box_uint32((uint32_t)errno));
     }

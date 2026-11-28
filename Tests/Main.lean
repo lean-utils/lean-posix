@@ -2530,6 +2530,21 @@ def resumed : IO UInt32 := do
     report s!"foreign: gone {gone}, blocked {term}, took {← termCtl .takeHanded}"
     discard <| termCtl .leave
     return 0
+  | "foreign-pass" =>
+    -- A child that inherited the variable passes it on: failed execs first,
+    -- which keep it, then one to this program.
+    let missing ← execResume "/nonexistent/lean-posix" true
+    let nul ← execResume "/usr/bin/false\x00tail" true
+    report s!"foreign-pass: exec {missing} {nul}, term {← blocked 15}"
+    reportChildMask
+    if ← setEnv "LEAN_POSIX_TEST_NEXT" "foreign-passed" then return 2
+    report s!"exec failed: {← execResume (← IO.appPath).toString true}"
+    return 5
+  | "foreign-passed" =>
+    let term ← blocked 15
+    report s!"foreign-passed: gone {gone}, blocked {term}, took {← termCtl .takeHanded}"
+    discard <| termCtl .leave
+    return 0
   | next =>
     report s!"survived: {next}"
     return 1
@@ -2554,6 +2569,7 @@ def termStops (t : T) : IO Unit := do
       ("handover-adopt", "the constructor takes the terminal, takeHanded succeeds again and again, enter never saves the raw mode, the mouse mode travels on, children start unblocked, and a second build takes it the same way"),
       ("handover-old", "an older build's hand-over is taken, its mouse mode unknown"),
       ("handover-foreign", "another process's hand-over is left to takeHanded, the mask too"),
+      ("handover-foreign-pass", "execResume with successorTakes passes another process's hand-over on with nothing blocked, and keeps it when the exec fails"),
       ("handover-carry", "a signal ignored over the exec stays ignored by the constructor, and a successor hands the mouse mode it took on to the next build"),
       ("handover-malformed", "a hand-over that cannot be read leaves the screen and cooks the terminal left raw before main, and takeHanded finds none"),
       ("exec-old", "a next build with no constructor gets the hand-over in its environment: 256 hex digits, once, with this pid and the mouse mode, the terminal as found"),
