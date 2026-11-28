@@ -1,14 +1,19 @@
 /*
  * The externs of `Tests/Main.lean` on signal actions and masks, on a
- * descriptor's flags, the lowest free descriptor and a stale `errno`: `struct
- * sigaction`, `sigset_t` and every constant come from the SDK's headers; each
- * one's doc comment there is its contract. Linked into `tests` only.
+ * descriptor's flags, the lowest free descriptor, a stale `errno` and the run's
+ * watchdog: `struct sigaction`, `sigset_t` and every constant come from the
+ * SDK's headers; each one's doc comment there is its contract. Linked into
+ * `tests` only.
  */
 #include <errno.h>
 #include <fcntl.h>
 #include <pthread.h>
 #include <signal.h>
+#include <stdatomic.h>
 #include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+#include <time.h>
 #include <unistd.h>
 
 #include <lean/lean.h>
@@ -64,4 +69,65 @@ lean_obj_res lean_posix_process_start_raw(uint32_t pid);
 LEAN_EXPORT lean_obj_res lean_posix_test_process_start_after(uint32_t pid, uint32_t stale) {
     errno = (int)stale;
     return lean_posix_process_start_raw(pid);
+}
+
+/* The section the watchdog names: a copy that is never freed, as the watchdog
+ * may be reading it; one per section of a run. */
+static _Atomic(const char *) watchdog_in = "(none yet)";
+static unsigned watchdog_seconds;
+
+LEAN_EXPORT lean_obj_res lean_posix_test_watchdog_section(b_lean_obj_arg name) {
+    const char *copy = strdup(lean_string_cstr(name));
+    atomic_store(&watchdog_in, copy != NULL ? copy : "(no memory for its name)");
+    return lean_io_result_mk_ok(lean_box(0));
+}
+
+/* The line, in a thread of its own: a write to a stderr whose reader stopped
+ * reading may never return. */
+static void *watchdog_report(void *unused) {
+    (void)unused;
+    char line[256];
+    int n = snprintf(line, sizeof line, "FAIL watchdog: the run passed its deadline of %u s in section %s\n",
+                     watchdog_seconds, atomic_load(&watchdog_in));
+    if (n >= (int)sizeof line) {
+        n = (int)sizeof line - 1;
+        line[n - 1] = '\n';
+    }
+    if (n > 0) {
+        ssize_t written = write(STDERR_FILENO, line, (size_t)n);
+        (void)written;
+    }
+    _exit(255);
+}
+
+/* Sleeps `seconds`; every signal is blocked in the watchdog's threads. */
+static void watchdog_sleep(unsigned seconds) {
+    struct timespec left = {.tv_sec = (time_t)seconds, .tv_nsec = 0};
+    while (nanosleep(&left, &left) != 0 && errno == EINTR) {}
+}
+
+/* A thread of its own, outside Lean's runtime: it runs whatever Lean's threads
+ * are blocked in. It ends the process once the line is written, or after one
+ * second without that (also when no thread could be made to write it). */
+static void *watchdog(void *unused) {
+    (void)unused;
+    watchdog_sleep(watchdog_seconds);
+    pthread_t report;
+    if (pthread_create(&report, NULL, watchdog_report, NULL) == 0) watchdog_sleep(1);
+    _exit(255);
+}
+
+/* Started with every signal blocked, which the thread inherits: none sent to the
+ * process is given to it. */
+LEAN_EXPORT lean_obj_res lean_posix_test_watchdog_start(uint32_t seconds) {
+    watchdog_seconds = seconds;
+    sigset_t all, before;
+    sigfillset(&all);
+    int e = pthread_sigmask(SIG_SETMASK, &all, &before);
+    if (e != 0) return lean_io_result_mk_ok(lean_box_uint32((uint32_t)e));
+    pthread_t thread;
+    e = pthread_create(&thread, NULL, watchdog, NULL);
+    if (e == 0) e = pthread_detach(thread);
+    int restored = pthread_sigmask(SIG_SETMASK, &before, NULL);
+    return lean_io_result_mk_ok(lean_box_uint32((uint32_t)(e != 0 ? e : restored)));
 }

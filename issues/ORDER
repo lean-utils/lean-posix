@@ -1,6 +1,5 @@
 ## Next, in order
 
-tt3qat lean-posix: lake test has no deadline, so a broken binding hangs it instead of failing it
 4uft6y lean-posix: nextEvent reports a failed wait as the process's exit
 nfixjs lean-posix: ExitWatch.wait can close a descriptor number reused since, and block on a consumed exit
 izq5r3 lean-posix: execResume with successorTakes passes on another process's hand-over, and the next build starts with its signals blocked
@@ -22,6 +21,8 @@ alityj lean-posix: record the owner's accepted limits in DECISIONS.md and state 
 ## Proposed
 
 c6yafn lean-posix: publish main with its breaking changes, after the consumers' adaptations are verified
+zmues3 lean-posix: a hung child of `lake test` outlives the watchdog and can keep the run's output open
+5ozpjw lean-posix: the watchdog of `lake test` cannot end a run that is stopped
 
 ## Needs a decision
 

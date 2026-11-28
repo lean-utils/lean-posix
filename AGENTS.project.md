@@ -6,7 +6,8 @@
   A binding's C is a function in `c/*.c` bound with
   `@[extern "lean_posix_..."]`, which includes the SDK's headers
   (`DECISIONS.md`, "C files"). The tests' externs on `struct sigaction` and
-  `sigset_t`, a descriptor's flags and a stale `errno` are in `Tests/support.c`, linked into `tests` only, its symbols
+  `sigset_t`, a descriptor's flags, a stale `errno` and the run's watchdog are
+  in `Tests/support.c`, linked into `tests` only, its symbols
   `lean_posix_test_*`. In `c/`, exported symbols are `lean_posix_*` and
   everything else is `static`. Lake compiles
   `c/*.c` (the `leanposixc` extern_lib in `lakefile.lean`) with the toolchain's
@@ -243,7 +244,10 @@ Other users, if any, are not known here.
   `tests watch-refused` to
   fail one of `watchSession`'s registrations and `tests short-pidinfo` to give
   `processStart` a short `proc_pidinfo` result); the exit status is the number of
-  failures, at most 255. Some tests run system programs (for
+  failures, at most 255. The run has a deadline (`deadlineSeconds`), past which
+  a watchdog thread names the section that was running and ends it with 255
+  (most waits in the tests end only when the binding under test works; a
+  stopped run, and the run's children, it does not end). Some tests run system programs (for
   example `stat(1)`) to compare results.
 - `lake exe spawnstress ROUNDS SPAWNS THREADS [KIND,...]`
   (`Diag/SpawnStress.lean`): a diagnostic stress run of `trySpawn` in fresh

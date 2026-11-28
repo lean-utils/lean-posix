@@ -5,11 +5,17 @@ import Posix
 
 Each binding against the system it binds, in a temporary directory. A failure
 prints what was expected and what came; the exit status is the number of failures,
-at most 255 (the kernel keeps eight bits of it, so 256 would read as 0).
+at most 255 (the kernel keeps eight bits of it, so 256 would read as 0). Most
+waits here end only when the binding under test works, so the whole run has a
+deadline (`deadlineSeconds`): past it a watchdog names the section that was
+running on stderr and ends the run with 255, which 255 failures give too, the
+temporary directory left behind. It only fails a run. It ends a run that is
+blocked, not one that is stopped (SIGSTOP, SIGTTOU: its thread stops too), and
+no child of the run: one that goes on keeps the stdout or stderr it inherited.
 `tests term` and `tests term-signal` are the children the terminal tests start on
 a pty, and `tests term-job` the job that `Tests/term_job.c` stops and continues.
-The externs here on `struct sigaction` and `sigset_t`, a descriptor's flags and
-a stale `errno` are in `Tests/support.c`, with the SDK's headers.
+The externs here on `struct sigaction` and `sigset_t`, a descriptor's flags, a
+stale `errno` and the watchdog are in `Tests/support.c`, with the SDK's headers.
 -/
 
 open Posix
@@ -22,6 +28,8 @@ def T.check (t : T) (name : String) (ok : Bool) (detail : String := "") : IO Uni
   else
     IO.println s!"FAIL {name}{if detail.isEmpty then "" else s!": {detail}"}"
     t.bad.modify (· + 1)
+  -- Written now: the watchdog ends the process without writing what is buffered.
+  (← IO.getStdout).flush
 
 def bytes (s : String) : ByteArray := s.toUTF8
 
@@ -34,6 +42,37 @@ instance [BEq ε] [BEq α] : BEq (Except ε α) where
     | .ok a, .ok b => a == b
     | .error a, .error b => a == b
     | _, _ => false
+
+/-- The deadline of the whole run, from the start of its first section. A run
+took 5.4 s (2026-11-29, macOS 27.2 arm64); the rest is room for a loaded
+machine. -/
+def deadlineSeconds : UInt32 := 300
+
+/-- Starts the watchdog, once in a process: a thread that, `seconds` later, writes
+"FAIL watchdog: ..." with the section last named (`watchdogSection`) to stderr
+and ends this process with exit status 255, after a second at the latest when the
+line cannot be written. 0, or the errno of a watchdog that did not start. -/
+@[extern "lean_posix_test_watchdog_start"]
+opaque watchdogStart (seconds : UInt32) : IO UInt32
+
+/-- The section the watchdog names from now on. -/
+@[extern "lean_posix_test_watchdog_section"]
+opaque watchdogSection (name : @& String) : IO Unit
+
+/-- `watchdogStart`; one that did not start throws. -/
+def startWatchdog (seconds : UInt32) : IO Unit := do
+  let e ← watchdogStart seconds
+  unless e == 0 do throw (IO.userError s!"watchdog errno {e}")
+
+/-- The watchdog ends a program blocked in a read that never returns (`tests
+watchdog`, a deadline of 1 s), with 255, naming the section, what was checked
+before it already written. -/
+def watchdogEnds (t : T) : IO Unit := do
+  let out ← IO.Process.output { cmd := (← IO.appPath).toString, args := #["watchdog"] }
+  t.check "past its deadline the watchdog ends a blocked run with 255 and names its section"
+    (out.exitCode == 255 && out.stdout == "ok   before the wait\n"
+      && out.stderr == "FAIL watchdog: the run passed its deadline of 1 s in section stuck\n")
+    s!"{out.exitCode} {out.stdout.quote} {out.stderr.quote}"
 
 /-- The descriptor in `r`, checked as `name`; on an errno the check fails with it
 and 0xffffffff, which is no descriptor, comes back. -/
@@ -2776,6 +2815,16 @@ def main (args : List String) : IO UInt32 := do
       return match ← winSizeOf fd.toUInt32 with | .error 9 => false | _ => true
     IO.print s!"{" ".intercalate (open_.map toString)}\n"
     return 0
+  | ["watchdog"] =>
+    -- Both ends of the pipe held here and nothing written: the read never returns.
+    let (r, _w) ← Posix.pipe
+    watchdogSection "stuck"
+    let t : T := { bad := ← IO.mkRef 0 }
+    -- Before the watchdog starts, so that its second is the read's alone.
+    t.check "before the wait" true
+    startWatchdog 1
+    discard <| read r 1
+    return 0
   | ["term"] =>
     if (← termCtl (.enter .buttons)) != 0 then return 3
     IO.print "inside"
@@ -2894,40 +2943,48 @@ def main (args : List String) : IO UInt32 := do
     outlive
     return 0
   | _ =>
+  watchdogSection "making the temporary directory"
+  startWatchdog deadlineSeconds
   let t : T := { bad := ← IO.mkRef 0 }
   let dir ← IO.FS.createTempDir
   try
-    fds t dir
-    fileAt t dir
-    appends t dir
-    refusals t dir
-    pty t
-    cttyHelper t dir
-    inherited t dir
-    kept t dir
-    records t dir
-    execAcknowledged t dir
-    locks t dir
-    kq t dir
-    exits t
-    sessions t
-    sessionLeaders t
-    killFaults t
-    setuidMember t
-    identities t
-    spawnRecords t
-    kqView t dir
-    starts t
-    processes t
-    pidNumbers t
-    execRefusals t
-    auditTokens t
-    signals t
-    spawns t dir
-    spawnCwd t dir
-    drains t
-    term t
-    termStops t
+    let sections : List (String × IO Unit) :=
+      [("watchdogEnds", watchdogEnds t),
+       ("fds", fds t dir),
+       ("fileAt", fileAt t dir),
+       ("appends", appends t dir),
+       ("refusals", refusals t dir),
+       ("pty", pty t),
+       ("cttyHelper", cttyHelper t dir),
+       ("inherited", inherited t dir),
+       ("kept", kept t dir),
+       ("records", records t dir),
+       ("execAcknowledged", execAcknowledged t dir),
+       ("locks", locks t dir),
+       ("kq", kq t dir),
+       ("exits", exits t),
+       ("sessions", sessions t),
+       ("sessionLeaders", sessionLeaders t),
+       ("killFaults", killFaults t),
+       ("setuidMember", setuidMember t),
+       ("identities", identities t),
+       ("spawnRecords", spawnRecords t),
+       ("kqView", kqView t dir),
+       ("starts", starts t),
+       ("processes", processes t),
+       ("pidNumbers", pidNumbers t),
+       ("execRefusals", execRefusals t),
+       ("auditTokens", auditTokens t),
+       ("signals", signals t),
+       ("spawns", spawns t dir),
+       ("spawnCwd", spawnCwd t dir),
+       ("drains", drains t),
+       ("term", term t),
+       ("termStops", termStops t)]
+    for (name, run) in sections do
+      watchdogSection name
+      run
   finally
+    watchdogSection "removing the temporary directory"
     IO.FS.removeDirAll dir
   return (min (← t.bad.get) 255).toUInt32

@@ -123,7 +123,7 @@ target «lean-posix-exec-signal» pkg : System.FilePath := do
     return lib
 
 /-- `Tests/support.c`, the externs of `Tests/Main.lean` on signal actions and
-masks, a descriptor's flags and a stale `errno`: an object compiled like `leanposixc`'s, linked into `tests`
+masks, a descriptor's flags, a stale `errno` and the run's watchdog: an object compiled like `leanposixc`'s, linked into `tests`
 only. -/
 target «lean-posix-test-support» pkg : System.FilePath := do
   let lean ← getLeanInstall
