@@ -7,14 +7,19 @@ package «lean-posix»
 @[default_target]
 lean_lib Posix
 
-/-- The macOS SDK's path, from `xcrun --show-sdk-path`, and a trace of it and its
-build version, so another SDK compiles again. -/
+/-- The macOS SDK's path, from `xcrun --show-sdk-path`, and a trace of it, its
+build version and `MACOSX_DEPLOYMENT_TARGET` (the deployment target the compiler
+reads from the environment), so another SDK or target compiles and links again. -/
 def macSdk : JobM (String × JobM BuildTrace) := do
   let xcrun (arg : String) : JobM String := do
     return (← captureProc { cmd := "xcrun", args := #[arg] }).trimAscii.toString
   let sdk ← xcrun "--show-sdk-path"
   let sdkBuild ← xcrun "--show-sdk-build-version"
-  return (sdk, do addPureTrace s!"{sdk} {sdkBuild}" "macOS SDK"; getLeanTrace)
+  let deploymentTarget ← IO.getEnv "MACOSX_DEPLOYMENT_TARGET"
+  return (sdk, do
+    addPureTrace s!"{sdk} {sdkBuild}" "macOS SDK"
+    addPureTrace s!"{repr deploymentTarget}" "MACOSX_DEPLOYMENT_TARGET"
+    getLeanTrace)
 
 /-- `c/*.c`, compiled with the Lean toolchain's clang against the macOS SDK (Xcode
 or the Command Line Tools, found by `xcrun --show-sdk-path` at build time) and
@@ -24,10 +29,11 @@ Lean's headers, every warning an error: `c/term.c`, `c/kqueue.c`, `c/pty.c`,
 `Posix/Lock.lean`, `Posix/Process.lean` and `Posix/Spawn.lean`, and `c/abi.c`, which
 links nothing and fails the build when a
 number or struct layout an inline expression writes by hand differs from the
-SDK's. The SDK's path and build version are part of each object's trace, so
-another SDK compiles and checks them again. A default target, so `lake build`
-checks them too; Lake links this library into every executable of a package that
-requires lean-posix. -/
+SDK's. The SDK's path and build version and `MACOSX_DEPLOYMENT_TARGET` are part
+of each object's trace (`macSdk`), so another SDK or deployment target compiles
+and checks them again. A default target, so `lake build` checks them too; Lake
+links this library into every executable of a package that requires
+lean-posix. -/
 @[default_target]
 extern_lib leanposixc pkg := do
   let lean ← getLeanInstall
@@ -49,11 +55,13 @@ records its identity first (`helper/ctty.c`, which states its protocol;
 libSystem only, compiled and linked with the Lean toolchain's clang and its own
 compiler headers (`stdbool.h`, which `libproc.h` includes) against the macOS SDK,
 every warning an error. It is written to the bin directory of the
-workspace's root package, `.lake/build/bin`, next to that package's executables,
-where `trySpawn` looks for it (next to `IO.appPath`). A package that spawns with
-`ctty` or `record` builds it (`lake build lean-posix/lean-posix-ctty`, or through `needs`) and
-installs it next to its executables. A default target here, and needed by
-`tests`. -/
+workspace's root package (by default its `.lake/build/bin`), next to that
+package's executables, where `trySpawn` looks for it (next to `IO.appPath`). An
+executable of any other package of the workspace, built into that package's own
+bin directory, does not find it there. A package that spawns with `ctty` or
+`record` builds it (`lake build lean-posix/lean-posix-ctty`, or through `needs`)
+and puts it next to its executables, copying it there when they are elsewhere. A
+default target here, and needed by `tests`. -/
 @[default_target]
 target «lean-posix-ctty» pkg : System.FilePath := do
   let lean ← getLeanInstall

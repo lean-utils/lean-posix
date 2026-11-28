@@ -185,8 +185,10 @@ module imports another; nothing here imports a consumer. The tests import
 - Deployment: the library is linked into consumers through `leanposixc`; the
   one separate piece is the `lean-posix-ctty` helper, which a consumer that
   spawns with `ctty` or `record` builds (`lake build lean-posix/lean-posix-ctty` writes it
-  to the consumer's own `.lake/build/bin`) and installs next to its
-  executables, from the same pin (the protocol is versioned). Without it such
+  to the workspace root package's bin directory, by default its
+  `.lake/build/bin`, which is the consumer's own only when the consumer is the
+  root; an executable built elsewhere needs it copied beside it) and installs
+  next to its executables, from the same pin (the protocol is versioned). Without it such
   a spawn fails at `ctty helper`.
 
 ## Consumers

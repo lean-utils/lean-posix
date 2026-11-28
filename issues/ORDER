@@ -1,6 +1,5 @@
 ## Next, in order
 
-rrorao lean-posix: lakefile rebuilds the C when the deployment target changes, and say where a dependency's ctty helper lands
 7jmon7 lean-posix: retire c/abi.c and the inline-expression rules now that Posix/ has no extern c inline
 cdpga6 lean-posix: killNow, kill and the waits refuse a pid number that means a group or every process by accident
 tuw6vt lean-posix: Posix.exec with an empty argv passes NULL to execvp
@@ -45,5 +44,6 @@ gcygzj lean-posix: reenter can end the process for a signal sent while installHa
 4huuwf lean-posix: a signal set to ignored on another thread during installHandlers can get the handler
 urs4gu lean-posix: test that the spawn's /dev/null and result pipe write end stay above 2
 sqd2aa lean-posix: `keep` still fails with EBADF for an inherited 0, 1 or 2 that is close-on-fork or a kqueue
+oxhcpy lakefile: with no MACOSX_DEPLOYMENT_TARGET, the host's macOS version is in no trace of the C objects
 
 ## Needs a decision

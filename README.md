@@ -50,7 +50,9 @@ The deployment target is the compiler's default (none is set), or
 `MACOSX_DEPLOYMENT_TARGET`. The C picks between an API and its older `_np` name
 by it where macOS renamed one (`posix_spawn_file_actions_addfchdir`, macOS 26;
 `_np` from 10.15), and the SDK's availability attributes, every warning an
-error, fail the build for a target that has neither. One call has no such
+error, fail the build for a target that has neither. The lakefile adds the
+variable to the trace of what it compiles from `c/`, `helper/` and the tests' C,
+so changing it builds those again. One call has no such
 attribute, `proc_signal_with_audittoken` (macOS 14.2): it is linked weakly, and
 `signalAuditToken` says ENOSYS where it is missing (not tried on such a macOS).
 
@@ -70,12 +72,16 @@ so it stays fetchable.
 
 A program that spawns with `ctty := true` or `record := some fd` needs the helper `lean-posix-ctty`
 next to its own executable, where `trySpawn` looks for it (beside
-`IO.appPath`): `lake build lean-posix/lean-posix-ctty` builds it into the
-package's `.lake/build/bin`, or name it in an executable's `needs`
-(`` needs := #[`@«lean-posix»/«lean-posix-ctty»] ``). Install it beside the
-executable wherever that is installed. Without it, such a spawn fails with the
-stage `ctty helper` and ENOENT; a helper of another lean-posix version, with
-EPROTONOSUPPORT.
+`IO.appPath`): `lake build lean-posix/lean-posix-ctty` builds it, or name it in
+an executable's `needs`
+(`` needs := #[`@«lean-posix»/«lean-posix-ctty»] ``). Either way it is written to
+the bin directory of the workspace's root package (by default its
+`.lake/build/bin`). An executable of another package of that workspace (a
+dependency's, say `lake build dep/exe`) is by default built into that package's
+own bin directory, where `needs` does not put the helper: copy it there. Install
+it beside the executable wherever that is installed. Without it, such a spawn
+fails with the stage `ctty helper` and ENOENT; with a helper that speaks another
+version of its protocol, with EPROTONOSUPPORT.
 
 ## Tests
 
