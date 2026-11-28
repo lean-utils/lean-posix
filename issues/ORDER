@@ -6,13 +6,13 @@ ilovqt Licence: Apache License 2.0, as Lean itself
 u7ijrz lean-posix: signal a process by its audit token, so a kill cannot reach a process that took a reused pid (probe first)
 xie55v lean-posix: tests that can hang, fail falsely or pass without proving their claim
 hilref lean-posix: recheck what the docs and issue 2kfkur say about IO.Process.spawn on nightly-2026-11-19
+4cxhy4 lean-posix: killSession can signal a process that took a member's pid between its second getsid and its kill: accept the window or find a fix
 
 ## Proposed
 
 tuw6vt lean-posix: Posix.exec with an empty argv passes NULL to execvp
 7jmon7 lean-posix: retire c/abi.c and the inline-expression rules now that Posix/ has no extern c inline
 pms2lm lean-posix: a ctty spawn near ARG_MAX fails at the helper where the program alone would start
-4cxhy4 lean-posix: killSession can signal a process that took a member's pid between its second getsid and its kill: accept the window or find a fix
 atkubz lean-posix: test the record barrier with the helper held before it publishes
 xk4ozb lean-posix: `keep` fails with EBADF when the caller was started with its 0 closed
 cdpga6 lean-posix: killNow, kill and the waits refuse a pid number that means a group or every process by accident
