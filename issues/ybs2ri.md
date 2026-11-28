@@ -1,7 +1,6 @@
 lean-posix: killSession leaves running a member whose audit token macOS refuses, such as a setuid program a kill by pid ended
 
-Question: should killSession keep reporting such a member as refused, or signal it by pid after all?
-Options: signal a refused member by an audit token built from its pid version | keep it refused (no signal by pid) | signal it by pid
+Decided by user 2026-11-28 (round 20261129-003440-edfc): signal a refused member by an audit token built from its pid version. Not chosen: keep it refused (no signal by pid) | signal it by pid.
 
 Found in item 4cxhy4 (commit "process: killSession signals each member by its audit token"). Measured on macOS 27.2 arm64: for `/usr/bin/top` (setuid root) started by this user, `task_name_for_pid` is refused while `kill(pid, SIGKILL)` succeeds. `killSession` now returns it in `refused` with EPERM and it runs on (`Tests/Main.lean` `setuidMember`); before the change it was killed. Other setuid programs (`ps`, `sudo`) were not measured. The item's decision ("no fallback to a signal by pid", round 20261128-165203-476c) implies this; the consumer loses control of such a process unless it acts on `refused`. `docs/decisions/0007-kill-session-by-token.md`.
 
