@@ -24,5 +24,6 @@ nmze72 lean-posix: dupPrivate and dup2 report failure, and dupPrivate's copy is 
 w6wlep lean-posix: the spawn result pipe's read end stays above 2, and pipe setup failures are checked
 fqhwlg lean-posix: watchSession, ExitWatch and processStart report their real failures
 hnqfnr lean-posix: state or fix what the pid, session and spawn contracts do not keep
+ldk3yp lean-posix: entering the full screen twice keeps the terminal as first found
 
 ## Needs a decision
