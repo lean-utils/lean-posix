@@ -14,6 +14,7 @@ dl6pfd lean-posix: signalAuditToken can say EPERM for a signal that meets an exe
 dszbfy lean-posix: `enter` and `reenter` report success when writing the screen fails
 bzwy6h lean-posix: the reads allocate the whole requested size before knowing a byte can be read
 oxhcpy lakefile: with no MACOSX_DEPLOYMENT_TARGET, the host's macOS version is in no trace of the C objects
+urs4gu lean-posix: test that the spawn's /dev/null and result pipe write end stay above 2
 
 ## Proposed
 
@@ -39,7 +40,6 @@ ybs2ri lean-posix: killSession leaves running a member whose audit token macOS r
 h7zhbo lean-posix: a background enter gives 1 after `fg` instead of entering
 swib6l lean-posix: installHandlers leaves the terminal unrestored when abort or a fault meets an ignored signal
 4huuwf lean-posix: a signal set to ignored on another thread during installHandlers can get the handler
-urs4gu lean-posix: test that the spawn's /dev/null and result pipe write end stay above 2
 sqd2aa lean-posix: `keep` still fails with EBADF for an inherited 0, 1 or 2 that is close-on-fork or a kqueue
 zcab24 lean-posix: the inline expressions left in the tests and Diag write declarations and constants by hand, unchecked
 swdrgi lean-posix: exec and spawn cut an argument, path or env entry at a NUL byte
