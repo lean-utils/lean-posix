@@ -24,14 +24,16 @@ static lean_object *pair(uint32_t a, uint32_t b) {
 /* `openPtyRaw`: the master and the slave, or 0x80000000 or-ed with the errno of
  * the step that failed and 0, nothing left open. */
 LEAN_EXPORT lean_obj_res lean_posix_open_pty(void) {
-    struct termios t = {0};
-    cfmakeraw(&t);
+    struct termios t;
     char name[128];
     int s = -1;
     int m = posix_openpt(O_RDWR | O_NOCTTY | O_CLOEXEC);
     if (m < 0) return lean_io_result_mk_ok(pair(0x80000000u | (uint32_t)errno, 0));
+    /* Raw from the new slave's own attributes, so its speeds and its control
+     * characters but VMIN and VTIME stay the system's. */
     if (grantpt(m) != 0 || unlockpt(m) != 0 || ptsname_r(m, name, sizeof name) != 0 ||
-        (s = open(name, O_RDWR | O_NOCTTY | O_CLOEXEC)) < 0 || tcsetattr(s, TCSAFLUSH, &t) != 0) {
+        (s = open(name, O_RDWR | O_NOCTTY | O_CLOEXEC)) < 0 || tcgetattr(s, &t) != 0 ||
+        (cfmakeraw(&t), tcsetattr(s, TCSAFLUSH, &t)) != 0) {
         uint32_t e = (uint32_t)errno;
         if (s >= 0) close(s);
         close(m);

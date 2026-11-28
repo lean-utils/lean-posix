@@ -182,6 +182,22 @@ def pty (t : T) : IO Unit := do
     s!"{repr r}"
   let (m, s) := r.toOption.getD (0xffffffff, 0xffffffff)
   t.check "the slave is a terminal" (← isatty s)
+  -- The new slave's attributes as `stty(1)` says them. The speed and the
+  -- characters are macOS's for a new terminal (`<sys/ttydefaults.h>`:
+  -- TTYDEF_SPEED, CEOF, CINTR, CERASE); VMIN and VTIME are raw mode's.
+  let (pr, pw) ← Posix.pipe
+  let sttyPid ← spawn #["/bin/stty", "-a"] #[] s pw pw
+  close pw
+  let attrs ← linesOf pr 100
+  let sttyStatus ← waitpid sttyPid
+  close pr
+  let settings := (attrs.splitToList (fun c => c == ';' || c == '\n' || c == '\t')).map (·.trimAscii.toString)
+  let words := attrs.splitToList (·.isWhitespace)
+  t.check "a new slave has the system's speed and end-of-file, interrupt and erase characters"
+    (sttyStatus == 0 && ["speed 9600 baud", "eof = ^D", "intr = ^C", "erase = ^?", "min = 1", "time = 0"].all
+      fun a => settings.any fun x => x == a || x.endsWith s!" {a}") attrs.quote
+  t.check "and it receives, and is raw"
+    (["cread", "cs8", "-icanon", "-isig", "-iexten", "-echo", "-opost", "-icrnl", "-inlcr", "-igncr", "-ixon"].all words.contains) attrs.quote
   -- A tty opened again through its descriptor, to write as a child would.
   let w ← IO.FS.Handle.mk s!"/dev/fd/{s}" .write
   w.putStr "a\nb\n"

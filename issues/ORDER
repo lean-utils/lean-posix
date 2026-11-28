@@ -1,6 +1,5 @@
 ## Next, in order
 
-ushjt5 lean-posix: openPty starts the slave's termios from the pty's own attributes
 rrorao lean-posix: lakefile rebuilds the C when the deployment target changes, and say where a dependency's ctty helper lands
 7jmon7 lean-posix: retire c/abi.c and the inline-expression rules now that Posix/ has no extern c inline
 cdpga6 lean-posix: killNow, kill and the waits refuse a pid number that means a group or every process by accident

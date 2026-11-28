@@ -14,11 +14,16 @@ clear. -/
 private opaque openPtyRaw : IO (UInt32 × UInt32)
 
 /-- A raw terminal, so it neither turns \n into \r\n nor echoes: the master
-and the slave, which no child inherits. Both are close-on-exec from the moment
-they are opened: no program a child executes has either open, not even a child
-another thread starts while `openPty` runs or before the caller closes the slave
-(a forked child holds them only until its exec), so the master sees the end of
-the slave once the caller has closed its copies and the children it gave the
+and the slave, which no child inherits. The raw mode is `cfmakeraw`'s, applied
+to the new slave's own attributes: the speeds, the control characters (but VMIN,
+1, and VTIME, 0) and every flag `cfmakeraw` leaves are the system's for a new
+terminal, so a child that turns ICANON back on has its end-of-file and erase
+characters, and one that turns ISIG back on its interrupt character.
+
+Both are close-on-exec from the moment they are opened: no program a child
+executes has either open, not even a child another thread starts while `openPty`
+runs or before the caller closes the slave (a forked child holds them only until
+its exec), so the master sees the end of the slave once the caller has closed its copies and the children it gave the
 slave are gone. To give a child the slave, make it the child's 0, 1 or 2
 (`spawn ... s s s`, which clears close-on-exec even on a slave that is already
 that number, or a `dup2` onto another number, which leaves the copy without it).
