@@ -7,7 +7,6 @@ u7ijrz lean-posix: signal a process by its audit token, so a kill cannot reach a
 
 ## Proposed
 
-2kfkur lean-posix: note for 53zc6j: trySpawn's fork kills children before exec in a multithreaded Lean process (tuvst2 result)
 tuw6vt lean-posix: Posix.exec with an empty argv passes NULL to execvp
 7jmon7 lean-posix: retire c/abi.c and the inline-expression rules now that Posix/ has no extern c inline
 pms2lm lean-posix: a ctty spawn near ARG_MAX fails at the helper where the program alone would start
@@ -24,3 +23,5 @@ hnqfnr lean-posix: state or fix what the pid, session and spawn contracts do not
 ldk3yp lean-posix: entering the full screen twice keeps the terminal as first found
 
 ## Needs a decision
+
+2kfkur lean-posix: note for 53zc6j: trySpawn's fork kills children before exec in a multithreaded Lean process (tuvst2 result)
