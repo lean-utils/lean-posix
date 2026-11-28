@@ -16,6 +16,7 @@ bzwy6h lean-posix: the reads allocate the whole requested size before knowing a 
 oxhcpy lakefile: with no MACOSX_DEPLOYMENT_TARGET, the host's macOS version is in no trace of the C objects
 urs4gu lean-posix: test that the spawn's /dev/null and result pipe write end stay above 2
 atkubz lean-posix: test the record barrier with the helper held before it publishes
+n77rdd lean-posix: test the exec acknowledgement's failed wait, refused watch of an exited helper and the helper's own watch report
 
 ## Proposed
 
@@ -51,7 +52,6 @@ ha6ddo rr2 runs: the search hook demands fff MCP tools that the run does not hav
 ndd5tm lean-posix: a helper that dies before greeting can keep a spawn waiting for a foreign holder of the result pipe
 x45cjn lean-posix: a helper spawn now fails with EMFILE for a child with no free descriptor
 q2os2e lean-posix: a failed helper spawn blocks for ever when the caller may no longer signal the helper
-n77rdd lean-posix: test the exec acknowledgement's failed wait, refused watch of an exited helper and the helper's own watch report
 wwkoer lean-posix: a spawn whose wait for the exec fails reports the same stage as one that ran nothing
 
 ## Needs a decision
