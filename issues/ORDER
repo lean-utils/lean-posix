@@ -1,6 +1,5 @@
 ## Next, in order
 
-3pbobp lean-posix: keep the terminal restorable across a hand-over to a new build: signals blocked over execv, taken by a constructor, SA_ONSTACK
 ilovqt Licence: Apache License 2.0, as Lean itself
 u7ijrz lean-posix: signal a process by its audit token, so a kill cannot reach a process that took a reused pid (probe first)
 xie55v lean-posix: tests that can hang, fail falsely or pass without proving their claim
@@ -30,6 +29,12 @@ eqihuw lean-posix: an ending signal handled on another thread during a terminal 
 6o3k65 lean-posix: a background program can stay stopped after SIGTERM in the windows reenter does not cover
 a6a5uz lean-posix: the ending-signal handler blocks for ever in its write when the terminal takes no output
 vemygf lean-posix: a hand-over written by another process is not taken by takeHanded, and does not stay for grandchildren
+w67hpa lean-posix: a successor started in the background with a pending signal dies leaving the full screen entered
+7rg2bc lean-posix: a second signal during the handler's cleanup can end the process before the terminal's modes are restored
+skeuqi lean-posix: a signal another thread is handling when execResume's execv ends that thread is lost
+jr7cxd lean-posix: installHandlers unblocks signals a program blocked on purpose
+rmn3f2 lean-posix: let a successor read or set the handed mouse mode without clearing the screen
+cl4upm lean-posix: push main and the pin/<sha12> tag of 3pbobp to origin after its integration
 
 ## Needs a decision
 

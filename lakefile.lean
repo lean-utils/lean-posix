@@ -84,12 +84,27 @@ target «lean-posix-term-job» pkg : System.FilePath := do
     buildFileUnlessUpToDate' exe (compileExe exe #[o.toString, "-isysroot", sdk] lean.cc)
     return exe
 
+/-- `lean-posix-exec-signal.dylib`, which the tests insert into one job to send
+it a signal inside `execResume` (`Tests/exec_signal.c`), for `tests` only. -/
+target «lean-posix-exec-signal» pkg : System.FilePath := do
+  let lean ← getLeanInstall
+  let (sdk, sdkTrace) ← macSdk
+  let obj ← buildO (pkg.buildDir / "test" / "exec_signal.o") (← inputTextFile (pkg.dir / "Tests" / "exec_signal.c"))
+    #["-I", (lean.includeDir / "clang").toString, "-isysroot", sdk] #["-O2", "-fPIC", "-Wall", "-Wextra", "-Werror"]
+    lean.cc sdkTrace
+  let lib := pkg.binDir / "lean-posix-exec-signal.dylib"
+  obj.mapM fun o => do
+    addTrace (← sdkTrace)
+    addPlatformTrace
+    buildFileUnlessUpToDate' lib (compileSharedLib lib #[o.toString, "-isysroot", sdk] lean.cc)
+    return lib
+
 /-- `lake test`: each binding against the system it binds. -/
 @[test_driver]
 lean_exe tests where
   srcDir := "Tests"
   root := `Main
-  needs := #[«lean-posix-ctty», «lean-posix-term-job»]
+  needs := #[«lean-posix-ctty», «lean-posix-term-job», «lean-posix-exec-signal»]
 
 /-- `lake exe spawnstress ROUNDS SPAWNS THREADS`: a diagnostic stress run of
 `trySpawn` while other threads call into libSystem, not a test

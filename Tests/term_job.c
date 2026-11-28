@@ -3,7 +3,10 @@
  * full-screen job, for `lake test` (Tests/Main.lean, `termStops`). It must lead
  * a session with no controlling terminal: it takes a new pty as that terminal,
  * starts `TESTS term-job MODE` on it in a process group of its own, in the
- * foreground, and stops, continues and signals it. Every step waits for an event
+ * foreground, and stops, continues and signals it. In the hand-over scenarios
+ * the job is this program as `predecessor KIND TESTS`: a build that leaves the
+ * terminal raw, hands it over and executes `TESTS --resume`. Every step waits for
+ * an event
  * (bytes on the pty, a line of the job's report on its stderr, a stop or an end
  * from waitpid); a deadline only fails a run that hangs. Exit 0 when the scenario
  * passed, else the failure on stderr.
@@ -13,6 +16,7 @@
 #include <poll.h>
 #include <signal.h>
 #include <spawn.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -138,7 +142,7 @@ static void make_report(void) {
 
 /* Starts the job, suspended until it is continued, so that it has the foreground
  * (where a scenario gives it that) before it touches the terminal. */
-static void start(const char *tests, const char *mode, int ttou_ignored) {
+static void start_argv(char *const argv[], int ttou_ignored, int usr1_blocked) {
     posix_spawn_file_actions_t fa;
     posix_spawnattr_t at;
     sigset_t defaults, mask;
@@ -150,6 +154,7 @@ static void start(const char *tests, const char *mode, int ttou_ignored) {
     sigdelset(&defaults, SIGKILL);
     sigdelset(&defaults, SIGSTOP);
     sigemptyset(&mask);
+    if (usr1_blocked) sigaddset(&mask, SIGUSR1);
     if (ttou_ignored) { /* ignored, as inherited from this process, and blocked */
         sigdelset(&defaults, SIGTTOU);
         sigaddset(&mask, SIGTTOU);
@@ -160,9 +165,13 @@ static void start(const char *tests, const char *mode, int ttou_ignored) {
     posix_spawnattr_setsigmask(&at, &mask);
     posix_spawnattr_setflags(&at, POSIX_SPAWN_SETPGROUP | POSIX_SPAWN_SETSIGDEF | POSIX_SPAWN_SETSIGMASK |
                                       POSIX_SPAWN_START_SUSPENDED | POSIX_SPAWN_CLOEXEC_DEFAULT);
-    char *argv[] = {(char *)tests, "term-job", (char *)mode, NULL};
-    errno = posix_spawn(&job, tests, &fa, &at, argv, environ);
+    errno = posix_spawn(&job, argv[0], &fa, &at, argv, environ);
     expect(errno == 0, "posix_spawn");
+}
+
+static void start(const char *tests, const char *mode, int ttou_ignored) {
+    char *argv[] = {(char *)tests, "term-job", (char *)mode, NULL};
+    start_argv(argv, ttou_ignored, 0);
 }
 
 static void cont(void) { expect(kill(-job, SIGCONT) == 0, "SIGCONT"); }
@@ -215,11 +224,13 @@ static void take(tcflag_t extra) {
 
 static void key(char c) { expect(write(master, &c, 1) == 1, "write a key"); }
 
-static struct termios modes(void) {
+static struct termios modes_of(int fd) {
     struct termios t;
-    expect(tcgetattr(slave, &t) == 0, "tcgetattr");
+    expect(tcgetattr(fd, &t) == 0, "tcgetattr");
     return t;
 }
+
+static struct termios modes(void) { return modes_of(slave); }
 
 /* The shell's modes still, PENDIN aside, which the kernel sets by itself. */
 static void expect_shell_modes(void) {
@@ -375,7 +386,137 @@ static void orphan(const char *tests) {
     expect_shell_modes();
 }
 
+/* Ends by one of `a` or `b`, the screen left and the terminal cooked again with
+ * the modes it had when the job started. */
+static void died_restored(int a, int b) {
+    int st = next_status();
+    if (!WIFSIGNALED(st) || (WTERMSIG(st) != a && WTERMSIG(st) != b)) {
+        fprintf(stderr, "wanted death by %d or %d, got status 0x%x\n", a, b, st);
+        fail("signal");
+    }
+    drain_keeping();
+    expect(memmem(tty, tty_n, LEAVE, strlen(LEAVE)) != NULL, "the screen is not left");
+    shell = found;
+    expect_shell_modes();
+}
+
+/* The signals `execResume` blocks. */
+static sigset_t held(void) {
+    static const int sigs[] = {SIGHUP,  SIGINT,  SIGQUIT,   SIGPIPE, SIGALRM, SIGTERM,
+                               SIGXCPU, SIGXFSZ, SIGVTALRM, SIGPROF, SIGUSR1, SIGUSR2};
+    sigset_t s;
+    sigemptyset(&s);
+    for (size_t i = 0; i < sizeof sigs / sizeof sigs[0]; i++) sigaddset(&s, sigs[i]);
+    return s;
+}
+
+/* A build handing its terminal over, as `kind` says: it leaves the terminal raw
+ * (not for "cooked"), puts the hand-over in the environment as c/term.c writes it
+ * (the pid and mouse mode zero for the "old" kind, another pid for "foreign", no
+ * hex at all for "malformed"), blocks the signals (not for the "old" kind),
+ * raises SIGTERM for the kinds that die of it, so that it is pending across the
+ * exec, and executes `tests --resume`, which does what LEAN_POSIX_TEST_NEXT
+ * says. */
+static int predecessor(const char *kind, const char *tests) {
+    int old = !strcmp(kind, "old"), dies = strstr(kind, "term") != NULL;
+    struct termios as_found = modes_of(STDIN_FILENO), raw = as_found;
+    unsigned char wire[128] = {0};
+    char hex[257];
+    memcpy(wire, &as_found, sizeof as_found);
+    if (!old) {
+        uint32_t pid = (uint32_t)getpid() + (strstr(kind, "foreign") ? 1 : 0);
+        for (int i = 0; i < 4; i++) wire[120 + i] = (unsigned char)(pid >> (8 * i));
+        wire[127] = 2; /* mouse buttons */
+    }
+    for (int i = 0; i < 128; i++) snprintf(hex + 2 * i, 3, "%02x", wire[i]);
+    if (strstr(kind, "malformed")) strcpy(hex, "not a terminal");
+    if (!strstr(kind, "cooked")) {
+        cfmakeraw(&raw);
+        expect(tcsetattr(STDIN_FILENO, TCSANOW, &raw) == 0, "raw");
+    }
+    expect(setenv("LEAN_POSIX_TERMIOS", hex, 1) == 0, "setenv");
+    expect(setenv("LEAN_POSIX_TEST_NEXT", dies ? "die" : kind, 1) == 0, "setenv");
+    if (!old) {
+        sigset_t s = held();
+        expect(sigprocmask(SIG_BLOCK, &s, NULL) == 0, "block");
+    }
+    if (dies) expect(raise(SIGTERM) == 0, "raise");
+    char *argv[] = {(char *)tests, "--resume", NULL};
+    execv(tests, argv);
+    fail("execv");
+    return 1;
+}
+
+static void hand_over_from(const char *self, const char *kind, const char *tests) {
+    char *argv[] = {(char *)self, "predecessor", (char *)kind, (char *)tests, NULL};
+    start_argv(argv, 0, 0);
+    close(report[1]);
+    fg();
+}
+
+/* The job exits 0, having reported nothing more that was awaited. */
+static void exits(void) {
+    int st = next_status();
+    if (!WIFEXITED(st) || WEXITSTATUS(st) != 0) {
+        fprintf(stderr, "wanted exit 0, got status 0x%x\n", st);
+        while (said_n < ROOM && more(report[0], said, &said_n)) {}
+        fail("exit");
+    }
+}
+
+/* Exits 0 with the screen left and the modes of the start. */
+static void exits_restored(void) {
+    exits();
+    drain_keeping();
+    expect(memmem(tty, tty_n, LEAVE, strlen(LEAVE)) != NULL, "the screen is not left");
+    shell = found;
+    expect_shell_modes();
+}
+
+static void handed_scenarios(const char *self, const char *scenario, const char *tests) {
+    if (!strcmp(scenario, "handover-term") || !strcmp(scenario, "handover-malformed-term")) {
+        hand_over_from(self, scenario + strlen("handover-"), tests);
+        if (strstr(scenario, "malformed")) {
+            /* The repaired modes are the system's defaults. */
+            int st = next_status();
+            expect(WIFSIGNALED(st) && WTERMSIG(st) == SIGTERM, "death by SIGTERM");
+            drain_keeping();
+            expect(memmem(tty, tty_n, LEAVE, strlen(LEAVE)) != NULL, "the screen is not left");
+            expect((modes().c_lflag & (ICANON | ECHO)) == (ICANON | ECHO), "cooked");
+        } else died_restored(SIGTERM, SIGTERM);
+    } else if (!strcmp(scenario, "handover-cooked-term")) {
+        /* Not left raw: nothing is taken or written, and the signal is let in. */
+        hand_over_from(self, "cooked-term", tests);
+        int st = next_status();
+        expect(WIFSIGNALED(st) && WTERMSIG(st) == SIGTERM, "death by SIGTERM");
+        expect(drain() == 0, "bytes written");
+        shell = found;
+        expect_shell_modes();
+    } else if (!strcmp(scenario, "handover-adopt")) {
+        hand_over_from(self, "adopt", tests);
+        await_said("first: gone true, took 0 0, mouse 02, entered 0, mouse 03\n");
+        await_said("mask []\n");
+        await_said("second: gone true, took 0, mouse 03\n");
+        /* Entering a screen held turns the mode before off first. */
+        exits();
+        drain_keeping();
+        expect(memmem(tty, tty_n, "\x1b[?1000l\x1b[?1049h", 16) != NULL, "the mouse reports are not turned off");
+        expect(memmem(tty, tty_n, LEAVE, strlen(LEAVE)) != NULL, "the screen is not left");
+        shell = found;
+        expect_shell_modes();
+    } else if (!strcmp(scenario, "handover-old")) {
+        hand_over_from(self, "old", tests);
+        await_said("old: gone true, took 0, mouse 00\n");
+        exits_restored();
+    } else if (!strcmp(scenario, "handover-foreign")) {
+        hand_over_from(self, "foreign", tests);
+        await_said("foreign: gone false, blocked true, took 0\n");
+        exits_restored();
+    } else fail("no such scenario");
+}
+
 int main(int argc, char **argv) {
+    if (argc == 4 && !strcmp(argv[1], "predecessor")) return predecessor(argv[2], argv[3]);
     if (argc != 3) {
         fprintf(stderr, "usage: lean-posix-term-job SCENARIO TESTS\n");
         return 2;
@@ -403,6 +544,90 @@ int main(int argc, char **argv) {
     else if (!strcmp(argv[1], "term-stop")) terminated(argv[2], 0);
     else if (!strcmp(argv[1], "term-running")) terminated_running(argv[2]);
     else if (!strcmp(argv[1], "orphan")) orphan(argv[2]);
-    else fail("no such scenario");
+    else if (!strncmp(argv[1], "handover-", 9)) handed_scenarios(argv[0], argv[1], argv[2]);
+    else if (!strcmp(argv[1], "repair-take")) {
+        struct termios raw = found;
+        cfmakeraw(&raw);
+        expect(tcsetattr(slave, TCSANOW, &raw) == 0, "raw");
+        start(argv[2], "repair", 0);
+        close(report[1]);
+        fg();
+        await_said("took 1, gone true\n");
+        exits();
+        drain_keeping();
+        expect(memmem(tty, tty_n, LEAVE, strlen(LEAVE)) != NULL, "the screen is not left");
+        expect((modes().c_lflag & (ICANON | ECHO)) == (ICANON | ECHO), "cooked");
+    } else if (!strcmp(argv[1], "exec-failed")) {
+        start(argv[2], "exec-failed", 0);
+        close(report[1]);
+        fg();
+        entered();
+        await_said("exec 2, gone true, took 1\n");
+        await_said("mask []\n");
+        await_said("waiting\n");
+        expect(kill(job, SIGTERM) == 0, "SIGTERM");
+        died_restored(SIGTERM, SIGTERM);
+    } else if (!strcmp(argv[1], "exec-mask")) {
+        char *job_argv[] = {argv[2], "term-job", "exec-mask", NULL};
+        start_argv(job_argv, 0, 1);
+        close(report[1]);
+        fg();
+        await_said("exec 2, usr1 true, term false\n");
+        await_said("mask [30]\n");
+        exits_restored();
+    } else if (!strcmp(argv[1], "exec-pending") || !strcmp(argv[1], "exec-blocked") ||
+               !strcmp(argv[1], "exec-handler")) {
+        char lib[1024];
+        const char *slash = strrchr(argv[2], '/');
+        expect(slash != NULL, "the tests' directory");
+        snprintf(lib, sizeof lib, "%.*s/lean-posix-exec-signal.dylib", (int)(slash - argv[2]), argv[2]);
+        expect(setenv("DYLD_INSERT_LIBRARIES", lib, 1) == 0, "setenv");
+        start(argv[2], argv[1], 0);
+        close(report[1]);
+        fg();
+        entered();
+        if (!strcmp(argv[1], "exec-handler")) {
+            await_said("held\n");
+            key('k');
+            died_restored(SIGTERM, SIGTERM);
+        } else if (!strcmp(argv[1], "exec-blocked")) {
+            died_restored(SIGUSR1, SIGUSR1);
+        } else {
+            await_said("pending\n");
+            died_restored(SIGTERM, SIGTERM);
+        }
+        while (more(report[0], said, &said_n)) {}
+        /* The pending signal ends the next build, not a failed exec. */
+        if (!strcmp(argv[1], "exec-pending"))
+            expect(memmem(said, said_n, "returned", 8) == NULL, "the exec failed");
+        expect(memmem(said, said_n, "survived", 8) == NULL, "a next build ran main");
+    } else if (!strcmp(argv[1], "exec-signal")) {
+        /* SIGTERM at whatever point of the failing `execResume`s it falls. */
+        start(argv[2], "exec-loop", 0);
+        close(report[1]);
+        fg();
+        entered();
+        await_said("looping\n");
+        expect(kill(job, SIGTERM) == 0, "SIGTERM");
+        died_restored(SIGTERM, SIGTERM);
+    } else if (!strcmp(argv[1], "overflow-main") || !strcmp(argv[1], "overflow-worker") ||
+               !strcmp(argv[1], "overflow-first-thread")) {
+        /* Without LEAN_MAIN_USE_THREAD=0 Lean's `main` is on a thread it made. */
+        if (!strcmp(argv[1], "overflow-first-thread")) setenv("LEAN_MAIN_USE_THREAD", "0", 1);
+        start(argv[2], !strcmp(argv[1], "overflow-worker") ? "overflow-worker" : "overflow", 0);
+        close(report[1]);
+        fg();
+        entered();
+        await_said(!strcmp(argv[1], "overflow-first-thread") ? "first true\n" : "first false\n");
+        died_restored(SIGSEGV, SIGBUS);
+    } else if (!strcmp(argv[1], "trap")) {
+        /* A signal SA_RESETHAND does not reset on macOS, as SIGILL. */
+        start(argv[2], "plain", 0);
+        close(report[1]);
+        fg();
+        entered();
+        expect(kill(job, SIGTRAP) == 0, "SIGTRAP");
+        died_restored(SIGTRAP, SIGTRAP);
+    } else fail("no such scenario");
     return 0;
 }

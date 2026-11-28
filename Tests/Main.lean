@@ -1294,6 +1294,168 @@ partial def termJob (peek : Bool) : IO UInt32 := do
     loop
   loop
 
+@[extern c inline "({ extern int setenv(const char*, const char*, int); lean_io_result_mk_ok(lean_box(setenv(lean_string_cstr(#1), lean_string_cstr(#2), 1) != 0)); })"]
+opaque setEnv (name value : @& String) : IO Bool
+
+/-- Whether this is the process's first thread. -/
+@[extern c inline "({ extern int pthread_main_np(void); lean_io_result_mk_ok(lean_box(pthread_main_np() != 0)); })"]
+opaque onFirstThread : IO Bool
+
+/-- Adds signal `sig` to the calling thread's mask (SIG_BLOCK, 1 on macOS). -/
+@[extern c inline "({ extern int pthread_sigmask(int, const unsigned int*, unsigned int*); unsigned int s = 1u << (#1 - 1); lean_io_result_mk_ok(lean_box(pthread_sigmask(1, &s, 0) != 0)); })"]
+opaque blockSignal (sig : UInt32) : IO Bool
+
+/-- A line of a job's report, on its stderr. -/
+def report (line : String) : IO Unit := do
+  let err ← IO.getStderr
+  err.putStr (line ++ "\n")
+  err.flush
+
+def handedGone : IO Bool := return (← IO.getEnv "LEAN_POSIX_TERMIOS").isNone
+
+/-- The mouse byte of the hand-over in the environment, as its two hex digits. -/
+def handedMouse : IO String := do
+  return ((← IO.getEnv "LEAN_POSIX_TERMIOS").getD "").drop 254 |>.toString
+
+/-- A child that reports the signals blocked in the mask it started with. -/
+def reportChildMask : IO Unit := do
+  discard <| waitpid (← spawn #[(← IO.appPath).toString, "mask"])
+
+/-- Recurses until the stack is gone: the write after the call keeps its frame. -/
+partial def overflow (r : IO.Ref Nat) (n : Nat) : IO Unit := do
+  r.set n
+  overflow r (n + 1)
+  r.set n
+
+/-- The jobs of the hand-over and stack scenarios; each ends by itself or by the
+harness's signal. -/
+def handJob (mode : String) : IO UInt32 := do
+  match mode with
+  | "repair" =>
+    if ← setEnv "LEAN_POSIX_TERMIOS" "not a terminal" then return 2
+    let r ← termCtl .takeHanded
+    report s!"took {r}, gone {← handedGone}"
+    return 0
+  | "exec-mask" =>
+    if (← termEnter) != 0 then return 3
+    if (← termCtl .handOver) != 0 then return 4
+    let e ← execResume "/nonexistent/lean-posix" true
+    report s!"exec {e}, usr1 {← blocked 30}, term {← blocked 15}"
+    reportChildMask
+    discard <| termCtl .leave
+    return 0
+  | _ =>
+    discard <| termCtl .installHandlers
+    if (← termEnter) != 0 then return 3
+    report "ready"
+    match mode with
+    | "exec-failed" =>
+      if (← termCtl .handOver) != 0 then return 4
+      let e ← execResume "/nonexistent/lean-posix" true
+      let gone ← handedGone
+      report s!"exec {e}, gone {gone}, took {← termCtl .takeHanded}"
+      reportChildMask
+      report "waiting"
+      let kq ← kqOpen
+      kqSetup kq
+      discard <| kqWait kq false
+      return 5
+    | "exec-pending" =>
+      if (← termCtl .handOver) != 0 then return 4
+      if ← setEnv "LEAN_POSIX_TEST_SIGNAL_IN_EXEC" "15" then return 2
+      if ← setEnv "LEAN_POSIX_TEST_NEXT" "die" then return 2
+      report s!"exec failed: {← execResume (← IO.appPath).toString true}"
+      return 5
+    | "exec-blocked" =>
+      -- SIGUSR1 (30), blocked here: another thread is given it.
+      if ← blockSignal 30 then return 2
+      if (← termCtl .handOver) != 0 then return 4
+      if ← setEnv "LEAN_POSIX_TEST_SIGNAL_IN_EXEC" "30" then return 2
+      let e ← execResume "/nonexistent/lean-posix" true
+      report s!"exec {e}"
+      let kq ← kqOpen
+      kqSetup kq
+      discard <| kqWait kq false
+      return 5
+    | "exec-handler" =>
+      -- The handler is held halfway on another thread (`Tests/exec_signal.c`).
+      if ← setEnv "LEAN_POSIX_TEST_HOLD_RESTORE" "1" then return 2
+      if ← setEnv "LEAN_POSIX_TEST_NEXT" "die" then return 2
+      let kq ← kqOpen
+      kqSetup kq
+      -- Blocked here, so that another thread is given it.
+      if ← blockSignal 15 then return 2
+      if (← Posix.kill (← IO.Process.getPID).toNat.toInt32 15) != 0 then return 2
+      discard <| kqWait kq false -- the harness's key, once the handler is held
+      if (← termCtl .handOver) != 0 then return 4
+      report s!"exec failed: {← execResume (← IO.appPath).toString true}"
+      return 5
+    | "exec-loop" =>
+      let kq ← kqOpen
+      kqSetup kq
+      let rec go : Nat → IO UInt32
+        | 0 => return 6
+        | n + 1 => do
+          -- Fails only once a handler is leaving the screen: its end is awaited.
+          if (← termCtl .handOver) != 0 then
+            discard <| kqWait kq false
+            return 4
+          if (← execResume "/nonexistent/lean-posix" true) != 2 then return 5
+          if n == 999999900 then report "looping"
+          go n
+      go 1000000000
+    | "overflow" =>
+      report s!"first {← onFirstThread}"
+      overflow (← IO.mkRef 0) 0; return 5
+    | "overflow-worker" =>
+      let task ← IO.asTask (prio := .dedicated) (do
+        report s!"first {← onFirstThread}"
+        overflow (← IO.mkRef 0) 0)
+      discard <| IO.ofExcept task.get
+      return 5
+    | _ => return 2
+
+/-- `tests --resume`: the successor of `Tests/term_job.c`'s predecessor, or of
+the one before it. -/
+def resumed : IO UInt32 := do
+  let gone ← handedGone
+  match (← IO.getEnv "LEAN_POSIX_TEST_NEXT").getD "" with
+  | "adopt" =>
+    discard <| termCtl .installHandlers
+    let a ← termCtl .takeHanded
+    let b ← termCtl .takeHanded
+    if (← termCtl .handOver) != 0 then return 4
+    let before ← handedMouse
+    discard <| termCtl .dropHanded
+    -- Raw mode is on the terminal: it must not become the terminal as found.
+    let entered ← termEnter (motion := true)
+    if (← termCtl .handOver) != 0 then return 4
+    report s!"first: gone {gone}, took {a} {b}, mouse {before}, entered {entered}, mouse {← handedMouse}"
+    reportChildMask
+    if ← setEnv "LEAN_POSIX_TEST_NEXT" "adopted" then return 2
+    report s!"exec failed: {← execResume (← IO.appPath).toString true}"
+    return 5
+  | "adopted" =>
+    let a ← termCtl .takeHanded
+    if (← termCtl .handOver) != 0 then return 4
+    report s!"second: gone {gone}, took {a}, mouse {← handedMouse}"
+    discard <| termCtl .leave
+    return 0
+  | "old" =>
+    let a ← termCtl .takeHanded
+    if (← termCtl .handOver) != 0 then return 4
+    report s!"old: gone {gone}, took {a}, mouse {← handedMouse}"
+    discard <| termCtl .leave
+    return 0
+  | "foreign" =>
+    let term ← blocked 15
+    report s!"foreign: gone {gone}, blocked {term}, took {← termCtl .takeHanded}"
+    discard <| termCtl .leave
+    return 0
+  | next =>
+    report s!"survived: {next}"
+    return 1
+
 /-- `Tests/term_job.c`'s scenarios, each in a session of its own. -/
 def termStops (t : T) : IO Unit := do
   let self ← IO.appPath
@@ -1304,7 +1466,24 @@ def termStops (t : T) : IO Unit := do
       ("term-ttou", "SIGTERM to a background job stopped by SIGTTOU ends it, the screen left, the shell's terminal mode kept"),
       ("term-stop", "SIGTERM to a background job stopped by SIGSTOP ends it the same way"),
       ("term-running", "SIGTERM to a job running in the background ends it, the screen left, the shell's terminal mode kept"),
-      ("orphan", "reenter in an orphaned process group gives EIO, and nothing more is written")] do
+      ("orphan", "reenter in an orphaned process group gives EIO, and nothing more is written"),
+      ("handover-term", "a SIGTERM pending across the exec ends the next build in its constructor, the screen left, the terminal as found"),
+      ("handover-malformed-term", "a hand-over that cannot be read: the screen left, the terminal cooked, the pending SIGTERM then ends it"),
+      ("handover-cooked-term", "a terminal not left raw is not taken and nothing is written, and the pending SIGTERM is let in"),
+      ("handover-adopt", "the constructor takes the terminal, takeHanded succeeds again and again, enter never saves the raw mode, the mouse mode travels on, children start unblocked, and a second build takes it the same way"),
+      ("handover-old", "an older build's hand-over is taken, its mouse mode unknown"),
+      ("handover-foreign", "another process's hand-over is left to takeHanded, the mask too"),
+      ("repair-take", "takeHanded of a hand-over that cannot be read leaves the screen and cooks the terminal left raw"),
+      ("exec-failed", "a failed execResume takes the hand-over out, leaves children unblocked and the handlers in place"),
+      ("exec-mask", "a failed execResume puts the thread's mask back exactly"),
+      ("exec-pending", "a SIGTERM sent while execResume holds the signals is sent on to its thread, pends across the exec and ends the next build, the screen left"),
+      ("exec-signal", "SIGTERM during repeated failing execResumes ends the process, the screen left"),
+      ("exec-blocked", "a signal the exec thread had blocked is not sent on to it: it ends the process inside execResume as outside"),
+      ("exec-handler", "a handler already ending the process on another thread is not cut short by execResume: the screen left, no next build"),
+      ("overflow-main", "a stack overflow in main restores the terminal"),
+      ("overflow-worker", "a stack overflow on a task's thread restores the terminal"),
+      ("overflow-first-thread", "a stack overflow on the process's first thread restores the terminal"),
+      ("trap", "SIGTRAP leaves the screen and ends the process by SIGTRAP")] do
     let out ← IO.Process.output
       { cmd := (dir / "lean-posix-term-job").toString, args := #[scenario, self.toString], setsid := true }
     t.check name (out.exitCode == 0) s!"{out.exitCode} {out.stdout.quote} {out.stderr.quote}"
@@ -1532,7 +1711,13 @@ def main (args : List String) : IO UInt32 := do
     let b ← termRead 0
     IO.println s!"{sayRead a} {sayRead b}"
     return 0
-  | ["term-job", mode] => termJob (mode == "peek")
+  | ["term-job", mode] =>
+    if mode == "peek" || mode == "plain" then termJob (mode == "peek") else handJob mode
+  | ["--resume"] => resumed
+  | ["mask"] =>
+    let held ← [1, 2, 3, 13, 14, 15, 24, 25, 26, 27, 30, 31].filterM fun s => blocked s
+    report s!"mask {held}"
+    return 0
   | ["term-signal"] =>
     discard <| termCtl .installHandlers
     if (← termCtl (.enter .buttons)) != 0 then return 3

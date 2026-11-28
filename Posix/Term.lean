@@ -7,6 +7,32 @@ every signal that ends a process and can be caught. A program can also hand the
 terminal as found to the next build of itself that it executes in the same process
 (`Posix.execResume`), through the environment variable `LEAN_POSIX_TERMIOS`.
 
+## The next build
+
+A program that links `c/term.c` runs a constructor before Lean's runtime starts.
+When `LEAN_POSIX_TERMIOS` holds a handed terminal that names this process's pid
+(or none, as an older build wrote it) and stdin is a terminal left raw (not in
+canonical mode) with this process in its foreground (or is not its controlling
+terminal), the constructor takes it as `takeHanded` does, installs the handlers as
+`installHandlers` does (SIGPIPE's aside in effect: Lean's start ignores SIGPIPE
+afterwards, until `installHandlers` is called), and unsets the variable. A
+variable that cannot be read is unset, and a terminal so left raw gets the
+system's default cooked mode flags, its control characters as they are, and the
+full screen left. In both cases, and
+when this process may not take the terminal (the variable then stays for
+`takeHanded`), it unblocks the signals `Posix.execResume` blocks, whatever blocked
+them: one that arrived during the hand-over is delivered there, and every later
+thread and child inherits them unblocked. A variable naming another pid (a child
+that inherited it) is left alone, the mask too. So a signal in the hand-over finds
+the terminal as handed and puts it back.
+
+Not covered, the terminal then left as it was: a signal in the new program before
+its constructor runs, when the old build did not block it (`successorTakes` not
+given, or an older build); one pending when the new program may not take the
+terminal, which ends it with the full screen entered if it was started in the
+background; SIGKILL. The handlers the constructor installs for SIGSEGV and
+SIGBUS keep Lean's runtime from installing its own stack-overflow message there.
+
 ## After a stop
 
 A process stopped by SIGSTOP finds, when it is continued, the terminal in whatever
@@ -79,11 +105,16 @@ inductive TermMouse where
   sequence and synchronized output, as `reenter` does. Called in the background it
   is stopped by SIGTTOU like any change of the terminal's mode;
 - `installHandlers` installs a handler of every signal that ends a process and
-  can be caught, and ignores SIGTSTP (so `kill -TSTP` cannot stop the program
+  can be caught, to run on an alternate signal stack, unblocks in the calling
+  thread the signals `Posix.execResume` blocks (whatever blocked them), and
+  ignores SIGTSTP (so `kill -TSTP` cannot stop the program
   with the terminal raw); an ignored signal survives exec, so a child started
   after it inherits SIGTSTP ignored unless it calls `Posix.defaultSignals`
   first. Such a signal arriving leaves the full screen, then ends the process
-  by that signal, as the handler has reset itself; a signal arriving while the
+  by that signal, as the handler has reset it to the default; so a stack overflow
+  restores the terminal too, on a thread that has an alternate stack: every thread
+  of Lean's has one, the calling thread gets one if it has none, and a thread
+  something else made without one ends with the terminal as it is. A signal arriving while the
   terminal is being restored restores it again before it ends the process. In the
   background (stdin the controlling terminal, its foreground another process
   group's) it writes what leaves the full screen, with SIGTTOU blocked, and
@@ -91,12 +122,20 @@ inductive TermMouse where
   SIGTTOU stopping it. A stopped process runs the handler only once it is
   continued (a shell's `kill` of a stopped job sends SIGCONT too);
 - `handOver` puts the terminal as found into the environment, as
-  `LEAN_POSIX_TERMIOS` in hex, for the next build `execResume` starts (1 when the
+  `LEAN_POSIX_TERMIOS` in hex, with this process's pid and the mouse mode the
+  screen was entered with, for the next build `execResume` starts (1 when the
   full screen was not entered), and `dropHanded` takes it out again when that
   build did not start;
 - `takeHanded`, in that next build, takes the terminal as found from there and
   holds it as its own, the terminal being in the full screen already, so nothing
-  is written and nothing cleared (1 when it is not there or not whole). -/
+  is written and nothing cleared. 0 also when the constructor or an earlier call
+  took it and it is still held (not left since); an `enter` then keeps the
+  terminal as handed, never reading the raw mode into it. 1 when there is none or
+  it is not whole; one that is not whole, the full screen not entered and the
+  terminal left raw with this process in its foreground, is repaired: the default
+  cooked mode flags set and the full screen left. A successor the constructor could
+  not let take the terminal calls `takeHanded` before `installHandlers`, so that
+  no handler runs before the terminal is held. -/
 inductive TermOp where
   | enter (mouse : TermMouse)
   | reenter (mouse : TermMouse)
@@ -151,13 +190,14 @@ example "Reset the pointer to default", and says "The terminal must maintain
 separate shape stacks for the _main_ and _alternate_ screens".
 
 The C is `lean_posix_term_ctl` in `c/term.c`, which keeps the terminal as found
-and whether the full screen is entered in two statics, so the terminal state is
+and whether the full screen is entered in statics, so the terminal state is
 process-global. The handler `installHandlers` installs is a `void handler(int)`
-there, with SA_RESETHAND, which resets it as the signal arrives, and SA_NODEFER,
-which leaves the signal unblocked while it runs, so `raise` ends the process at
-once with the default action. It is plain C that calls nothing of Lean's, only
-`write`, `tcsetattr`, `tcgetpgrp`, `getpgrp`, `pthread_sigmask`, the signal set
-operations and `raise`, which are async-signal-safe; `raise` returns
+there, with SA_ONSTACK, SA_RESETHAND, which resets it as the signal arrives
+(not SIGILL or SIGTRAP on macOS, so the handler sets the default itself too), and
+SA_NODEFER, which leaves the signal unblocked while it runs, so `raise` ends the
+process at once with the default action. It is plain C that calls nothing of
+Lean's, only `write`, `tcsetattr`, `tcgetpgrp`, `getpgrp`, `pthread_sigmask`, the
+signal set operations, `signal` and `raise`, which are async-signal-safe; `raise` returns
 only when the signal is ignored or blocked by then (another thread changing the
 signal), and errno is then put back. -/
 def termCtl (op : TermOp) : IO UInt32 :=

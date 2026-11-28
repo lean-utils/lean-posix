@@ -20,7 +20,7 @@ their shells hold no C of their own.
 | `Posix.Spawn`   | a spawn that says whether its exec failed (`posix_spawn` along PATH, no `fork`), in a session of its own, on a controlling terminal if asked (through the helper `lean-posix-ctty`), handing the child the descriptors named and no other if asked (`POSIX_SPAWN_CLOEXEC_DEFAULT`, `posix_spawn_file_actions_addinherit_np`), the child's pid, session and start written and synced to a descriptor before its program runs if asked (through the same helper), in a working directory of its own if asked (opened by the parent first, `O_SEARCH`, then `posix_spawn_file_actions_addfchdir`), `pipe`, `waitpid`, `waitOutcome` (an exit code kept apart from a signal), a write of every byte |
 | `Posix.Lock`    | exclusive `flock` on a file or a directory, such a lock handed to the next program this process executes (`fstat`, `stat`), `link` that fails on a taken name |
 | `Posix.Kqueue`  | kqueue: a process's exit with its output pipe and a directory; the exits of processes that need not be children; stdin, SIGWINCH, SIGCONT, files and exits of processes for a full-screen program, waited for with or without a timeout |
-| `Posix.Term`    | a full-screen terminal in raw mode, with click or any-motion mouse reports or none, restored (mouse reports off, the pointer shape reset) on every exit and signal that can be caught, and handed to a new build across `exec`; the full screen taken again after a stop (in the background the process stops until it has the foreground), and a read of the terminal that never waits |
+| `Posix.Term`    | a full-screen terminal in raw mode, with click or any-motion mouse reports or none, restored (mouse reports off, the pointer shape reset) on every exit and signal that can be caught (a stack overflow included), and handed to a new build across `exec`, which can take it before its runtime starts, signals held meanwhile; the full screen taken again after a stop (in the background the process stops until it has the foreground), and a read of the terminal that never waits |
 
 ## Why not `Std.Internal.UV`
 
@@ -82,7 +82,8 @@ while alive, after their exit and after their reaping, on their own kqueue and a
 program's, a full-screen program's wait that times out with nothing and one an event ends first, processes' start times, exec, kill, spawns that
 run and spawns whose exec or setup fails, each with its errno, spawns in a working directory given (directly and through the helper) and ones whose directory cannot be entered, and the terminal's full
 screen entered with and without mouse reports, left, and left on a signal, with mouse reports
-turned off and the pointer shape reset, in children on a pty.
+turned off and the pointer shape reset, stopped and continued, and handed to a new build with
+signals arriving on the way, in children on a pty.
 
 ## License
 

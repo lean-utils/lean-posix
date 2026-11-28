@@ -68,7 +68,10 @@ Modules, each under `Posix/`, all in `namespace Posix`:
   `sessionMembers` and `killSession` (a session's processes, ended by
   SIGKILL in rounds that wait for their exits on a kqueue; `SessionKill`),
   `peakRss`. Its C is `c/process.c`, with `struct proc_bsdinfo`,
-  `struct rusage`, `struct kevent` and the constants from the SDK's headers.
+  `struct rusage`, `struct kevent` and the constants from the SDK's headers,
+  but `execResume`'s, which is in `c/term.c`: it holds the ending signals over
+  the `execv` for the successor that takes the terminal
+  (`docs/decisions/0004-hand-over-signals.md`).
 - `Spawn.lean` (imports `Fd`): `trySpawn`/`spawn` (`posix_spawn` along
   `candidates`, the PATH lookup; optionally `POSIX_SPAWN_SETSID`; with `ctty`,
   through the helper below, as with `record` (the child's pid, session and
@@ -111,10 +114,13 @@ Modules, each under `Posix/`, all in `namespace Posix`:
   to the module, with theorems that they are distinct and no signal's),
   `termEnter` and `termRead` (the terminal read without waiting, through an open
   of its own; `TermRead`). Its C is `c/term.c`, which keeps the saved terminal,
-  an "entered" flag and a kqueue recording the ending signals as they are sent in
-  statics, so the terminal state is process-global; a signal
-  arrives only at its handler, never through `termCtl`
-  (`docs/decisions/0003-reenter-after-stop.md`).
+  its "entered" and "handed" flags, the mouse mode and a kqueue recording the
+  ending signals as they are sent in statics, so the terminal state is
+  process-global; a signal arrives only at its handlers, never through
+  `termCtl` (`docs/decisions/0003-reenter-after-stop.md`). A constructor in it
+  runs in every program that links it, before Lean's runtime starts: it takes a
+  terminal handed to this process and unblocks the signals `execResume` blocks
+  (`docs/decisions/0004-hand-over-signals.md`).
 - `c/abi.c`: no code, only `_Static_assert`s of the inline expressions'
   numbers and struct layouts against the SDK's.
 
@@ -138,7 +144,10 @@ module imports another; nothing here imports a consumer. The tests import
   changes stdin's termios and writes escape sequences to stdout;
   `defaultSignals`/`defaultPipe` change signal dispositions; `termCtl .reenter`
   stops the process group (SIGTTOU) in the background, and ends this process when
-  an ending signal was sent meanwhile; `trySpawn`
+  an ending signal was sent meanwhile; `execResume` with `successorTakes` blocks
+  ending signals in its thread and replaces their actions across the `execv`; the
+  constructor of `c/term.c` changes the terminal, the handlers and the mask when
+  `LEAN_POSIX_TERMIOS` is set; `trySpawn`
   starts processes with `posix_spawn`, never `fork`, and a `ctty` spawn runs
   (and a `record` one) the executable `lean-posix-ctty` it finds next to `IO.appPath` with the
   child's descriptors and environment: whoever can write that directory
@@ -174,9 +183,12 @@ Other users, if any, are not known here.
   `lean-posix-ctty` target, built next to it), each binding
   against the real system in a temporary directory, the terminal tests in
   children it starts on a pty (`tests term`, `tests term-signal`) and, for stops
-  and continues, in jobs that the C harness `Tests/term_job.c` (the Lake target
-  `lean-posix-term-job`) runs on a controlling terminal (`tests term-job`); the exit
-  status is the number of failures. Some tests run system programs (for
+  and continues, and for the hand-over to a new build and stack overflows, in jobs
+  that the C harness `Tests/term_job.c` (the Lake target `lean-posix-term-job`)
+  runs on a controlling terminal (`tests term-job`, `tests --resume`; one job
+  has `Tests/exec_signal.c`, the Lake target `lean-posix-exec-signal`, inserted
+  to send a signal inside its `execv`); the exit status is the number of
+  failures. Some tests run system programs (for
   example `stat(1)`) to compare results.
 - `lake exe spawnstress ROUNDS SPAWNS THREADS [KIND,...]`
   (`Diag/SpawnStress.lean`): a diagnostic stress run of `trySpawn` in fresh

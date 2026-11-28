@@ -27,13 +27,6 @@ LEAN_EXPORT lean_obj_res lean_posix_exec(b_lean_obj_arg argv, b_lean_obj_arg wha
     return lean_io_result_mk_ok(lean_box(0));
 }
 
-LEAN_EXPORT lean_obj_res lean_posix_exec_resume(b_lean_obj_arg path) {
-    const char *p = lean_string_cstr(path);
-    char *const a[] = {(char *)p, "--resume", NULL};
-    execv(p, a);
-    return lean_io_result_mk_ok(lean_box_uint32((uint32_t)errno));
-}
-
 LEAN_EXPORT lean_obj_res lean_posix_kill_now(int32_t pid) {
     kill((pid_t)pid, SIGKILL);
     return lean_io_result_mk_ok(lean_box(0));

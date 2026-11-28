@@ -1,17 +1,20 @@
 /*
  * The terminal at stdin and stdout for `Posix.termCtl` (Posix/Term.lean, whose
  * doc comment is the contract): the terminal as found and whether the full
- * screen is entered, in two statics, so the state is process-global, the
- * handler of every signal that ends a process and can be caught, and the read of
- * the terminal that never waits (`Posix.termRead`).
+ * screen is entered, in statics, so the state is process-global, the handler of
+ * every signal that ends a process and can be caught, the hand-over of the
+ * terminal to the next build (`Posix.execResume`, and the constructor that takes
+ * it there), and the read of the terminal that never waits (`Posix.termRead`).
  */
 #include <errno.h>
 #include <fcntl.h>
 #include <pthread.h>
 #include <signal.h>
+#include <stdatomic.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/event.h>
+#include <sys/ttydefaults.h>
 #include <termios.h>
 #include <unistd.h>
 
@@ -21,10 +24,18 @@
  * to be put back). `on` is read by the signal handler. */
 static struct termios saved;
 static volatile sig_atomic_t on = 0;
+/* The signal `handler` is ending the process by, on whichever thread; 0 when it
+ * is not running. `Posix.execResume` reads it, so that its `execv` does not cut
+ * that short. */
+static _Atomic int ending_by = 0;
+/* Whether the full screen entered is one taken from a predecessor, whose raw
+ * mode is on the terminal now and so is never read into `saved`. */
+static int handed = 0;
 
 static const char enter_seq[] = "\x1b[?1049h\x1b[?25l\x1b[?7l\x1b[2J";
 static const char mouse_seq[] = "\x1b[?1000h\x1b[?1006h";
 static const char motion_seq[] = "\x1b[?1003h\x1b[?1006h";
+static const char mouse_off_seq[] = "\x1b[?1006l\x1b[?1003l\x1b[?1000l";
 /* Ends what a frame may have been cut in the middle of: a partial escape or
  * control sequence (CAN, then ST) and synchronized output (mode 2026). */
 #define CANCEL_SEQ "\x18\x1b\\\x1b[?2026l"
@@ -34,12 +45,17 @@ static const char cancel_seq[] = CANCEL_SEQ;
 static const char leave_seq[] = CANCEL_SEQ
     "\x1b[?1006l\x1b[?1003l\x1b[?1000l\x1b]22;\x1b\\\x1b[0m\x1b[?7h\x1b[?25h\x1b[?1049l";
 
-/* `LEAN_POSIX_TERMIOS` holds WIRE bytes in lowercase hex, the `struct termios`
- * first and zeros after it. The size is the one every build before this file
- * wrote (its buffer was 16 unsigned longs), kept because a build hands the
- * terminal to the next build it executes, which may be built from either. */
+/* `LEAN_POSIX_TERMIOS` holds WIRE bytes in lowercase hex: the `struct termios`
+ * first; at WIRE_PID the pid of the process that wrote it, 4 bytes, the lowest
+ * first; at WIRE_MOUSE the mouse mode plus 1; zeros elsewhere. A zero pid or
+ * mouse byte, as every build before these fields wrote, means unknown. The size
+ * is the one every build before this file wrote (its buffer was 16 unsigned
+ * longs), kept because a build hands the terminal to the next build it executes,
+ * which may be built from either. */
 #define WIRE 128
-_Static_assert(sizeof(struct termios) <= WIRE, "struct termios fits the hand-over format");
+#define WIRE_PID 120
+#define WIRE_MOUSE 127
+_Static_assert(sizeof(struct termios) <= WIRE_PID, "struct termios fits the hand-over format");
 
 /* The signals that end a process and can be caught. */
 static const int ending[] = {
@@ -47,6 +63,20 @@ static const int ending[] = {
     SIGSYS, SIGPIPE, SIGALRM, SIGTERM, SIGXCPU, SIGXFSZ, SIGVTALRM, SIGPROF, SIGUSR1, SIGUSR2,
 };
 #define ENDINGS (sizeof ending / sizeof ending[0])
+
+/* Those of `ending` that come from outside the code that is running, which
+ * `Posix.execResume` blocks over its `execv`: never a fault's own signal. */
+static const int held[] = {
+    SIGHUP, SIGINT, SIGQUIT, SIGPIPE, SIGALRM, SIGTERM, SIGXCPU, SIGXFSZ, SIGVTALRM, SIGPROF, SIGUSR1, SIGUSR2,
+};
+#define HELDS (sizeof held / sizeof held[0])
+
+static sigset_t held_set(void) {
+    sigset_t s;
+    sigemptyset(&s);
+    for (size_t i = 0; i < HELDS; i++) sigaddset(&s, held[i]);
+    return s;
+}
 
 /* Leaves the full screen if it is entered and, with `restore`, puts the terminal
  * back as found. Async-signal-safe: `write` and `tcsetattr` only. */
@@ -72,8 +102,10 @@ static int in_foreground(void) {
     return front < 0 || front == getpgrp();
 }
 
-/* Leaves, then dies of `sig` with its default action, the handler having reset
- * itself (SA_RESETHAND) and the signal being unblocked (SA_NODEFER). In the
+/* Leaves, then dies of `sig` with its default action, which the handler sets
+ * before it raises: SA_RESETHAND resets it as the signal arrives, but not SIGILL
+ * or SIGTRAP on macOS, which would run the handler again and again. The signal
+ * is unblocked (SA_NODEFER). In the
  * background (stdin is the controlling terminal and another process group holds
  * its foreground) the terminal's modes are another's, so they are left as they
  * are, and SIGTTOU is blocked so that nothing here stops the process instead of
@@ -82,11 +114,14 @@ static int in_foreground(void) {
  * from the handler). A signal arriving while the terminal is restored restores it
  * again before it ends the process. */
 static void handler(int sig) {
+    ending_by = sig;
     int e = errno;
     sigset_t ttou = only_ttou();
     pthread_sigmask(SIG_BLOCK, &ttou, NULL);
     leave(in_foreground());
+    signal(sig, SIG_DFL);
     raise(sig);
+    ending_by = 0;
     errno = e;
 }
 
@@ -106,7 +141,7 @@ static void watch_posted(void) {
 }
 
 /* Whether `sig`, sent, ends this process: not blocked here, and either not yet
- * taken by `handler` or taken, which reset it to the default. */
+ * taken by `handler` or taken, which resets it to the default. */
 static int ends(int sig) {
     sigset_t mask;
     struct sigaction a;
@@ -140,18 +175,30 @@ static void end_if_sent(void) {
 
 enum mouse { MOUSE_OFF, MOUSE_BUTTONS, MOUSE_MOTION };
 
+/* The mouse mode the full screen was last entered with, plus 1, as the
+ * hand-over carries it; 0 when it was taken from a build that did not say. */
+static unsigned char mouse_wire = 0;
+
 static void write_enter(enum mouse mouse) {
+    mouse_wire = (unsigned char)(mouse + 1);
     (void)write(STDOUT_FILENO, enter_seq, sizeof enter_seq - 1);
     if (mouse == MOUSE_BUTTONS) (void)write(STDOUT_FILENO, mouse_seq, sizeof mouse_seq - 1);
     if (mouse == MOUSE_MOTION) (void)write(STDOUT_FILENO, motion_seq, sizeof motion_seq - 1);
 }
 
 static uint32_t enter_screen(enum mouse mouse) {
-    if (tcgetattr(STDIN_FILENO, &saved) != 0) return 1;
+    /* A screen taken from a predecessor keeps the modes it was handed. */
+    if (!(on && handed)) {
+        if (tcgetattr(STDIN_FILENO, &saved) != 0) return 1;
+        handed = 0;
+    }
     struct termios raw = saved;
     cfmakeraw(&raw);
+    /* Entered already: the reports of the mode before go off first. */
+    int again = on;
     on = 1;
     tcsetattr(STDIN_FILENO, TCSANOW, &raw);
+    if (again) (void)write(STDOUT_FILENO, mouse_off_seq, sizeof mouse_off_seq - 1);
     write_enter(mouse);
     return 0;
 }
@@ -196,52 +243,221 @@ static int hex_digit(char c) {
     return c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : -1;
 }
 
+/* The WIRE bytes of `h`, when it is exactly their lowercase hex. */
+static int parse_wire(const char *h, unsigned char wire[WIRE]) {
+    for (int i = 0; i < WIRE; i++) {
+        int hi = hex_digit(h[2 * i]);
+        int lo = hi < 0 ? -1 : hex_digit(h[2 * i + 1]);
+        if (hi < 0 || lo < 0) return 0;
+        wire[i] = (unsigned char)(hi * 16 + lo);
+    }
+    return !h[2 * WIRE];
+}
+
+static void take(const unsigned char wire[WIRE]) {
+    memcpy(&saved, wire, sizeof saved);
+    mouse_wire = wire[WIRE_MOUSE] <= MOUSE_MOTION + 1 ? wire[WIRE_MOUSE] : 0;
+    handed = 1;
+    on = 1;
+}
+
+/* Whether the terminal at stdin is one a predecessor left raw and this process
+ * may change: a terminal, not in canonical mode, this process in its
+ * foreground. */
+static int left_raw(void) {
+    struct termios t;
+    return tcgetattr(STDIN_FILENO, &t) == 0 && !(t.c_lflag & ICANON) && in_foreground();
+}
+
+/* A hand-over that cannot be read holds no terminal as found: when the terminal
+ * was left raw, sets the system's default cooked mode flags
+ * (<sys/ttydefaults.h>), the control characters and sizes as they are, then
+ * leaves the full screen (second, as a write may block). SIGTTOU is blocked, so
+ * that a foreground lost meanwhile stops nothing. */
+static void repair(void) {
+    struct termios t;
+    if (!left_raw() || tcgetattr(STDIN_FILENO, &t) != 0) return;
+    sigset_t ttou = only_ttou(), mask;
+    pthread_sigmask(SIG_BLOCK, &ttou, &mask);
+    t.c_iflag = TTYDEF_IFLAG | (t.c_iflag & IUTF8);
+    t.c_oflag = TTYDEF_OFLAG;
+    t.c_lflag = TTYDEF_LFLAG;
+    tcsetattr(STDIN_FILENO, TCSANOW, &t);
+    (void)write(STDOUT_FILENO, leave_seq, sizeof leave_seq - 1);
+    pthread_sigmask(SIG_SETMASK, &mask, NULL);
+}
+
+/* 0 when the full screen held was taken from a predecessor, by the constructor
+ * or an earlier call, or is taken now from the variable. */
 static uint32_t take_handed(void) {
     const char *h = getenv("LEAN_POSIX_TERMIOS");
     unsigned char wire[WIRE];
-    uint32_t r = 1;
-    if (h) {
-        int n = 0, bad = 0;
-        while (!bad && n < WIRE) {
-            int hi = hex_digit(h[2 * n]);
-            int lo = hi < 0 ? -1 : hex_digit(h[2 * n + 1]);
-            if (hi < 0 || lo < 0) bad = 1;
-            else wire[n++] = (unsigned char)(hi * 16 + lo);
-        }
-        if (!bad && !h[2 * n]) {
-            memcpy(&saved, wire, sizeof saved);
-            on = 1;
+    uint32_t r = on && handed ? 0 : 1;
+    /* One held already is not copied again: `handler` may be reading it. */
+    if (h && r != 0) {
+        if (parse_wire(h, wire)) {
+            take(wire);
             r = 0;
-        }
+        } else if (!on) repair();
     }
     unsetenv("LEAN_POSIX_TERMIOS");
     return r;
 }
 
-static uint32_t hand_over(void) {
+static int set_wire(const unsigned char wire[WIRE]) {
     static const char hex[] = "0123456789abcdef";
-    unsigned char wire[WIRE] = {0};
     char h[WIRE * 2 + 1];
-    memcpy(wire, &saved, sizeof saved);
     for (int i = 0; i < WIRE; i++) {
         h[2 * i] = hex[wire[i] >> 4];
         h[2 * i + 1] = hex[wire[i] & 15];
     }
     h[sizeof h - 1] = 0;
-    return on && setenv("LEAN_POSIX_TERMIOS", h, 1) == 0 ? 0 : 1;
+    return setenv("LEAN_POSIX_TERMIOS", h, 1);
 }
 
-static void install(void) {
+static uint32_t hand_over(void) {
+    unsigned char wire[WIRE] = {0};
+    uint32_t pid = (uint32_t)getpid();
+    memcpy(wire, &saved, sizeof saved);
+    for (int i = 0; i < 4; i++) wire[WIRE_PID + i] = (unsigned char)(pid >> (8 * i));
+    wire[WIRE_MOUSE] = mouse_wire;
+    return on && set_wire(wire) == 0 ? 0 : 1;
+}
+
+/* An alternate signal stack for the calling thread, unless it has one (every
+ * thread of Lean's does), so that the handler of a stack overflow has a stack to
+ * run on. Never freed. Without memory for it the thread goes without. */
+static void ensure_altstack(void) {
+    stack_t s;
+    if (sigaltstack(NULL, &s) != 0 || !(s.ss_flags & SS_DISABLE)) return;
+    memset(&s, 0, sizeof s);
+    s.ss_sp = malloc(SIGSTKSZ);
+    s.ss_size = SIGSTKSZ;
+    if (s.ss_sp && sigaltstack(&s, NULL) != 0) free(s.ss_sp);
+}
+
+static void set_handlers(void) {
     struct sigaction a;
+    ensure_altstack();
     memset(&a, 0, sizeof a);
     a.sa_handler = handler;
     sigemptyset(&a.sa_mask);
-    a.sa_flags = SA_RESETHAND | SA_NODEFER;
+    a.sa_flags = SA_RESETHAND | SA_NODEFER | SA_ONSTACK;
     for (size_t i = 0; i < ENDINGS; i++) sigaction(ending[i], &a, NULL);
     signal(SIGTSTP, SIG_IGN);
     watch_posted();
     struct kevent old[ENDINGS];
     (void)take_posted(old); /* recorded until now: forgotten; a handler ends the process */
+}
+
+static void unblock_held(void) {
+    sigset_t s = held_set();
+    pthread_sigmask(SIG_UNBLOCK, &s, NULL);
+}
+
+static void install(void) {
+    set_handlers();
+    unblock_held();
+}
+
+/* In the next build, before Lean's runtime starts and while this is the only
+ * thread, so that every later one inherits the mask left here. A hand-over this
+ * process's pid wrote, or one that names none: the terminal left raw is taken and
+ * the handlers installed, the variable unset; one this process may not take
+ * (`left_raw`) stays for `take_handed`. One that cannot be read is repaired and
+ * unset. Then, in each of those cases, the signals the predecessor may have
+ * blocked are unblocked: one that arrived meanwhile is delivered here. Another
+ * process's hand-over (a child that inherited the variable) and no variable do
+ * nothing. */
+__attribute__((constructor)) static void take_at_start(void) {
+    const char *h = getenv("LEAN_POSIX_TERMIOS");
+    if (!h) return;
+    unsigned char wire[WIRE];
+    if (!parse_wire(h, wire)) {
+        repair();
+        unsetenv("LEAN_POSIX_TERMIOS");
+    } else {
+        uint32_t pid = 0;
+        for (int i = 0; i < 4; i++) pid |= (uint32_t)wire[WIRE_PID + i] << (8 * i);
+        if (pid != 0 && pid != (uint32_t)getpid()) return;
+        if (left_raw()) {
+            take(wire);
+            unsetenv("LEAN_POSIX_TERMIOS");
+            set_handlers();
+        }
+    }
+    unblock_held();
+}
+
+/* The thread in `execv` while `forward` is installed; one such thread at a time,
+ * under `exec_lock`. */
+static _Atomic(pthread_t) exec_thread;
+static pthread_mutex_t exec_lock = PTHREAD_MUTEX_INITIALIZER;
+
+/* A signal another thread was given while `exec_thread` holds the set blocked,
+ * sent on to it, where it stays pending across `execv`. */
+static void forward(int sig) {
+    int e = errno;
+    if (pthread_kill(atomic_load(&exec_thread), sig) != 0) raise(sig);
+    errno = e;
+}
+
+/* `Posix.execResume`: the errno of a failed `execv`. With `takes`, and a
+ * hand-over in the environment, the successor unblocks `held`, so it is blocked
+ * here: a signal then stays pending until the successor has taken the terminal.
+ * The mask is this thread's only, and the process's first thread, which Lean
+ * leaves waiting, would be given the signal instead; so each of `held` that would
+ * end the process (the default, or `handler`) goes to `forward` meanwhile. Not
+ * one this thread had blocked before: sent on here by a call that then fails, it
+ * would stay pending for ever, so it keeps its action, and a successful `execv`
+ * may cut that short. When `handler` is already
+ * running on another thread, the process ends here, as it was about to: the
+ * `execv` would stop it halfway. */
+LEAN_EXPORT lean_obj_res lean_posix_exec_resume(b_lean_obj_arg path, uint8_t takes) {
+    const char *p = lean_string_cstr(path);
+    char *const a[] = {(char *)p, "--resume", NULL};
+    if (takes) pthread_mutex_lock(&exec_lock);
+    /* Read under the lock: another call's failure takes it out. */
+    if (!takes || !getenv("LEAN_POSIX_TERMIOS")) {
+        if (takes) pthread_mutex_unlock(&exec_lock);
+        execv(p, a);
+        return lean_io_result_mk_ok(lean_box_uint32((uint32_t)errno));
+    }
+    sigset_t set = held_set(), mask;
+    pthread_sigmask(SIG_BLOCK, &set, &mask);
+    atomic_store(&exec_thread, pthread_self());
+    struct sigaction f, before[HELDS];
+    int forwarded[HELDS] = {0};
+    memset(&f, 0, sizeof f);
+    f.sa_handler = forward;
+    sigfillset(&f.sa_mask);
+    f.sa_flags = SA_RESTART;
+    for (size_t i = 0; i < HELDS; i++)
+        if (!sigismember(&mask, held[i]) && sigaction(held[i], NULL, &before[i]) == 0 &&
+            (before[i].sa_handler == handler || before[i].sa_handler == SIG_DFL))
+            forwarded[i] = sigaction(held[i], &f, NULL) == 0;
+    /* From here no `handler` starts for a signal sent to `forward`. */
+    int by = atomic_load(&ending_by);
+    if (by) {
+        sigset_t ttou = only_ttou();
+        pthread_sigmask(SIG_BLOCK, &ttou, NULL);
+        leave(in_foreground());
+        signal(by, SIG_DFL);
+        sigset_t one;
+        sigemptyset(&one);
+        sigaddset(&one, by);
+        pthread_sigmask(SIG_UNBLOCK, &one, NULL);
+        raise(by);
+    }
+    execv(p, a);
+    int e = errno;
+    for (size_t i = 0; i < HELDS; i++)
+        if (forwarded[i]) sigaction(held[i], &before[i], NULL);
+    unsetenv("LEAN_POSIX_TERMIOS");
+    /* Last: a pending signal is delivered now, to the disposition put back. */
+    pthread_sigmask(SIG_SETMASK, &mask, NULL);
+    pthread_mutex_unlock(&exec_lock);
+    return lean_io_result_mk_ok(lean_box_uint32((uint32_t)e));
 }
 
 /* `TermOp.code`'s theorem that no op is a signal's number counts on signals
@@ -259,7 +475,10 @@ LEAN_EXPORT lean_obj_res lean_posix_term_ctl(uint32_t op) {
     else if (op == 1007) r = reenter_screen(MOUSE_BUTTONS);
     else if (op == 1008) r = reenter_screen(MOUSE_OFF);
     else if (op == 1009) r = reenter_screen(MOUSE_MOTION);
-    else if (op == 1000) leave(1);
+    else if (op == 1000) {
+        leave(1);
+        handed = 0;
+    }
     else if (op == 1001) install();
     else if (op == 1002) r = take_handed();
     else if (op == 1003) r = hand_over();

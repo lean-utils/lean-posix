@@ -5,7 +5,8 @@ Lean's `IO.Process` spawns and waits; it cannot become another program in the sa
 process, kill a process group or a session, or put signals back to their defaults.
 The numbers are macOS's: ESRCH 3, EPERM 1, EINVAL 22. The C is `c/process.c`, which
 takes `struct proc_bsdinfo`, `struct rusage`, `struct kevent` and every constant
-from the SDK's headers.
+from the SDK's headers; `execResume`'s is in `c/term.c`, beside the terminal
+hand-over it protects.
 -/
 
 namespace Posix
@@ -17,9 +18,32 @@ stderr, and returns. -/
 opaque exec (argv : @& Array String) (what : @& String) : IO Unit
 
 /-- Executes `path` as `path --resume`, in this process, with this environment;
-returns only when that fails, with the errno. -/
+returns only when that fails, with the errno.
+
+`successorTakes` says that the program at `path` is built with a lean-posix whose
+constructor takes a handed terminal and unblocks the signals: give it only for
+such a program, as any other starts with those signals blocked and, unless it
+unblocks them, cannot be ended by them. With it, and the terminal handed over
+(`termCtl .handOver`; without that it changes nothing), the signals that end a
+process and come from outside the running code (SIGHUP, SIGINT, SIGQUIT,
+SIGPIPE, SIGALRM, SIGTERM, SIGXCPU, SIGXFSZ, SIGVTALRM, SIGPROF, SIGUSR1,
+SIGUSR2; never a fault's) are blocked in this thread across the `execv`, and one
+another thread is given meanwhile, its action the default or
+`installHandlers`'s, is sent on to this thread: it stays pending until the new
+program has taken the terminal. An ignored one, and one the program handles
+itself, keep their actions, as does one this thread had blocked before the call.
+Not covered, the signal then lost, and the terminal perhaps left halfway by its
+handler: one given to another thread that the `execv` ends before that thread has
+sent it on, or, for one this thread had blocked, before it has ended the process.
+When the `execv` fails, the actions and this thread's mask are put back as they
+were and the handed terminal is taken out of the environment (`dropHanded`'s
+effect), before a pending signal is delivered. With the hand-over, when
+`installHandlers`'s handler is already ending the process on another thread, this
+call ends it, the screen left, with no `execv`. No other thread may set those
+signals' actions during the call: putting them back would undo it. The C is
+`lean_posix_exec_resume` in `c/term.c`. -/
 @[extern "lean_posix_exec_resume"]
-opaque execResume (path : @& String) : IO UInt32
+opaque execResume (path : @& String) (successorTakes : Bool := false) : IO UInt32
 
 /-- SIGKILL to `pid`; `pid` negative is a process group. -/
 @[extern "lean_posix_kill_now"]
