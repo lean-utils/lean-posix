@@ -41,7 +41,6 @@ sqd2aa lean-posix: `keep` still fails with EBADF for an inherited 0, 1 or 2 that
 zcab24 lean-posix: the inline expressions left in the tests and Diag write declarations and constants by hand, unchecked
 7oodhl lean-posix: kqSetup's errno does not say which watch failed, nor whether SIGWINCH is watched
 acatpe lean-posix: the helper can wait for a foreign holder of the go pipe when its caller execs or a debugger takes it over
-ha6ddo rr2 runs: the search hook demands fff MCP tools that the run does not have
 ndd5tm lean-posix: a helper that dies before greeting can keep a spawn waiting for a foreign holder of the result pipe
 x45cjn lean-posix: a helper spawn now fails with EMFILE for a child with no free descriptor
 q2os2e lean-posix: a failed helper spawn blocks for ever when the caller may no longer signal the helper
