@@ -34,7 +34,8 @@ private def ofFdRaw (r : UInt32) : Except UInt32 UInt32 :=
 private opaque openEventsRaw (path : @& String) : IO UInt32
 
 /-- A descriptor of `path` for its events only, which no child inherits, or the
-errno when it cannot be opened. -/
+errno when it cannot be opened; EINVAL (22), nothing opened, for a `path` with a
+NUL byte. -/
 def openEvents (path : @& String) : IO (Except UInt32 UInt32) :=
   ofFdRaw <$> openEventsRaw path
 
@@ -154,7 +155,8 @@ private opaque watchRaw (kq : UInt32) (path : @& String) (tag : UInt32) : IO UIn
 /-- Opens `path` for events only, which no child inherits, and watches it for
 writes, growth, deletion and renames, tagged with `tag` (0 or not: `kqWait` tells
 the two apart, `changed` and `tagged`); the descriptor, or the errno when it cannot be opened or watched
-(the descriptor is then closed). Closing the descriptor ends the watch. -/
+(the descriptor is then closed); EINVAL (22), nothing opened or watched, for a
+`path` with a NUL byte. Closing the descriptor ends the watch. -/
 def watch (kq : UInt32) (path : @& String) (tag : UInt32) : IO (Except UInt32 UInt32) :=
   ofFdRaw <$> watchRaw kq path tag
 

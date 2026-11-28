@@ -30,7 +30,8 @@ Lean's headers, every warning an error: `c/term.c`, `c/kqueue.c`, `c/pty.c`,
 `_Static_assert`s of the errnos `Posix/` writes as numbers fail the build when
 the SDK's differ. The SDK's path and build version and `MACOSX_DEPLOYMENT_TARGET`
 are part of each object's trace (`macSdk`), so another SDK or deployment target
-compiles and checks them again. A default target, so `lake build` checks them
+compiles and checks them again; so is every header of `c/`, so a changed one
+compiles them again too. A default target, so `lake build` checks them
 too; Lake links this library into every executable of a package that requires
 lean-posix. -/
 @[default_target]
@@ -41,10 +42,17 @@ extern_lib leanposixc pkg := do
     "-isysroot", sdk]
   let traceArgs := #["-O2", "-fPIC", "-Wall", "-Wextra", "-Werror"]
   let dir := pkg.dir / "c"
-  let srcs := ((← dir.readDir).filter (·.fileName.endsWith ".c")).qsort (·.fileName < ·.fileName)
+  let files := (← dir.readDir).qsort (·.fileName < ·.fileName)
+  let srcs := files.filter (·.fileName.endsWith ".c")
+  let headers := files.filter (·.fileName.endsWith ".h")
+  let depTrace : JobM BuildTrace := do
+    for header in headers do
+      addPureTrace header.fileName
+      addTrace (← computeTrace (TextFilePath.mk header.path))
+    sdkTrace
   let objs ← srcs.mapM fun src => do
     buildO (pkg.buildDir / "c" / ((src.fileName.dropEnd 2).toString ++ ".o")) (← inputTextFile src.path)
-      weakArgs traceArgs lean.cc sdkTrace
+      weakArgs traceArgs lean.cc depTrace
   buildStaticLib (pkg.staticLibDir / nameToStaticLib "leanposixc") objs
 
 /-- `lean-posix-ctty`, the helper through which `Posix.trySpawn ... (ctty := true)`

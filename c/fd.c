@@ -17,13 +17,19 @@
 
 #include <lean/lean.h>
 
+#include "cstr.h"
+
 /* The errnos Posix/Fd.lean writes as numbers. */
 _Static_assert(ENOENT == 2, "ENOENT is 2");
 _Static_assert(EINTR == 4, "EINTR is 4");
 _Static_assert(EBADF == 9, "EBADF is 9");
 _Static_assert(EISDIR == 21, "EISDIR is 21");
+_Static_assert(EINVAL == 22, "EINVAL is 22");
 _Static_assert(EMFILE == 24, "EMFILE is 24");
 _Static_assert(EFTYPE == 79, "EFTYPE is 79");
+
+/* `read_from` below takes `INT64_MAX` for the largest `off_t`. */
+_Static_assert(sizeof(off_t) == sizeof(int64_t) && (off_t)-1 < 0, "off_t is a signed 64-bit integer");
 
 /* `Except UInt32 α`: `.error` is constructor 0, `.ok` constructor 1. */
 static lean_object *except_error(uint32_t e) {
@@ -65,12 +71,21 @@ LEAN_EXPORT lean_obj_res lean_posix_read(uint32_t fd, size_t n) {
     return lean_io_result_mk_ok(b);
 }
 
+/* `pread` of at most `n` bytes from `offset`. No file holds a byte at the largest
+   `off_t` or past it, and a larger offset would be negative as an `off_t`: from
+   there it reads nothing, by a read of no bytes at 0, which still fails as a read
+   of the descriptor does (a directory's EISDIR). */
+static ssize_t read_from(int fd, void *buf, size_t n, uint64_t offset) {
+    if (offset >= (uint64_t)INT64_MAX) return pread(fd, buf, 0, 0);
+    return pread(fd, buf, n, (off_t)offset);
+}
+
 LEAN_EXPORT lean_obj_res lean_posix_read_at(b_lean_obj_arg path, uint64_t offset, size_t n) {
     lean_object *b = lean_alloc_sarray(1, 0, n);
     ssize_t r = -1;
-    int fd = open(lean_string_cstr(path), O_RDONLY | O_CLOEXEC);
+    int fd = has_nul(path) ? -1 : open(lean_string_cstr(path), O_RDONLY | O_CLOEXEC);
     if (fd >= 0) {
-        r = pread(fd, lean_sarray_cptr(b), n, (off_t)offset);
+        r = read_from(fd, lean_sarray_cptr(b), n, offset);
         close(fd);
     }
     lean_sarray_set_size(b, r > 0 ? (size_t)r : 0);
@@ -89,14 +104,15 @@ LEAN_EXPORT lean_obj_res lean_posix_read_file_at_raw(b_lean_obj_arg path, uint64
     struct stat st;
     lean_object *res = NULL;
     uint32_t e = 0;
-    int fd = open(lean_string_cstr(path), O_RDONLY | O_CLOEXEC);
-    if (fd < 0) e = (uint32_t)errno;
+    int nul = has_nul(path);
+    int fd = nul ? -1 : open(lean_string_cstr(path), O_RDONLY | O_CLOEXEC);
+    if (fd < 0) e = nul ? EINVAL : (uint32_t)errno;
     else if (fstat(fd, &st) != 0) {
         e = (uint32_t)errno;
         close(fd);
     } else {
         lean_object *b = lean_alloc_sarray(1, 0, n);
-        ssize_t r = pread(fd, lean_sarray_cptr(b), n, (off_t)offset);
+        ssize_t r = read_from(fd, lean_sarray_cptr(b), n, offset);
         if (r < 0) {
             e = (uint32_t)errno;
             lean_dec(b);
@@ -145,6 +161,7 @@ LEAN_EXPORT lean_obj_res lean_posix_set_times(b_lean_obj_arg path, uint64_t ms) 
     v[0].tv_sec = (time_t)(ms / 1000);
     v[0].tv_usec = (suseconds_t)(ms % 1000) * 1000;
     v[1] = v[0];
+    if (has_nul(path)) return lean_io_result_mk_ok(lean_box_uint32(EINVAL));
     return lean_io_result_mk_ok(lean_box_uint32(utimes(lean_string_cstr(path), v) == 0 ? 0u : (uint32_t)errno));
 }
 
@@ -153,7 +170,8 @@ LEAN_EXPORT lean_obj_res lean_posix_append_line(b_lean_obj_arg path, b_lean_obj_
     size_t n = lean_sarray_size(bytes);
     uint32_t e = 0;
     int cut = 0;
-    if (n > 0) {
+    if (has_nul(path)) e = EINVAL;
+    else if (n > 0) {
         int fd = open(lean_string_cstr(path), O_RDWR | O_APPEND | O_CREAT | O_CLOEXEC, 0666);
         struct stat st;
         if (fd < 0) e = (uint32_t)errno;

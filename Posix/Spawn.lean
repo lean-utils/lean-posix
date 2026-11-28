@@ -124,7 +124,8 @@ the low 32 bits; 3 only with `ctty`, since a spawn without it makes the session 
 `POSIX_SPAWN_SETSID`, whose failure comes back as the exec's. A source
 descriptor that is not open is refused at `dup2` before anything is made, so no
 descriptor made here can take its number. A child whose setup or exec failed is
-reaped before this returns. With `ctty`, the child is started through the helper
+reaped before this returns. A string of `argv`, `env` or `cwd` with a NUL byte is
+refused with EINVAL before anything is made (`trySpawn`). With `ctty`, the child is started through the helper
 `cttyHelperName` next to `IO.appPath`, and so with `record`, a descriptor above 2
 and below 2^31 that is neither a stream's source nor kept, which the caller makes
 sure of (`trySpawn` throws otherwise). With `keep` some descriptors, each above
@@ -151,10 +152,12 @@ def candidates (name : String) (path : Option String) : Array String :=
 /-- Why `spawn` started no program: what failed, and its errno. -/
 structure SpawnFailure where
   /-- `exec` when the program could not be executed, or `posix_spawn` failed
-  for it (macOS returns both as one errno); otherwise the step of the setup
-  before it that failed: `open /dev/null`, `dup2`, `setsid`, `TIOCSCTTY`,
+  for it (macOS returns both as one errno), and with EINVAL, nothing made, for a
+  word of `argv` or an entry of `env` with a NUL byte; otherwise the step of the
+  setup before it that failed: `open /dev/null`, `dup2`, `setsid`, `TIOCSCTTY`,
   `pipe`, `chdir` when the working directory `cwd` could not be opened (ENOENT,
-  ENOTDIR, EACCES without search permission), `the result pipe` for a record
+  ENOTDIR, EACCES without search permission; EINVAL for one with a NUL byte),
+  `the result pipe` for a record
   cut short, and with EIO for a helper that ended after its greeting without
   executing the program or saying why (killed, say), or with the errno of the
   kqueue, watch or write that kept the parent from learning of the exec (the
@@ -212,6 +215,11 @@ lock another's writer would hold: no other thread may change it (`setenv`,
 wrong environment. Nothing in this library changes it once the program has
 started. Throws, starting nothing, when a descriptor is 0, 1 or 2, which
 the child's own setup would overwrite.
+
+A NUL byte in a word of `argv`, in an entry of `env` (a name to remove included)
+or in `cwd` would reach the child, or the system, as the string cut at it: such a
+spawn fails with EINVAL before anything is made, at `chdir` for `cwd` and at
+`exec` for the others (`cwd`'s said first when both).
 
 With `keep := some fds`, the child gets its 0, 1 and 2 (`stdin`, `stdout` and
 `stderr` as given; one given as `inherit` that the parent has closed, or whose

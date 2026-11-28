@@ -19,6 +19,8 @@
 
 #include <lean/lean.h>
 
+#include "cstr.h"
+
 /* The errnos Posix/Process.lean writes as numbers. */
 _Static_assert(EPERM == 1, "EPERM is 1");
 _Static_assert(ESRCH == 3, "ESRCH is 3");
@@ -29,14 +31,17 @@ _Static_assert(ENOSYS == 78, "ENOSYS is 78");
 
 LEAN_EXPORT lean_obj_res lean_posix_exec(b_lean_obj_arg argv, b_lean_obj_arg what) {
     size_t n = lean_array_size(argv);
-    /* An empty `argv` has no `v[0]` for execvp to look up. */
-    char **v = n == 0 ? NULL : malloc((n + 1) * sizeof(char *));
+    /* An empty `argv` has no `v[0]` for execvp to look up, and a word with a
+       NUL byte would reach the program cut at it. */
+    int refused = n == 0;
+    for (size_t i = 0; i < n && !refused; i++) refused = has_nul(lean_array_get_core(argv, i));
+    char **v = refused ? NULL : malloc((n + 1) * sizeof(char *));
     if (v) {
         for (size_t i = 0; i < n; i++) v[i] = (char *)lean_string_cstr(lean_array_get_core(argv, i));
         v[n] = NULL;
         execvp(v[0], v);
     } else {
-        errno = n == 0 ? EINVAL : ENOMEM;
+        errno = refused ? EINVAL : ENOMEM;
     }
     perror(lean_string_cstr(what));
     free(v);

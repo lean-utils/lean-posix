@@ -39,6 +39,9 @@
   a second copy: that the Lean number matches it is kept by hand. A Linux port
   would be new work (inotify and poll, Linux termios), not a change to a
   binding.
+- A binding that gives libc a Lean string as a path, an argument or an
+  environment entry refuses one with a NUL byte first (`has_nul`, `c/cstr.h`),
+  and its doc comment says what comes back: libc would end the string there.
 - Toolchain: `lean-toolchain`, `leanprover/lean4:nightly-2026-11-19`, the one
   every Lean repository of the owner uses (the owner's decision of
   2026-11-21, `DECISIONS.md`, "Toolchain"); no Lake dependencies.

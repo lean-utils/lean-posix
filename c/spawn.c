@@ -18,6 +18,8 @@
 
 #include <lean/lean.h>
 
+#include "cstr.h"
+
 /* A pipe in `p`, both ends close-on-exec: 0, or -1 with errno and no end left
    open. */
 static int pipe_cloexec(int p[2]) {
@@ -297,6 +299,13 @@ static uint64_t spawn_ctty(const char *helper, posix_spawn_file_actions_t *fa, p
     return res;
 }
 
+/* Whether a string of the array `a` holds a NUL byte. */
+static int any_has_nul(b_lean_obj_arg a) {
+    for (size_t i = 0; i < lean_array_size(a); i++)
+        if (has_nul(lean_array_get_core(a, i))) return 1;
+    return 0;
+}
+
 /* `spawnRaw` of Posix/Spawn.lean, with the ctty helper's path. With `only`,
    the child gets its 0, 1 and 2 and the descriptors of `keep`, no other
    (POSIX_SPAWN_CLOEXEC_DEFAULT, posix_spawn_file_actions_addinherit_np); the
@@ -345,6 +354,11 @@ LEAN_EXPORT lean_obj_res lean_posix_spawn(b_lean_obj_arg paths, b_lean_obj_arg a
     int nul = -1, dir = -1, p[2] = {-1, -1}, g[2] = {-1, -1}, faInit = 0;
     posix_spawn_file_actions_t fa;
     uint64_t res = 0;
+    /* A string the child would get cut at a NUL byte is refused before anything
+       is made. `paths` come from `argv`'s first word and PATH, which holds none,
+       and `helper` from the program's own path. */
+    if (hasCwd && has_nul(cwd)) res = failed(STAGE_CHDIR, EINVAL);
+    else if (any_has_nul(argv) || any_has_nul(envs)) res = failed(STAGE_EXEC, EINVAL);
     /* A source or a kept descriptor that is not open is refused before
        anything is made, so that no descriptor made here can take its number. */
     for (int i = 0; i < 3 && !res; i++)

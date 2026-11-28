@@ -15,6 +15,8 @@
 
 #include <lean/lean.h>
 
+#include "cstr.h"
+
 /* The errnos Posix/Kqueue.lean writes as numbers. */
 _Static_assert(ESRCH == 3, "ESRCH is 3");
 _Static_assert(EBADF == 9, "EBADF is 9");
@@ -37,11 +39,18 @@ static int next(int kq, struct kevent *e) {
     return n;
 }
 
-static int open_events(const char *path) { return open(path, O_EVTONLY | O_CLOEXEC); }
+/* A descriptor of `path` for its events, or -1 with errno. */
+static int open_events(b_lean_obj_arg path) {
+    if (has_nul(path)) {
+        errno = EINVAL;
+        return -1;
+    }
+    return open(lean_string_cstr(path), O_EVTONLY | O_CLOEXEC);
+}
 
 /* `openEventsRaw`: the descriptor, or 0x80000000 or-ed with the errno. */
 LEAN_EXPORT lean_obj_res lean_posix_open_events(b_lean_obj_arg path) {
-    int fd = open_events(lean_string_cstr(path));
+    int fd = open_events(path);
     return lean_io_result_mk_ok(lean_box_uint32(fd < 0 ? 0x80000000u | (uint32_t)errno : (uint32_t)fd));
 }
 
@@ -157,7 +166,7 @@ LEAN_EXPORT lean_obj_res lean_posix_next_signal_raw(uint32_t kq) {
 
 LEAN_EXPORT lean_obj_res lean_posix_watch(uint32_t kq, b_lean_obj_arg path, uint32_t tag) {
     uint32_t r;
-    int fd = open_events(lean_string_cstr(path));
+    int fd = open_events(path);
     if (fd < 0) r = 0x80000000u | (uint32_t)errno;
     else if (change((int)kq, (uintptr_t)fd, EVFILT_VNODE, EV_ADD | EV_CLEAR,
                     NOTE_DELETE | NOTE_WRITE | NOTE_EXTEND | NOTE_RENAME, (void *)(uintptr_t)tag) != 0) {

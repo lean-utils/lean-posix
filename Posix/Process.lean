@@ -17,13 +17,17 @@ namespace Posix
 /-- Becomes the command `argv` (looked up on `PATH`, `argv[0]` its name), in this
 process with this environment. Should that fail it says why after `what` on
 stderr, and returns. So it does, with no `execvp`, for an empty `argv`, which names
-no command (EINVAL), and when there is no memory for the array `execvp` takes
-(ENOMEM). -/
+no command, and for a word of `argv` with a NUL byte, at which the program would
+get it cut (both EINVAL), and when there is no memory for the array `execvp` takes
+(ENOMEM). `what` is only the message's start, never refused: it is printed up to
+its first NUL byte, if it holds one. -/
 @[extern "lean_posix_exec"]
 opaque exec (argv : @& Array String) (what : @& String) : IO Unit
 
 /-- Executes `path` as `path --resume`, in this process, with this environment;
-returns only when that fails, with the errno. A terminal handed over
+returns only when that fails, with the errno. A `path` with a NUL byte fails so
+with EINVAL (22), nothing executed and no signal's action or mask changed; with
+`successorTakes` the hand-over is dropped, as after a failed `execv`. A terminal handed over
 (`termCtl .handOver`, or one this build was started with and has not taken) goes to
 the new program as `LEAN_POSIX_TERMIOS`, in an environment made for this exec: this
 process's own is never changed. That environment is read from this process's during

@@ -821,6 +821,82 @@ def lockDirSignal (t : T) (dir : System.FilePath) : IO Unit := do
     (got == "locked\n") got.quote
   t.check "the waiter ends" ((← waiter.wait) == 0)
 
+/-- A string with a NUL byte, refused by every binding that would give it to libc
+(which would act on the part before the NUL, so each case makes that part name
+something the binding could have acted on), and offsets no `off_t` holds. -/
+def refusals (t : T) (dir : System.FilePath) : IO Unit := do
+  let file := dir / "nul"
+  IO.FS.writeFile file "0123456789"
+  let cut := file.toString ++ "\x00tail"
+  let made := dir / "nul.made"
+  let madeCut := made.toString ++ "\x00tail"
+  t.check "readAt of a path with a NUL byte is empty" ((← readAt cut 0 3).size == 0)
+  let r ← readFileAt cut 0 3
+  t.check "readFileAt of a path with a NUL byte is EINVAL"
+    (match r with | .error e => e == 22 | .ok _ => false)
+  let r ← appendLine madeCut (bytes "a\n")
+  let r0 ← appendLine cut (bytes "")
+  t.check "appendLine of a path with a NUL byte is EINVAL, of no bytes too, and makes no file"
+    (r == .error 22 && r0 == .error 22 && !(← made.pathExists)) s!"{repr r} {repr r0}"
+  let before := (← file.metadata).modified
+  let e ← setTimes cut 1000
+  t.check "setTimes of a path with a NUL byte is EINVAL, no time set"
+    (e == 22 && (← file.metadata).modified == before) s!"{e}"
+  let r ← lockFile madeCut false
+  t.check "lockFile of a path with a NUL byte is EINVAL, and makes no file"
+    (r == .error 22 && !(← made.pathExists)) s!"{repr r}"
+  let fd ← t.fd "lockFile takes the lock to hand" (← lockFile file false)
+  let r ← lockHanded cut fd
+  t.check "lockHanded of a path with a NUL byte is EINVAL" (r == .error 22) s!"{repr r}"
+  unlock fd
+  let r ← lockDir (dir.toString ++ "\x00tail")
+  t.check "lockDir of a path with a NUL byte is EINVAL" (r == .error 22) s!"{repr r}"
+  let a ← link cut made.toString
+  let b ← link file.toString madeCut
+  t.check "link with a NUL byte in either path is EINVAL, and links nothing"
+    (a == 22 && b == 22 && !(← made.pathExists)) s!"{a} {b}"
+  let r ← openEvents cut
+  t.check "openEvents of a path with a NUL byte is EINVAL" (r == .error 22) s!"{repr r}"
+  let k ← newKq
+  let free ← lowestFree
+  let r ← watch k cut 0
+  t.check "watch of a path with a NUL byte is EINVAL, nothing left open"
+    (r == .error 22 && (← lowestFree) == free) s!"{repr r}"
+  close k
+  let touch := #["/usr/bin/touch", madeCut]
+  let atExec : SpawnFailure := { stage := "exec", errno := 22 }
+  let refused (r : Except SpawnFailure UInt32) (f : SpawnFailure) : Bool :=
+    match r with | .error g => g == f | .ok _ => false
+  let tries : List (String × SpawnFailure × IO (Except SpawnFailure UInt32)) :=
+    [("an argument", atExec, trySpawn touch),
+     ("the program", atExec, trySpawn #["/usr/bin/true\x00tail"]),
+     ("an env value", atExec, trySpawn #["/usr/bin/true"] #["A=b\x00c"]),
+     ("an env name to remove", atExec, trySpawn #["/usr/bin/true"] #["HOME\x00tail"]),
+     ("cwd", { stage := "chdir", errno := 22 }, trySpawn #["/usr/bin/true"] (cwd := some ⟨dir.toString ++ "\x00tail"⟩)),
+     ("an argument, through the helper", atExec, trySpawn touch (setsid := true) (ctty := true))]
+  let free ← lowestFree
+  for (what, f, spawned) in tries do
+    let r ← spawned
+    if let .ok pid := r then discard <| waitpid pid
+    t.check s!"trySpawn with a NUL byte in {what} fails with EINVAL" (refused r f) s!"{repr r}"
+  t.check "and none of them ran" (!(← made.pathExists))
+  t.check "nor left a descriptor open" ((← lowestFree) == free)
+  -- `exec` and `execResume` return only when they did not become the program,
+  -- which is `false`: one that did ends this run as failed.
+  exec #["/usr/bin/false", "a\x00b"] "tests: exec refused, as meant"
+  t.check "exec with a NUL byte in an argument returns" true
+  let e ← execResume "/usr/bin/false\x00tail"
+  t.check "execResume of a path with a NUL byte is EINVAL" (e == 22) s!"{e}"
+  -- Offsets no byte of a file is at: past the end, as the offset 100 is.
+  for offset in [(0x7ffffffffffffffe : UInt64), 0x7fffffffffffffff, 0x8000000000000000, 0xffffffffffffffff] do
+    let got ← readAt file.toString offset 3
+    t.check s!"readAt from {offset} is empty" (got.size == 0) s!"{got.size}"
+    let r ← readFileAt file offset 3
+    t.check s!"readFileAt from {offset} gives the file and no bytes"
+      (match r with | .ok f => f.size == 10 && f.bytes.size == 0 | .error _ => false) (sayErrno r)
+    let r ← readFileAt dir offset 3
+    t.check s!"readFileAt of a directory from {offset} is EISDIR" (sayErrno r == "21") (sayErrno r)
+
 def locks (t : T) (dir : System.FilePath) : IO Unit := do
   let path := dir / "lock"
   match ← lockFile path false with
@@ -2712,6 +2788,16 @@ def main (args : List String) : IO UInt32 := do
     discard <| termCtl .dropHanded
     let dropped ← termCtl .takeHanded
     discard <| termCtl .handOver
+    let nulTakes ← execResume "/usr/bin/false\x00tail" (successorTakes := true)
+    -- 1: the refused call dropped the hand-over.
+    let tookTakes ← termCtl .takeHanded
+    unless nulTakes == 22 && tookTakes == 1 do
+      IO.print s!"execResume NUL with successorTakes {nulTakes} took {tookTakes}."
+      return 5
+    discard <| termCtl .handOver
+    let nulPlain ← execResume "/usr/bin/false\x00tail"
+    unless nulPlain == 22 do return 6
+    -- Held still after the refused call without `successorTakes`.
     let e ← execResume "/nonexistent/lean-posix"
     let still := (← IO.getEnv "LEAN_POSIX_TERMIOS").isNone
     let took ← termCtl .takeHanded
@@ -2810,6 +2896,7 @@ def main (args : List String) : IO UInt32 := do
     fds t dir
     fileAt t dir
     appends t dir
+    refusals t dir
     pty t
     cttyHelper t dir
     inherited t dir

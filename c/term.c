@@ -20,6 +20,8 @@
 
 #include <lean/lean.h>
 
+#include "cstr.h"
+
 /* The errnos Posix/Term.lean writes as numbers. */
 _Static_assert(EIO == 5, "EIO is 5");
 _Static_assert(ENOTTY == 25, "ENOTTY is 25");
@@ -487,6 +489,15 @@ static void forward(int sig) {
  * running on another thread, the process ends here, as it was about to: the
  * `execv` would stop it halfway. */
 LEAN_EXPORT lean_obj_res lean_posix_exec_resume(b_lean_obj_arg path, uint8_t takes) {
+    if (has_nul(path)) {
+        /* Refused as a failed `execv` is left: with `takes`, no hand-over held. */
+        if (takes) {
+            pthread_mutex_lock(&exec_lock);
+            drop_handover();
+            pthread_mutex_unlock(&exec_lock);
+        }
+        return lean_io_result_mk_ok(lean_box_uint32(EINVAL));
+    }
     const char *p = lean_string_cstr(path);
     char *const a[] = {(char *)p, "--resume", NULL};
     if (takes) pthread_mutex_lock(&exec_lock);

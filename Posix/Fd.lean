@@ -5,6 +5,10 @@ A file descriptor is a `UInt32`; a failure comes back as an errno where a
 binding's doc comment says so.
 The C is `c/fd.c`, which takes `struct stat`, `struct timeval` and every constant
 from the SDK's headers.
+
+A path with a NUL byte is refused by every binding here that takes one, with
+nothing opened or changed: libc would end it there and act on another path. Each
+says what comes back.
 -/
 
 namespace Posix
@@ -36,8 +40,10 @@ opaque close (fd : UInt32) : IO Unit
 @[extern "lean_posix_read"]
 opaque read (fd : UInt32) (n : USize) : IO ByteArray
 
-/-- At most `n` bytes of `path` from `offset`; none past its end or with no file.
-The file is opened and closed again, so nothing stays open between reads. -/
+/-- At most `n` bytes of `path` from `offset`; none past its end (any `offset` of
+2^63-1, the largest `off_t`, or above is past it), with no file, or for a `path`
+with a NUL byte. The file is opened and closed again, so nothing stays open
+between reads. -/
 @[extern "lean_posix_read_at"]
 opaque readAt (path : @& String) (offset : UInt64) (n : USize) : IO ByteArray
 
@@ -59,11 +65,13 @@ private opaque readFileAtRaw (path : @& String) (offset : UInt64) (n : USize) :
 /-- Opens `path` once (no child inherits the descriptor), `fstat`s that descriptor
 for the file's device, inode and size, `pread`s at most `n` bytes from `offset` on
 it and closes it, so all four are of the one file the open found, even when the
-path is renamed over or the file truncated meanwhile. Bytes past the end are none;
+path is renamed over or the file truncated meanwhile. Bytes past the end are none,
+from any `offset` of 2^63-1, the largest `off_t`, or above included;
 the size is the one `fstat` gave just before the read, so a file that grows or
 shrinks in between gives more or fewer bytes than it implies. Else the errno of the
 open, `fstat` or `pread`: `noSuchFile` when nothing is at `path`, EISDIR (21) for a
-directory. -/
+directory, at any `offset`; or EINVAL (22), nothing opened, for a `path` with a
+NUL byte. -/
 def readFileAt (path : System.FilePath) (offset : UInt64) (n : USize) :
     IO (Except UInt32 FileAt) := do
   return (← readFileAtRaw path.toString offset n).map fun (dev, ino, size, bytes) =>
@@ -82,7 +90,8 @@ open found, even when the path is renamed over meanwhile; whoever replaces the
 file holds the caller's lock while doing so for the append to reach the new one.
 The caller ends `bytes` with its own newline. `.ok true` when a newline was put
 before `bytes`, `.ok false` when none was, and for empty `bytes`, which open
-nothing. Else the errno of the open, `fstat`, `pread`, write or close: EFTYPE (79) for
+nothing. A `path` with a NUL byte is EINVAL (22), nothing opened, for empty
+`bytes` too. Else the errno of the open, `fstat`, `pread`, write or close: EFTYPE (79) for
 what is not a regular file (EISDIR, 21, for a directory, from the open); EIO when
 the file shrank between the `fstat` and the `pread`. A write that fails part-way
 leaves what it wrote, a cut line that the next `appendLine` ends with its newline.
@@ -118,7 +127,8 @@ opaque isatty (fd : UInt32) : IO Bool
 opaque strerror (errno : UInt32) : IO String
 
 /-- Sets the access and modification times of the file at `path` to `ms`
-milliseconds since the epoch (`utimes`): 0, or the errno. -/
+milliseconds since the epoch (`utimes`): 0, or the errno; EINVAL (22), no file's
+times set, for a `path` with a NUL byte. -/
 @[extern "lean_posix_set_times"]
 opaque setTimes (path : @& String) (ms : UInt64) : IO UInt32
 
