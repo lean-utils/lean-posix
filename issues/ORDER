@@ -43,5 +43,3 @@ tt3qat lean-posix: lake test has no deadline, so a broken binding hangs it inste
 mnbhzw lean-posix: trySpawn leaves the child the parent's ignored signals and mask, unlike Lean's spawn
 
 ## Needs a decision
-
-nmmuhi lean-posix: killSession can end a later session that took the number, in windows its leader check does not cover
