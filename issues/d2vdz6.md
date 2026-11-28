@@ -1,7 +1,6 @@
 lean-posix: the theoretical limits the audit found: state them, fix them or leave them
 
-Question: Which treatment of the five limits should become work (audited in round 20261128-172831-5a28)?
-Options: fix identity, environment, the drain loop and the leader check for sessions, state the rest | fix identity and environment only, state the rest | state all in doc comments | leave them as they are
+Decided by coordinator 2026-11-28 (round 20261128-180119-4669): fix identity, environment, the drain loop and the leader check for sessions, state the rest. Not chosen: fix identity and environment only; doc comments only; leave as is.
 
 Rounds 20261128-162911-2f59, 20261128-165203-476c and 20261128-172831-5a28 (sol, fable). None of the limits was reproduced as a failure.
 Prior art read (Rust std 1.98.1, Zig 0.17.1, Odin core:os): Rust locks the environment around spawn, caches a wait status before a kill and drains non-blocking; Zig passes the environment explicitly; Odin identifies a Darwin process by its monotonic start time.

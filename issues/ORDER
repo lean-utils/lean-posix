@@ -18,6 +18,7 @@ nmze72 lean-posix: dupPrivate and dup2 report failure, and dupPrivate's copy is 
 fqhwlg lean-posix: watchSession, ExitWatch and processStart report their real failures
 hnqfnr lean-posix: a helper that dies before its exec fails the spawn, a refused pid does not hide a later member, and openPty's doc matches trySpawn
 qf3j2y lean-posix: refuse strings and offsets that libc would read as something else
+d2vdz6 lean-posix: the theoretical limits the audit found: state them, fix them or leave them
 
 ## Proposed
 
@@ -37,5 +38,3 @@ rmn3f2 lean-posix: let a successor read or set the handed mouse mode without cle
 cl4upm lean-posix: push main and the pin/<sha12> tag of 3pbobp to origin after its integration
 
 ## Needs a decision
-
-d2vdz6 lean-posix: the theoretical limits the audit found: state them, fix them or leave them
