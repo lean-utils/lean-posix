@@ -42,5 +42,3 @@ tt3qat lean-posix: lake test has no deadline, so a broken binding hangs it inste
 mnbhzw lean-posix: trySpawn leaves the child the parent's ignored signals and mask, unlike Lean's spawn
 
 ## Needs a decision
-
-adu5o3 lean-posix: killSession cannot end a session whose leader belongs to another user, this user's members included
