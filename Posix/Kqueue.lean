@@ -42,23 +42,32 @@ def openEvents (path : @& String) : IO (Except UInt32 UInt32) :=
 structure SessionWatch where
   /-- The kqueue, which no child inherits; close it when done. -/
   kq : UInt32
-  /-- `pid` had exited already (or no live process had that pid): its exit is not
-  watched, only `fd` and `dir` are, so `nextEvent` never reports it. -/
+  /-- `pid` had exited already (or no live process had that pid, ESRCH): its exit
+  is not watched, only `fd` and `dir` are, so no event of that exit comes. -/
   exited : Bool
   deriving Repr, DecidableEq
 
-/-- `watchSession`'s result, encoded: the kqueue, its high bit set when `pid`'s
-exit could not be watched. -/
+/-- `watchSession`'s result, encoded: the kqueue, bit 32 set when `pid` had
+exited; or the high bit or-ed with the errno. `dir` counts when `hasDir`. -/
 @[extern "lean_posix_watch_session"]
-private opaque watchSessionRaw (pid fd dir : UInt32) : IO UInt32
+private opaque watchSessionRaw (pid fd : UInt32) (hasDir : Bool) (dir : UInt32) : IO UInt64
 
 /-- A kqueue, which no child inherits, that reports `fd` readable, `pid`'s exit,
-and a write to the directory `dir` (a descriptor from `openEvents`; a number with
-the high bit set, such as 0xffffffff, for none); `fd` is made non-blocking. With
-`exited`, `pid` had exited already and only `fd` and `dir` are watched. -/
-def watchSession (pid fd dir : UInt32) : IO SessionWatch := do
-  let r ← watchSessionRaw pid fd dir
-  return { kq := r &&& 0x7fffffff, exited := r &&& 0x80000000 != 0 }
+and, with `dir` (a descriptor from `openEvents`), a write to that directory; `fd`
+is made non-blocking, a flag of the open file, which its other descriptors share.
+With `exited`, `pid` had exited already and only `fd` and `dir` are watched.
+
+Or the errno of what failed, no kqueue left open: EBADF (9) for `fd` or `dir`
+not open, EMFILE (24) when this process has no descriptor left for the kqueue, or
+that of a watch or of the change of `fd`'s flags, which comes last: a failure
+before it leaves them as they were. Of the process watch's failures only ESRCH is
+`exited`. During the call no other thread may close `fd` or `dir`, and nothing
+else (a thread, or a process that shares it) may change the flags of `fd`'s open
+file: the change reads them, then writes them. -/
+def watchSession (pid fd : UInt32) (dir : Option UInt32) : IO (Except UInt32 SessionWatch) := do
+  let r ← watchSessionRaw pid fd dir.isSome (dir.getD 0)
+  return if r &&& ((1 : UInt64) <<< 63) == 0 then .ok { kq := r.toUInt32, exited := r &&& ((1 : UInt64) <<< 32) != 0 }
+    else .error (r &&& 0xffffffff).toUInt32
 
 /-- Blocks until the kqueue of `watchSession` has news: 0 the output is readable, 1
 the output closed with nothing left in it, 2 the process exited (or the kqueue
@@ -70,15 +79,30 @@ opaque nextEvent (kq : UInt32) : IO UInt32
 @[extern "lean_posix_unwatch_read"]
 opaque unwatchRead (kq fd : UInt32) : IO Unit
 
-/-- A kqueue that no child inherits. -/
+/-- `kqOpen`'s result, encoded as `ofFdRaw` reads it. -/
 @[extern "lean_posix_kq_open"]
-opaque kqOpen : IO UInt32
+private opaque kqOpenRaw : IO UInt32
 
-/-- Watches stdin for input, SIGWINCH and SIGCONT. Neither signal's disposition is
-changed: at their defaults (SIGWINCH ignored, SIGCONT continuing a stopped
-process) both still reach the kqueue. -/
+/-- A kqueue that no child inherits, or the errno when none can be had (EMFILE,
+24, when this process has no descriptor left), nothing left open. -/
+def kqOpen : IO (Except UInt32 UInt32) :=
+  ofFdRaw <$> kqOpenRaw
+
+/-- `kqSetup`'s result, encoded: 0 or an errno. -/
 @[extern "lean_posix_kq_setup"]
-opaque kqSetup (kq : UInt32) : IO Unit
+private opaque kqSetupRaw (kq : UInt32) : IO UInt32
+
+/-- Watches stdin for input, SIGWINCH and SIGCONT on `kq`, each on its own: one
+that cannot be watched does not keep the others from being tried. The errno of the
+first that failed, which does not say which one, nor whether the others did:
+EBADF (9), for one, comes with stdin closed, which leaves the signals to be
+watched, and for `kq` not open, where nothing is. EINVAL (22), measured on macOS
+27.2, comes when `kq` itself is descriptor 0, as a `kqOpen` with stdin closed
+makes it, which leaves the signals to be watched too. Neither signal's disposition is changed: at their defaults (SIGWINCH
+ignored, SIGCONT continuing a stopped process) both still reach the kqueue. -/
+def kqSetup (kq : UInt32) : IO (Except UInt32 Unit) := do
+  let e ← kqSetupRaw kq
+  return if e == 0 then .ok () else .error e
 
 /-- Watches the signals `sigs` on `kq` and catches each with a handler that does
 nothing (a plain C `void (int)`, with SA_RESTART and an empty mask), so that it no longer ends, stops or is ignored by this process but arrives
@@ -217,9 +241,15 @@ structure ExitWatch where
   failed : Array (UInt32 × UInt32)
 
 /-- Watches the exits of `pids`, each pid once however often it is given. A kqueue
-that cannot be opened fails every pid. -/
+that cannot be opened fails every pid with the errno of why, and `kq` is then
+0xffffffff, which is no descriptor. -/
 def watchExits (pids : Array UInt32) : IO ExitWatch := do
-  let kq ← kqOpen
+  let kq ← match ← kqOpen with
+    | .ok kq => pure kq
+    | .error e =>
+      let failed := pids.foldl (init := #[]) fun f pid =>
+        if f.any (·.1 == pid) then f else f.push (pid, e)
+      return { kq := 0xffffffff, watching := #[], gone := #[], failed }
   let mut w : ExitWatch := { kq, watching := #[], gone := #[], failed := #[] }
   for pid in pids do
     if w.watching.contains pid || w.gone.contains pid || w.failed.any (·.1 == pid) then continue

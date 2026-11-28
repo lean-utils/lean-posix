@@ -8,8 +8,8 @@ prints what was expected and what came; the exit status is the number of failure
 at most 255 (the kernel keeps eight bits of it, so 256 would read as 0).
 `tests term` and `tests term-signal` are the children the terminal tests start on
 a pty, and `tests term-job` the job that `Tests/term_job.c` stops and continues.
-The externs here on `struct sigaction` and `sigset_t` are in `Tests/support.c`,
-with the SDK's headers.
+The externs here on `struct sigaction` and `sigset_t`, a descriptor's flags and
+a stale `errno` are in `Tests/support.c`, with the SDK's headers.
 -/
 
 open Posix
@@ -48,6 +48,46 @@ def T.pty (t : T) : IO (UInt32 × UInt32) := do
   match ← openPty with
   | .ok p => return p
   | .error e => t.check "openPty gives a pty" false s!"errno {e}"; return (0xffffffff, 0xffffffff)
+
+/-- `kqOpen`'s kqueue; an errno throws. -/
+def newKq : IO UInt32 := do
+  match ← kqOpen with
+  | .ok k => return k
+  | .error e => throw (IO.userError s!"kqOpen errno {e}")
+
+/-- `kqSetup` of `kq`; an errno throws. -/
+def setupKq (kq : UInt32) : IO Unit := do
+  if let .error e ← kqSetup kq then throw (IO.userError s!"kqSetup errno {e}")
+
+/-- `watchSession`'s kqueue and `exited`; an errno throws. -/
+def watched (pid fd : UInt32) (dir : Option UInt32 := none) : IO SessionWatch := do
+  match ← watchSession pid fd dir with
+  | .ok w => return w
+  | .error e => throw (IO.userError s!"watchSession errno {e}")
+
+/-- 1 when `fd` is open and non-blocking, 0 when open and blocking, 2 when its
+flags cannot be read. -/
+@[extern "lean_posix_test_nonblocking"]
+opaque nonblocking (fd : UInt32) : IO UInt32
+
+/-- The number the next descriptor opened takes, or 0xffffffff when none can be
+opened. -/
+@[extern "lean_posix_test_lowest_free"]
+opaque lowestFreeRaw : IO UInt32
+
+/-- The number the next descriptor opened takes; throws when none can be opened. -/
+def lowestFree : IO UInt32 := do
+  let d ← lowestFreeRaw
+  if d == 0xffffffff then throw (IO.userError "no descriptor can be opened")
+  return d
+
+/-- `processStart`'s raw result when `errno` was left at `stale` before it. -/
+@[extern "lean_posix_test_process_start_after"]
+opaque processStartAfter (pid stale : UInt32) : IO UInt64
+
+def sayErrno : Except UInt32 α → String
+  | .ok _ => "ok"
+  | .error e => toString e
 
 /-- Up to `n` events of the kqueue of `watchSession`, until `stop` is one. -/
 def eventsUntil (kq : UInt32) (stop : UInt32) : Nat → IO (List UInt32)
@@ -236,6 +276,15 @@ def pty (t : T) : IO Unit := do
   let szm ← winSizeOf m
   t.check "winSizeOf a pty's slave and master gives the size set"
     (sz.toOption == some (33, 77) && szm.toOption == some (33, 77)) s!"{sz.toOption} {szm.toOption}"
+  let rows ← setWinSize s 65536 80
+  let cols ← setWinSize s 24 65536
+  let kept := (← winSizeOf s).toOption
+  t.check "setWinSize refuses a dimension above 65535 with EINVAL, the size left as it was"
+    (rows == 22 && cols == 22 && kept == some (33, 77)) s!"{rows} {cols} {kept}"
+  let most ← setWinSize s 65535 65535
+  let got := (← winSizeOf s).toOption
+  t.check "and sets 65535 by 65535" (most == 0 && got == some (65535, 65535)) s!"{most} {got}"
+  discard <| setWinSize s 33 77
   let (pr, pw) ← Posix.pipe
   let np ← winSizeOf pr
   t.check "winSizeOf a pipe is ENOTTY" (match np with | .error e => e == 25 | .ok _ => false) s!"{np.toOption}"
@@ -332,7 +381,7 @@ count. A copy of the slave with close-on-exec cleared, as `dup2` makes, shows
 that the child reports what it inherits. -/
 def inherited (t : T) (dir : System.FilePath) : IO Unit := do
   let (m, s) ← t.pty
-  let k ← kqOpen
+  let k ← newKq
   let (pr, pw) ← Posix.pipe
   let d ← t.fd "dupPrivate gives the copy dup2 takes" (← dupPrivate s)
   let r ← dup2 s d
@@ -749,7 +798,7 @@ def kq (t : T) (dir : System.FilePath) : IO Unit := do
   let d ← t.fd "openEvents opens a directory" (← openEvents wakes.toString)
   let r ← openEvents (dir / "none").toString
   t.check "openEvents of no path gives ENOENT" (r == .error 2) s!"{r}"
-  let w ← watchSession child.pid out d
+  let w ← watched child.pid out (some d)
   t.check "watchSession watches a live process" !w.exited
   let k := w.kq
   IO.FS.writeFile (wakes / "1") ""
@@ -775,7 +824,7 @@ def kq (t : T) (dir : System.FilePath) : IO Unit := do
   let (outR, outW) ← Posix.pipe
   let pid ← spawn #["cat"] (stdin := inR) (stdout := outW)
   close inR
-  let w3 ← watchSession pid outR 0xffffffff
+  let w3 ← watched pid outR
   t.check "watchSession watches a live cat" !w3.exited
   let k3 := w3.kq
   close inW
@@ -785,12 +834,53 @@ def kq (t : T) (dir : System.FilePath) : IO Unit := do
   discard (waitpid pid)
   close k3
   close outR
-  let w2 ← watchSession child.pid kept 0xffffffff
+  let w2 ← watched child.pid kept
   t.check "watchSession of an exited process says it exited" w2.exited
   close k
   close w2.kq
   close kept
   close d
+  -- What it cannot watch, refused with the errno, nothing left open and the
+  -- descriptor's flags as they were.
+  let (pr, pw) ← Posix.pipe
+  let me ← IO.Process.getPID
+  -- Not open, and the number a kqueue made first would take.
+  let free ← lowestFree
+  let badFd ← watchSession me free none
+  let badDir ← watchSession me pr (some free)
+  let noDir ← watchSession me pr (some 0xffffffff)
+  t.check "watchSession of a descriptor or directory not open gives EBADF, the descriptor left blocking"
+    (sayErrno badFd == "9" && sayErrno badDir == "9" && sayErrno noDir == "9" && (← nonblocking pr) == 0
+      && (← lowestFree) == free)
+    s!"{sayErrno badFd} {sayErrno badDir} {sayErrno noDir}"
+  close pr; close pw
+  let self := (← IO.appPath).toString
+  let faults := ((← IO.appPath).parent.getD ".") / "lean-posix-exec-signal.dylib"
+  for which in ["none", "read", "vnode", "proc"] do
+    let out ← IO.Process.output
+      { cmd := self, args := #["watch-refused", wakes.toString],
+        -- "none" refuses nothing: the same child's success.
+        env := #[("DYLD_INSERT_LIBRARIES", some faults.toString), ("LEAN_POSIX_TEST_REFUSE_WATCH", some which)] }
+    let want := if which == "none" then "ok 1 true\n" else "12 0 true\n"
+    let name := if which == "none" then "watchSession with no watch refused: non-blocking, the kqueue the caller's to close"
+      else s!"watchSession with the {which} watch refused: its errno, the kqueue closed, the flags kept"
+    t.check name
+      (out.exitCode == 0 && out.stdout == want) s!"{out.exitCode} {out.stdout.quote} {out.stderr.quote}"
+  let out ← IO.Process.output { cmd := "/bin/sh", args := #["-c", "ulimit -S -n 64 && exec \"$0\" kq-emfile", self] }
+  t.check "with no descriptor left, watchSession and kqOpen give EMFILE and watchExits fails each pid once with it"
+    (out.exitCode == 0 && out.stdout == "24 24 true true ok\n") s!"{out.exitCode} {out.stdout.quote} {out.stderr.quote}"
+  for (mode, errno_) in [("kq-first", "9"), ("kq-takes-0", "22")] do
+    let out ← IO.Process.output { cmd := self, args := #["kq-setup-closed", mode] }
+    t.check s!"kqSetup with stdin closed ({mode}) gives {errno_} and still watches SIGWINCH and SIGCONT"
+      (out.exitCode == 0 && out.stdout == s!"{errno_} true true\n") s!"{out.exitCode} {out.stdout.quote} {out.stderr.quote}"
+  -- Two changes fail, each with its own errno: stdin's, EBADF, then SIGWINCH's.
+  let out ← IO.Process.output
+    { cmd := self, args := #["kq-setup-closed", "kq-first"],
+      env := #[("DYLD_INSERT_LIBRARIES", some faults.toString), ("LEAN_POSIX_TEST_REFUSE_WATCH", some "winch")] }
+  t.check "kqSetup gives the first errno of two, and watches what comes after both"
+    (out.exitCode == 0 && out.stdout == "9 false true\n") s!"{out.exitCode} {out.stdout.quote} {out.stderr.quote}"
+  let r ← kqSetup 0xffffffff
+  t.check "kqSetup on no kqueue gives EBADF" (r == .error 9) s!"{repr r}"
 
 /-- A `cat` that lives until it is killed: its stdin stays open. -/
 def waiter : IO (UInt32 × IO.Process.Child { stdin := .piped, stdout := .null }) := do
@@ -835,7 +925,7 @@ def exits (t : T) : IO Unit := do
   discard ce.wait
   -- A watch on a closed kqueue fails with EBADF: one closed at a number no open
   -- takes again, which before the close said of the reaped `a` ESRCH.
-  let k ← kqOpen
+  let k ← newKq
   let high ← highCopy k
   close k
   let before ← watchExit high a
@@ -844,7 +934,7 @@ def exits (t : T) : IO Unit := do
   t.check "watchExit on a closed kqueue gives EBADF" (before == 3 && after == 9) s!"{before} {after}"
 
 def kqView (t : T) (dir : System.FilePath) : IO Unit := do
-  let k ← kqOpen
+  let k ← newKq
   let file := dir / "watched"
   IO.FS.writeFile file ""
   let other := dir / "other"
@@ -917,6 +1007,12 @@ def starts (t : T) : IO Unit := do
   discard ca.wait
   let reaped ← processStart a
   t.check "processStart of a reaped process is ESRCH" (reaped matches .error 3) s!"{repr reaped}"
+  let faults := ((← IO.appPath).parent.getD ".") / "lean-posix-exec-signal.dylib"
+  let out ← IO.Process.output
+    { cmd := (← IO.appPath).toString, args := #["short-pidinfo"],
+      env := #[("DYLD_INSERT_LIBRARIES", some faults.toString), ("LEAN_POSIX_TEST_SHORT_PIDINFO", some "1")] }
+  t.check "a short proc_pidinfo that sets no errno is EIO, not an errno left from before"
+    (out.exitCode == 0 && out.stdout == "true 5\n") s!"{out.exitCode} {out.stdout.quote} {out.stderr.quote}"
 
 /-- The errno of an `Except`, or none for a success. -/
 def errnoOf : Except UInt32 α → Option UInt32
@@ -1215,7 +1311,7 @@ def identities (t : T) : IO Unit := do
   close ir; close w
   t.check "the exec loop is ready for identities" ((← linesOf r 1) == "ready\n")
   if let some want ← t.identity "processIdentity before the exec loop" pid then
-    let kq ← kqOpen
+    let kq ← newKq
     let watched ← watchExit kq pid
     t.check "the exec loop's exit is watched" (watched == 0) s!"errno {watched}"
     -- Without the watch, the loop could not tell that the child died.
@@ -1773,7 +1869,7 @@ def onPty (arg : String) : IO (String × ExitOutcome) := do
   -- the slave open, one of a master holding nothing would wait for ever. Not
   -- `drainNow`: FIONREAD on a pty's master says 0 on macOS. The slave stays open
   -- until all is read: its last close drops what the master holds.
-  let w ← watchSession pid m 0xffffffff
+  let w ← watched pid m
   let out ← if w.exited then readHeld m .empty else readUntilExit w.kq m .empty
   close w.kq
   let code ← waitOutcome pid
@@ -1904,8 +2000,8 @@ partial def termJob (peek : Bool) : IO UInt32 := do
   let read : IO String := sayRead <$> termRead 16
   discard <| termCtl .installHandlers
   if (← termEnter) != 0 then return 3
-  let kq ← kqOpen
-  kqSetup kq
+  let kq ← newKq
+  setupKq kq
   say "ready"
   -- Reads until nothing is left, at most `n` times: whether `q` came.
   let rec readAll : Nat → IO Bool
@@ -1999,8 +2095,8 @@ def handJob (mode : String) : IO UInt32 := do
     return 0
   | "enter-background" =>
     discard <| termCtl .installHandlers
-    let kq ← kqOpen
-    kqSetup kq
+    let kq ← newKq
+    setupKq kq
     report "ready"
     -- Until the harness has continued this job in the background.
     let .ok ev ← kqWait kq false | return 4
@@ -2030,8 +2126,8 @@ def handJob (mode : String) : IO UInt32 := do
       report s!"exec {e}, env {unchanged handed_} {unchanged after}, gone {gone}, took {← termCtl .takeHanded}"
       reportChildMask
       report "waiting"
-      let kq ← kqOpen
-      kqSetup kq
+      let kq ← newKq
+      setupKq kq
       discard <| kqWait kq false
       return 5
     | "exec-old" =>
@@ -2053,16 +2149,16 @@ def handJob (mode : String) : IO UInt32 := do
       if ← setEnv "LEAN_POSIX_TEST_SIGNAL_IN_EXEC" "30" then return 2
       let e ← execResume "/nonexistent/lean-posix" true
       report s!"exec {e}"
-      let kq ← kqOpen
-      kqSetup kq
+      let kq ← newKq
+      setupKq kq
       discard <| kqWait kq false
       return 5
     | "exec-handler" =>
       -- The handler is held halfway on another thread (`Tests/exec_signal.c`).
       if ← setEnv "LEAN_POSIX_TEST_HOLD_RESTORE" "1" then return 2
       if ← setEnv "LEAN_POSIX_TEST_NEXT" "die" then return 2
-      let kq ← kqOpen
-      kqSetup kq
+      let kq ← newKq
+      setupKq kq
       -- Blocked here, so that another thread is given it.
       if ← blockSignal 15 then return 2
       if (← Posix.kill (← IO.Process.getPID).toNat.toInt32 15) != 0 then return 2
@@ -2071,8 +2167,8 @@ def handJob (mode : String) : IO UInt32 := do
       report s!"exec failed: {← execResume (← IO.appPath).toString true}"
       return 5
     | "exec-loop" =>
-      let kq ← kqOpen
-      kqSetup kq
+      let kq ← newKq
+      setupKq kq
       let rec go : Nat → IO UInt32
         | 0 => return 6
         | n + 1 => do
@@ -2185,7 +2281,7 @@ watched, so the wait ends only with the process, whichever thread the signal's
 handler runs on. The deadline only fails a run that would hang: "survived", and
 the caller's exit 0. -/
 def outlive : IO Unit := do
-  discard <| kqWaitFor (← kqOpen) 60000
+  discard <| kqWaitFor (← newKq) 60000
   IO.print "survived"
 
 def main (args : List String) : IO UInt32 := do
@@ -2230,7 +2326,7 @@ def main (args : List String) : IO UInt32 := do
     discard <| (← IO.getStdin).getLine
     return 0
   | ["lock-dir-signal", path] =>
-    let kq ← kqOpen
+    let kq ← newKq
     if (← catchSignals kq #[30]) != 0 then return 2
     if (← noRestart 30) != 0 then return 3
     let main_ ← thisThread
@@ -2278,7 +2374,7 @@ def main (args : List String) : IO UInt32 := do
     | .ok pid => return (← waitpid pid)
     | .error f => IO.println s!"{f.stage} {f.errno}"; return 0
   | ["signals"] =>
-    let kq ← kqOpen
+    let kq ← newKq
     if (← catchSignals kq #[9]) != 22 then IO.println "SIGKILL caught"; return 1
     if (← catchSignals kq #[15, 1, 2]) != 0 then return 2
     let self := (← IO.Process.getPID).toInt32
@@ -2308,8 +2404,8 @@ def main (args : List String) : IO UInt32 := do
     IO.println (reprStr (← killSession who (rounds.toNat?.getD 0).toUInt32))
     return 0
   | ["winch"] =>
-    let kq ← kqOpen
-    kqSetup kq
+    let kq ← newKq
+    setupKq kq
     let say : IO Unit := do
       let (rows, cols) ← winSize
       IO.print s!"{rows} {cols}\n"
@@ -2322,6 +2418,51 @@ def main (args : List String) : IO UInt32 := do
     let second ← kqWait kq false
     unless second == .ok { input := true } do IO.println s!"not input: {repr second}"; return 5
     IO.println "input"
+    return 0
+  | ["watch-refused", dir] =>
+    -- The descriptors the inserted library knows: 200 the pipe, 201 `dir`.
+    let (r, _) ← Posix.pipe
+    let .ok d ← openEvents dir | return 2
+    unless (← dup2 r 200) == .ok () && (← dup2 d 201) == .ok () do return 3
+    let free ← lowestFree
+    let w ← watchSession (← IO.Process.getPID) 200 (some 201)
+    if let .ok w := w then close w.kq
+    IO.println s!"{sayErrno w} {← nonblocking 200} {(← lowestFree) == free}"
+    return 0
+  | ["kq-emfile"] =>
+    let me ← IO.Process.getPID
+    let (r, _) ← Posix.pipe
+    -- Every descriptor taken, in at most 100 dups under the limit of 64.
+    let mut taken : List UInt32 := []
+    for _ in [0:100] do
+      let .ok d ← dupPrivate r | break
+      taken := d :: taken
+    let session ← watchSession me r none
+    let kq ← kqOpen
+    let w ← watchExits #[me, me]
+    let failed := w.watching.isEmpty && w.gone.isEmpty && w.failed == #[(me, 24)]
+    let noKq := w.kq == 0xffffffff
+    let some last := taken.head? | return 1
+    close last
+    IO.println s!"{sayErrno session} {sayErrno kq} {failed} {noKq} {sayErrno (← kqOpen)}"
+    return 0
+  | ["kq-setup-closed", mode] =>
+    -- Stdin closed here, before the kqueue takes its number or after.
+    if mode == "kq-takes-0" then close 0
+    let kq ← newKq
+    if mode == "kq-takes-0" then
+      if kq != 0 then return 99
+    else close 0
+    let r ← kqSetup kq
+    let self := (← IO.Process.getPID).toInt32
+    if (← kill self 28) != 0 || (← kill self 19) != 0 then return 3
+    -- A kqueue records a signal as it is sent, so a look finds both.
+    let .ok ev ← kqWait kq true | return 4
+    IO.println s!"{sayErrno r} {ev.resized} {ev.continued}"
+    return 0
+  | ["short-pidinfo"] =>
+    let r ← processStartAfter (← IO.Process.getPID) 2
+    IO.println s!"{r >>> 63 == 1} {r &&& 0xffffffff}"
     return 0
   | ["open-pty-emfile"] =>
     -- Every descriptor taken, in at most 100 dups under the limit of 64.
@@ -2451,7 +2592,7 @@ def main (args : List String) : IO UInt32 := do
       record := some fd
     if case == "kqueue" || case == "record" then
       close 0
-      if (← kqOpen) != 0 then return 99
+      if (← newKq) != 0 then return 99
     else if case != "inherit" then
       close 0; close 1; close 2
       let (a, b) ← Posix.pipe
@@ -2554,8 +2695,8 @@ def main (args : List String) : IO UInt32 := do
     let a ← termRead 16
     IO.print (if ← controlling () then "controlling" else "ready")
     (← IO.getStdout).flush
-    let kq ← kqOpen
-    kqSetup kq
+    let kq ← newKq
+    setupKq kq
     discard <| kqWait kq false
     let b ← termRead 16
     let c ← termRead 16
@@ -2563,8 +2704,8 @@ def main (args : List String) : IO UInt32 := do
     (← IO.getStdout).flush
     return 0
   | ["continued"] =>
-    let kq ← kqOpen
-    kqSetup kq
+    let kq ← newKq
+    setupKq kq
     if (← kill (← IO.Process.getPID).toInt32 19) != 0 then return 3
     -- A kqueue records a signal as it is sent, so a look finds it.
     let ev ← kqWait kq true

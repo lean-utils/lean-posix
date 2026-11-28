@@ -17,7 +17,9 @@
 
 /* The errnos Posix/Kqueue.lean writes as numbers. */
 _Static_assert(ESRCH == 3, "ESRCH is 3");
+_Static_assert(EBADF == 9, "EBADF is 9");
 _Static_assert(EINVAL == 22, "EINVAL is 22");
+_Static_assert(EMFILE == 24, "EMFILE is 24");
 
 /* Applies one change to `kq`: kevent's result. */
 static int change(int kq, uintptr_t ident, int16_t filter, uint16_t flags, uint32_t fflags, void *udata) {
@@ -43,15 +45,47 @@ LEAN_EXPORT lean_obj_res lean_posix_open_events(b_lean_obj_arg path) {
     return lean_io_result_mk_ok(lean_box_uint32(fd < 0 ? 0x80000000u | (uint32_t)errno : (uint32_t)fd));
 }
 
-LEAN_EXPORT lean_obj_res lean_posix_watch_session(uint32_t pid, uint32_t fd32, uint32_t dir) {
+/* A new close-on-exec kqueue, or -1 with errno, nothing left open. */
+static int new_kqueue(void) {
     int kq = kqueue();
-    fcntl(kq, F_SETFD, FD_CLOEXEC);
-    int fd = (int)fd32;
-    fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK);
-    change(kq, (uintptr_t)fd, EVFILT_READ, EV_ADD, 0, NULL);
-    if ((int)dir >= 0) change(kq, dir, EVFILT_VNODE, EV_ADD | EV_CLEAR, NOTE_WRITE, NULL);
-    uint32_t gone = change(kq, pid, EVFILT_PROC, EV_ADD | EV_ONESHOT, NOTE_EXIT, NULL) != 0 ? 0x80000000u : 0;
-    return lean_io_result_mk_ok(lean_box_uint32((uint32_t)kq | gone));
+    if (kq >= 0 && fcntl(kq, F_SETFD, FD_CLOEXEC) != 0) {
+        int e = errno;
+        close(kq);
+        errno = e;
+        return -1;
+    }
+    return kq;
+}
+
+/* `watchSession`'s registrations on `kq`, and `fd` made non-blocking, the last
+ * step, so that a failure before it leaves `fd` as it was: 0 or the errno;
+ * `*exited` when the process watch said ESRCH. */
+static int session_watches(int kq, uint32_t pid, int fd, uint8_t has_dir, int dir, int *exited) {
+    if (change(kq, (uintptr_t)fd, EVFILT_READ, EV_ADD, 0, NULL) != 0) return errno;
+    if (has_dir && change(kq, (uintptr_t)dir, EVFILT_VNODE, EV_ADD | EV_CLEAR, NOTE_WRITE, NULL) != 0) return errno;
+    if (change(kq, pid, EVFILT_PROC, EV_ADD | EV_ONESHOT, NOTE_EXIT, NULL) != 0) {
+        if (errno != ESRCH) return errno;
+        *exited = 1;
+    }
+    int flags = fcntl(fd, F_GETFL);
+    if (flags < 0 || fcntl(fd, F_SETFL, flags | O_NONBLOCK) != 0) return errno;
+    return 0;
+}
+
+/* `watchSessionRaw`: the kqueue, bit 32 set when `pid` had exited; or the high
+ * bit or-ed with the errno, no kqueue left open. */
+LEAN_EXPORT lean_obj_res lean_posix_watch_session(uint32_t pid, uint32_t fd, uint8_t has_dir, uint32_t dir) {
+    int e = 0, exited = 0, kq = -1;
+    /* Before the kqueue is made: it takes the lowest free number, which a
+     * closed `fd` or `dir` may be. */
+    if (fcntl((int)fd, F_GETFD) < 0 || (has_dir && fcntl((int)dir, F_GETFD) < 0))
+        e = errno;
+    else if ((kq = new_kqueue()) < 0)
+        e = errno;
+    else if ((e = session_watches(kq, pid, (int)fd, has_dir, (int)dir, &exited)) != 0)
+        close(kq);
+    uint64_t r = e != 0 ? (1ull << 63) | (uint32_t)e : ((uint64_t)exited << 32) | (uint32_t)kq;
+    return lean_io_result_mk_ok(lean_box_uint64(r));
 }
 
 LEAN_EXPORT lean_obj_res lean_posix_next_event(uint32_t kq) {
@@ -69,19 +103,23 @@ LEAN_EXPORT lean_obj_res lean_posix_unwatch_read(uint32_t kq, uint32_t fd) {
     return lean_io_result_mk_ok(lean_box(0));
 }
 
+/* `kqOpenRaw`: the kqueue, or 0x80000000 or-ed with the errno. */
 LEAN_EXPORT lean_obj_res lean_posix_kq_open(void) {
-    int k = kqueue();
-    fcntl(k, F_SETFD, FD_CLOEXEC);
-    return lean_io_result_mk_ok(lean_box_uint32((uint32_t)k));
+    int k = new_kqueue();
+    return lean_io_result_mk_ok(lean_box_uint32(k < 0 ? 0x80000000u | (uint32_t)errno : (uint32_t)k));
 }
 
+/* `kqSetupRaw`: each change in a call of its own, as one failing change of a
+ * call with no room for events stops those after it; 0 or the first errno. */
 LEAN_EXPORT lean_obj_res lean_posix_kq_setup(uint32_t kq) {
-    struct kevent c[3];
-    EV_SET(&c[0], STDIN_FILENO, EVFILT_READ, EV_ADD, 0, 0, NULL);
-    EV_SET(&c[1], SIGWINCH, EVFILT_SIGNAL, EV_ADD, 0, 0, NULL);
-    EV_SET(&c[2], SIGCONT, EVFILT_SIGNAL, EV_ADD, 0, 0, NULL);
-    kevent((int)kq, c, 3, NULL, 0, NULL);
-    return lean_io_result_mk_ok(lean_box(0));
+    static const struct {
+        uintptr_t ident;
+        int16_t filter;
+    } watched[] = {{STDIN_FILENO, EVFILT_READ}, {SIGWINCH, EVFILT_SIGNAL}, {SIGCONT, EVFILT_SIGNAL}};
+    uint32_t r = 0;
+    for (size_t i = 0; i < sizeof watched / sizeof watched[0]; i++)
+        if (change((int)kq, watched[i].ident, watched[i].filter, EV_ADD, 0, NULL) != 0 && r == 0) r = (uint32_t)errno;
+    return lean_io_result_mk_ok(lean_box_uint32(r));
 }
 
 /* `catchSignals`' handler: it does nothing, so the signal only arrives on the

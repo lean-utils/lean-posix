@@ -1,12 +1,15 @@
 /*
- * The externs of `Tests/Main.lean` on signal actions and masks: `struct
+ * The externs of `Tests/Main.lean` on signal actions and masks, on a
+ * descriptor's flags, the lowest free descriptor and a stale `errno`: `struct
  * sigaction`, `sigset_t` and every constant come from the SDK's headers; each
  * one's doc comment there is its contract. Linked into `tests` only.
  */
 #include <errno.h>
+#include <fcntl.h>
 #include <pthread.h>
 #include <signal.h>
 #include <stdint.h>
+#include <unistd.h>
 
 #include <lean/lean.h>
 
@@ -41,4 +44,24 @@ LEAN_EXPORT lean_obj_res lean_posix_test_block_signal(uint32_t sig) {
     sigemptyset(&s);
     int failed = sigaddset(&s, (int)sig) != 0 || pthread_sigmask(SIG_BLOCK, &s, NULL) != 0;
     return lean_io_result_mk_ok(lean_box(failed));
+}
+
+LEAN_EXPORT lean_obj_res lean_posix_test_nonblocking(uint32_t fd) {
+    int f = fcntl((int)fd, F_GETFL);
+    return lean_io_result_mk_ok(lean_box_uint32(f < 0 ? 2u : (f & O_NONBLOCK) != 0));
+}
+
+LEAN_EXPORT lean_obj_res lean_posix_test_lowest_free(void) {
+    int d = open("/dev/null", O_RDONLY | O_CLOEXEC);
+    if (d >= 0) close(d);
+    return lean_io_result_mk_ok(lean_box_uint32((uint32_t)d));
+}
+
+lean_obj_res lean_posix_process_start_raw(uint32_t pid);
+
+/* `processStart`'s C, called with `errno` left at `stale` by an earlier call,
+ * with nothing between that could change it. */
+LEAN_EXPORT lean_obj_res lean_posix_test_process_start_after(uint32_t pid, uint32_t stale) {
+    errno = (int)stale;
+    return lean_posix_process_start_raw(pid);
 }

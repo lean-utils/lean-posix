@@ -39,7 +39,13 @@
  * first `dup`, or `fcntl` that duplicates (F_DUPFD, F_DUPFD_CLOEXEC), of it is
  * followed, before it returns, by a child as another thread's spawn would start
  * one, and a line on stderr says whether that child has the descriptor and the
- * copy.
+ * copy. With LEAN_POSIX_TEST_REFUSE_WATCH set to "read", "vnode" or "proc"
+ * (`tests watch-refused`), a `kevent` of one change that adds a read watch of
+ * descriptor 200, a vnode watch of descriptor 201 or a process watch, as
+ * `watchSession`'s are there, fails with ENOMEM; set to "winch"
+ * (`tests kq-setup-closed`), one that adds a watch of SIGWINCH. With
+ * LEAN_POSIX_TEST_SHORT_PIDINFO set (`tests short-pidinfo`), a `proc_pidinfo` of
+ * this process gives 0, a short result, and leaves `errno` as it was.
  */
 #include <errno.h>
 #include <fcntl.h>
@@ -194,7 +200,21 @@ static int faulted_signal(audit_token_t *t, int sig) {
 static int watched_kevent(int kq, const struct kevent *changes, int nchanges, struct kevent *events, int nevents,
     const struct timespec *timeout) {
     if (getenv("LEAN_POSIX_TEST_KILL_PID") && !sent && nchanges == 0 && nevents == 64 && !timeout) _exit(5);
+    const char *w = getenv("LEAN_POSIX_TEST_REFUSE_WATCH");
+    if (w && nchanges == 1 && (changes->flags & EV_ADD) &&
+        ((strcmp(w, "read") == 0 && changes->filter == EVFILT_READ && changes->ident == 200) ||
+         (strcmp(w, "vnode") == 0 && changes->filter == EVFILT_VNODE && changes->ident == 201) ||
+         (strcmp(w, "proc") == 0 && changes->filter == EVFILT_PROC) ||
+         (strcmp(w, "winch") == 0 && changes->filter == EVFILT_SIGNAL && changes->ident == SIGWINCH))) {
+        errno = ENOMEM;
+        return -1;
+    }
     return kevent(kq, changes, nchanges, events, nevents, timeout);
+}
+
+static int short_pidinfo(int pid, int flavor, uint64_t arg, void *buffer, int size) {
+    if (getenv("LEAN_POSIX_TEST_SHORT_PIDINFO") && pid == getpid()) return 0;
+    return proc_pidinfo(pid, flavor, arg, buffer, size);
 }
 
 static kern_return_t faulted_lookup(mach_port_name_t task, int pid, mach_port_name_t *name) {
@@ -293,3 +313,8 @@ __attribute__((used, section("__DATA,__interpose"))) static const struct {
     int (*replacement)(int, int, const struct termios *);
     int (*replacee)(int, int, const struct termios *);
 } interposed_modes = {held_tcsetattr, tcsetattr};
+
+__attribute__((used, section("__DATA,__interpose"))) static const struct {
+    int (*replacement)(int, int, uint64_t, void *, int);
+    int (*replacee)(int, int, uint64_t, void *, int);
+} interposed_pidinfo = {short_pidinfo, proc_pidinfo};

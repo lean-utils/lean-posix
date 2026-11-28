@@ -6,7 +6,7 @@
   A binding's C is a function in `c/*.c` bound with
   `@[extern "lean_posix_..."]`, which includes the SDK's headers
   (`DECISIONS.md`, "C files"). The tests' externs on `struct sigaction` and
-  `sigset_t` are in `Tests/support.c`, linked into `tests` only, its symbols
+  `sigset_t`, a descriptor's flags and a stale `errno` are in `Tests/support.c`, linked into `tests` only, its symbols
   `lean_posix_test_*`. In `c/`, exported symbols are `lean_posix_*` and
   everything else is `static`. Lake compiles
   `c/*.c` (the `leanposixc` extern_lib in `lakefile.lean`) with the toolchain's
@@ -73,7 +73,8 @@ Modules, each under `Posix/`, all in `namespace Posix`:
   SDK's headers.
 - `Pty.lean`: `openPty` (raw, or the errno), `loginTty` (or the errno),
   `winSize` (stdout's),
-  `winSizeOf` (any descriptor's, or the errno), `setWinSize`. Its C is
+  `winSizeOf` (any descriptor's, or the errno), `setWinSize` (EINVAL for a
+  dimension above 65535). Its C is
   `c/pty.c`, with `struct termios`, `struct winsize` and the constants from
   the SDK's headers.
 - `Process.lean`: `exec` (`execvp` in place), `execResume` (`execv` of
@@ -125,9 +126,9 @@ Modules, each under `Posix/`, all in `namespace Posix`:
   the constants from the SDK's headers.
 - `Kqueue.lean` (imports `Fd`): four kinds of waiting. A process and its
   output pipe and a directory (`openEvents`, `watchSession` and its
-  `SessionWatch`, `nextEvent`,
+  `SessionWatch`, or the errno; `nextEvent`,
   `unwatchRead`); a full-screen program's stdin, SIGWINCH, SIGCONT, files and process
-  exits (`kqOpen`, `kqSetup`, `watch`, `watchExit`, `unwatchExit`, `kqWait`,
+  exits (`kqOpen` and `kqSetup`, each with the errno on failure; `watch`, `watchExit`, `unwatchExit`, `kqWait`,
   `kqWaitFor` and their `KqEvents`); the exits of processes that need not be children
   (`watchExits`, `ExitWatch`, `ExitWatch.forget`, `ExitWatch.wait`,
   `awaitExits`); catchable signals as events, each caught by a no-op handler
@@ -228,8 +229,10 @@ Other users, if any, are not known here.
   to send a signal inside its `execve`, and one to refuse a change to raw mode, as
   `tests drain-steal` has it to take a
   byte before a drain's `read`, `tests kill-faults` to fail the calls `killSession` makes on a member,
-  `tests exec-no-memory` to fail `exec`'s allocation and `tests dup-spawn` to
-  start a child as soon as `dupPrivate`'s copy exists); the exit status is the number of
+  `tests exec-no-memory` to fail `exec`'s allocation, `tests dup-spawn` to
+  start a child as soon as `dupPrivate`'s copy exists, `tests watch-refused` to
+  fail one of `watchSession`'s registrations and `tests short-pidinfo` to give
+  `processStart` a short `proc_pidinfo` result); the exit status is the number of
   failures, at most 255. Some tests run system programs (for
   example `stat(1)`) to compare results.
 - `lake exe spawnstress ROUNDS SPAWNS THREADS [KIND,...]`

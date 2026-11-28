@@ -5,6 +5,7 @@
  */
 #include <errno.h>
 #include <fcntl.h>
+#include <limits.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <sys/ioctl.h>
@@ -16,6 +17,7 @@
 
 /* The errnos Posix/Pty.lean writes as numbers. */
 _Static_assert(EBADF == 9, "EBADF is 9");
+_Static_assert(EINVAL == 22, "EINVAL is 22");
 _Static_assert(EMFILE == 24, "EMFILE is 24");
 _Static_assert(ENOTTY == 25, "ENOTTY is 25");
 
@@ -67,6 +69,8 @@ LEAN_EXPORT lean_obj_res lean_posix_win_size_raw(uint32_t fd) {
 
 LEAN_EXPORT lean_obj_res lean_posix_set_win_size(uint32_t fd, uint32_t rows, uint32_t cols) {
     struct winsize w = {0};
+    /* `struct winsize` holds each in an unsigned short. */
+    if (rows > USHRT_MAX || cols > USHRT_MAX) return lean_io_result_mk_ok(lean_box_uint32(EINVAL));
     w.ws_row = (unsigned short)rows;
     w.ws_col = (unsigned short)cols;
     return lean_io_result_mk_ok(lean_box_uint32(ioctl((int)fd, TIOCSWINSZ, &w) == 0 ? 0u : (uint32_t)errno));

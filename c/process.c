@@ -78,6 +78,8 @@ LEAN_EXPORT lean_obj_res lean_posix_default_pipe(void) {
 LEAN_EXPORT lean_obj_res lean_posix_process_start_raw(uint32_t pid) {
     struct proc_bsdinfo info;
     uint64_t r;
+    /* A short result that sets no errno is EIO, not what an earlier call left. */
+    errno = 0;
     if (proc_pidinfo((int)pid, PROC_PIDTBSDINFO, 0, &info, (int)sizeof info) == (int)sizeof info)
         r = info.pbi_start_tvsec * 1000000ull + info.pbi_start_tvusec;
     else {

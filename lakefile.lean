@@ -94,8 +94,10 @@ target «lean-posix-term-job» pkg : System.FilePath := do
 /-- `lean-posix-exec-signal.dylib`, which the tests insert into some jobs, to
 send one a signal inside `execResume`, into `tests drain-steal`, to read
 beside a drain, into `tests kill-faults`, to fail `killSession`'s calls, into
-`tests exec-no-memory`, to fail `exec`'s allocation, and into `tests
-dup-spawn`, to start a child as soon as `dupPrivate`'s copy exists
+`tests exec-no-memory`, to fail `exec`'s allocation, into `tests
+dup-spawn`, to start a child as soon as `dupPrivate`'s copy exists, into `tests
+watch-refused`, to fail one of `watchSession`'s registrations, and into `tests
+short-pidinfo`, to give `processStart` a short `proc_pidinfo` result
 (`Tests/exec_signal.c`), for `tests` only. -/
 target «lean-posix-exec-signal» pkg : System.FilePath := do
   let lean ← getLeanInstall
@@ -111,7 +113,7 @@ target «lean-posix-exec-signal» pkg : System.FilePath := do
     return lib
 
 /-- `Tests/support.c`, the externs of `Tests/Main.lean` on signal actions and
-masks: an object compiled like `leanposixc`'s, linked into `tests`
+masks, a descriptor's flags and a stale `errno`: an object compiled like `leanposixc`'s, linked into `tests`
 only. -/
 target «lean-posix-test-support» pkg : System.FilePath := do
   let lean ← getLeanInstall

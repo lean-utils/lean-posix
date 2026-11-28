@@ -76,7 +76,8 @@ def winSizeOf (fd : UInt32) : IO (Except UInt32 (UInt32 × UInt32)) := do
 
 /-- Sets the size of the terminal at `fd`, a pty's master or slave, to `rows` by
 `cols`, which sends SIGWINCH to the foreground process group of the session it
-controls: 0, or the errno. -/
+controls: 0, or the errno: EINVAL (22), the size left as it was, for `rows` or
+`cols` above 65535, which the terminal cannot hold. -/
 @[extern "lean_posix_set_win_size"]
 opaque setWinSize (fd rows cols : UInt32) : IO UInt32
 

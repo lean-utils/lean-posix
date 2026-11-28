@@ -1,6 +1,5 @@
 ## Next, in order
 
-fqhwlg lean-posix: watchSession, ExitWatch and processStart report their real failures
 hnqfnr lean-posix: a helper that dies before its exec fails the spawn, a refused pid does not hide a later member, and openPty's doc matches trySpawn
 qf3j2y lean-posix: refuse strings and offsets that libc would read as something else
 
@@ -44,5 +43,9 @@ oxhcpy lakefile: with no MACOSX_DEPLOYMENT_TARGET, the host's macOS version is i
 zcab24 lean-posix: the inline expressions left in the tests and Diag write declarations and constants by hand, unchecked
 swdrgi lean-posix: exec and spawn cut an argument, path or env entry at a NUL byte
 c6yafn lean-posix: publish nmze72's breaking dupPrivate and dup2 change, paired with rr2's adaptation
+nfixjs lean-posix: ExitWatch.wait can close a descriptor number reused since, and block on a consumed exit
+7oodhl lean-posix: kqSetup's errno does not say which watch failed, nor whether SIGWINCH is watched
+4uft6y lean-posix: nextEvent reports a failed wait as the process's exit
+426fnd lean-posix: publish fqhwlg's breaking watchSession, kqOpen and kqSetup change, paired with rr2 and lean-tui
 
 ## Needs a decision
