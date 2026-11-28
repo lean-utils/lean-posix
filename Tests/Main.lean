@@ -1265,6 +1265,41 @@ def spawns (t : T) (dir : System.FilePath) : IO Unit := do
   t.check "waitOutcome gives an exit of 0" (r == .exited 0) s!"{repr r}"
   t.check "waitOutcome of no child throws" ((← (waitOutcome 1).toBaseIO) matches .error _)
 
+/-- Adds O_NONBLOCK (4) to `fd`'s file status flags, or takes it off (F_GETFL 3,
+F_SETFL 4 on macOS): whether that failed. -/
+@[extern c inline "({ extern int fcntl(int, int, ...); int f = fcntl(#1, 3, 0); lean_io_result_mk_ok(lean_box(f < 0 || fcntl(#1, 4, #2 ? f | 4 : f & ~4) != 0)); })"]
+opaque setNonblock (fd : UInt32) (on : Bool) : IO Bool
+
+def drains (t : T) : IO Unit := do
+  let (r, w) ← Posix.pipe
+  t.check "drainNow of an empty pipe with a writer gives nothing, without waiting" ((← drainNow r).size == 0)
+  -- Filled until not one byte more goes in without waiting.
+  if ← setNonblock w true then t.check "a pipe's write end is made non-blocking" false
+  let full ← writeAll w (ByteArray.mk (Array.replicate (1 <<< 20) 120))
+  let mut one : UInt32 := 0
+  for _ in [0:1 <<< 20] do
+    one ← writeAll w (bytes "x")
+    if one != 0 then break
+  let restored ← setNonblock w false
+  -- Its byte goes in only once the drain's read has made room.
+  let later ← IO.asTask (prio := .dedicated) (writeAll w (bytes "y"))
+  let first ← drainNow r
+  -- A drain that made no room would leave the writer waiting: end it with EPIPE.
+  if first.isEmpty then close r
+  let wrote ← IO.ofExcept later.get
+  let second ← if first.isEmpty then pure ByteArray.empty else drainNow r
+  unless first.isEmpty do close r
+  close w
+  t.check "drainNow of a full pipe gives the bytes there, not one written once it made room"
+    (!restored && full == 35 && one == 35 && !first.isEmpty && first.data.all (· == 120)
+      && wrote == 0 && text second == "y")
+    s!"{restored} {full} {one} {first.size} {wrote} {second.size}"
+  -- A second reader takes a byte between the drain's look and its read.
+  let some bin := (← IO.appPath).parent | t.check "the tests have a directory" false
+  let got ← spawned #[(← IO.appPath).toString, "drain-steal"]
+    #[s!"DYLD_INSERT_LIBRARIES={bin / "lean-posix-exec-signal.dylib"}", "LEAN_POSIX_TEST_STEAL_READ=200"]
+  t.check "drainNow does not read again for a byte another reader took" (got == .ok ("bc\n", 0)) s!"{repr got}"
+
 /-- `kill` with any signal, and `catchSignals` in a child of its own (`tests
 signals`), so this process keeps its own dispositions. -/
 def signals (t : T) : IO Unit := do
@@ -1341,12 +1376,9 @@ def term (t : T) : IO Unit := do
   let leaveAll := s!"{cancel}\x1b[?1006l{motionOff}\x1b[?1000l{pointerReset}\x1b[0m\x1b[?7h\x1b[?25h{leave}"
   t.check "termCtl (.enter .buttons) does not turn any-motion reports on, and leaving resets them and the pointer"
     (!contains out motionOn && contains out leaveAll) out.quote
-  -- 256 hex digits, 128 bytes, as every build before `c/term.c` wrote and read
-  -- them: a build hands the terminal to the next one across exec, which may be
-  -- built from another version of this library.
   let (out, code) ← onPty "term-hand-over"
-  t.check "termCtl .handOver hands the terminal over as 256 hex digits, .dropHanded takes it back, .takeHanded takes it"
-    (code == .exited 0 && contains out "handed 0 256 true true took 0 true." && contains out leaveAll)
+  t.check "termCtl .handOver leaves the environment, and so a child's, without the hand-over, .dropHanded drops it, and a failed execResume without successorTakes keeps it for .takeHanded"
+    (code == .exited 0 && contains out "handed 0 env true true dropped 1 exec 2 took 0 true." && contains out leaveAll)
     s!"{repr code} {out.quote}"
   let (out, code) ← onPty "term-motion"
   t.check "termEnter (motion := true) turns SGR any-motion reports on"
@@ -1451,9 +1483,12 @@ def report (line : String) : IO Unit := do
 
 def handedGone : IO Bool := return (← IO.getEnv "LEAN_POSIX_TERMIOS").isNone
 
-/-- The mouse byte of the hand-over in the environment, as its two hex digits. -/
-def handedMouse : IO String := do
-  return ((← IO.getEnv "LEAN_POSIX_TERMIOS").getD "").drop 254 |>.toString
+/-- The environment a child spawned now gets, as env(1) prints it; none when it
+did not run. -/
+def childEnv : IO (Option String) := do
+  return match ← spawned #["/usr/bin/env"] with
+    | .ok (out, 0) => some out
+    | _ => none
 
 /-- A child that reports the signals blocked in the mask it started with. -/
 def reportChildMask : IO Unit := do
@@ -1469,11 +1504,6 @@ partial def overflow (r : IO.Ref Nat) (n : Nat) : IO Unit := do
 harness's signal. -/
 def handJob (mode : String) : IO UInt32 := do
   match mode with
-  | "repair" =>
-    if ← setEnv "LEAN_POSIX_TERMIOS" "not a terminal" then return 2
-    let r ← termCtl .takeHanded
-    report s!"took {r}, gone {← handedGone}"
-    return 0
   | "exec-mask" =>
     if (← termEnter) != 0 then return 3
     if (← termCtl .handOver) != 0 then return 4
@@ -1488,15 +1518,25 @@ def handJob (mode : String) : IO UInt32 := do
     report "ready"
     match mode with
     | "exec-failed" =>
+      let before ← childEnv
       if (← termCtl .handOver) != 0 then return 4
+      let handed_ ← childEnv
       let e ← execResume "/nonexistent/lean-posix" true
+      let after ← childEnv
       let gone ← handedGone
-      report s!"exec {e}, gone {gone}, took {← termCtl .takeHanded}"
+      let unchanged (now : Option String) := before.isSome && now == before
+      report s!"exec {e}, env {unchanged handed_} {unchanged after}, gone {gone}, took {← termCtl .takeHanded}"
       reportChildMask
       report "waiting"
       let kq ← kqOpen
       kqSetup kq
       discard <| kqWait kq false
+      return 5
+    | "exec-old" =>
+      -- The next build is the harness, which has no constructor.
+      if (← termCtl .handOver) != 0 then return 4
+      let some dir := (← IO.appPath).parent | return 2
+      report s!"exec failed: {← execResume (dir / "lean-posix-term-job").toString}"
       return 5
     | "exec-pending" =>
       if (← termCtl .handOver) != 0 then return 4
@@ -1553,6 +1593,16 @@ def handJob (mode : String) : IO UInt32 := do
       return 5
     | _ => return 2
 
+/-- A successor that takes the terminal, hands it over again and executes the
+harness, which says what it was handed and puts the terminal back. -/
+def takeAndPassOn (name : String) (gone : Bool) : IO UInt32 := do
+  let a ← termCtl .takeHanded
+  if (← termCtl .handOver) != 0 then return 4
+  report s!"{name}: gone {gone}, took {a}"
+  let some dir := (← IO.appPath).parent | return 2
+  report s!"exec failed: {← execResume (dir / "lean-posix-term-job").toString}"
+  return 5
+
 /-- `tests --resume`: the successor of `Tests/term_job.c`'s predecessor, or of
 the one before it. -/
 def resumed : IO UInt32 := do
@@ -1563,27 +1613,20 @@ def resumed : IO UInt32 := do
     let a ← termCtl .takeHanded
     let b ← termCtl .takeHanded
     if (← termCtl .handOver) != 0 then return 4
-    let before ← handedMouse
     discard <| termCtl .dropHanded
     -- Raw mode is on the terminal: it must not become the terminal as found.
     let entered ← termEnter (motion := true)
     if (← termCtl .handOver) != 0 then return 4
-    report s!"first: gone {gone}, took {a} {b}, mouse {before}, entered {entered}, mouse {← handedMouse}"
+    report s!"first: gone {gone}, took {a} {b}, entered {entered}"
     reportChildMask
     if ← setEnv "LEAN_POSIX_TEST_NEXT" "adopted" then return 2
     report s!"exec failed: {← execResume (← IO.appPath).toString true}"
     return 5
-  | "adopted" =>
-    let a ← termCtl .takeHanded
-    if (← termCtl .handOver) != 0 then return 4
-    report s!"second: gone {gone}, took {a}, mouse {← handedMouse}"
-    discard <| termCtl .leave
-    return 0
-  | "old" =>
-    let a ← termCtl .takeHanded
-    if (← termCtl .handOver) != 0 then return 4
-    report s!"old: gone {gone}, took {a}, mouse {← handedMouse}"
-    discard <| termCtl .leave
+  | "adopted" => takeAndPassOn "second" gone
+  | "old" => takeAndPassOn "old" gone
+  | "carry" => takeAndPassOn "carry" gone
+  | "malformed" =>
+    report s!"malformed: gone {gone}, took {← termCtl .takeHanded}"
     return 0
   | "foreign" =>
     let term ← blocked 15
@@ -1611,8 +1654,10 @@ def termStops (t : T) : IO Unit := do
       ("handover-adopt", "the constructor takes the terminal, takeHanded succeeds again and again, enter never saves the raw mode, the mouse mode travels on, children start unblocked, and a second build takes it the same way"),
       ("handover-old", "an older build's hand-over is taken, its mouse mode unknown"),
       ("handover-foreign", "another process's hand-over is left to takeHanded, the mask too"),
-      ("repair-take", "takeHanded of a hand-over that cannot be read leaves the screen and cooks the terminal left raw"),
-      ("exec-failed", "a failed execResume takes the hand-over out, leaves children unblocked and the handlers in place"),
+      ("handover-carry", "a successor hands the mouse mode it took on to the next build"),
+      ("handover-malformed", "a hand-over that cannot be read leaves the screen and cooks the terminal left raw before main, and takeHanded finds none"),
+      ("exec-old", "a next build with no constructor gets the hand-over in its environment: 256 hex digits, once, with this pid and the mouse mode, the terminal as found"),
+      ("exec-failed", "a hand-over and a failed execResume leave the environment as it was, as a child gets it; the hand-over is dropped, children are unblocked and the handlers in place"),
       ("exec-mask", "a failed execResume puts the thread's mask back exactly"),
       ("exec-pending", "a SIGTERM sent while execResume holds the signals is sent on to its thread, pends across the exec and ends the next build, the screen left"),
       ("exec-signal", "SIGTERM during repeated failing execResumes ends the process, the screen left"),
@@ -1678,6 +1723,13 @@ def main (args : List String) : IO UInt32 := do
     let r ← lockDir path
     stdout.putStrLn (match r with | .ok _ => "locked" | .error e => s!"gave up: errno {e}")
     stdout.flush
+    return 0
+  | ["drain-steal"] =>
+    let (r, w) ← Posix.pipe
+    -- The descriptor LEAN_POSIX_TEST_STEAL_READ names; the write end stays open.
+    dup2 r 200
+    discard <| writeAll w (bytes "abc")
+    IO.println (text (← drainNow 200))
     return 0
   | ["path-eacces"] =>
     match ← trySpawn #["lean-posix-echo"] with
@@ -1795,15 +1847,19 @@ def main (args : List String) : IO UInt32 := do
     return 0
   | ["term-hand-over"] =>
     if (← termCtl (.enter .buttons)) != 0 then return 3
+    let before ← childEnv
     let put ← termCtl .handOver
-    let h := (← IO.getEnv "LEAN_POSIX_TERMIOS").getD ""
-    let hex := h.all fun c => c.isDigit || ('a' ≤ c && c ≤ 'f')
+    let own := (← IO.getEnv "LEAN_POSIX_TERMIOS").isNone
+    let without := own && before.isSome && !contains (before.getD "") "LEAN_POSIX_TERMIOS="
+    let same := (← childEnv) == before
     discard <| termCtl .dropHanded
-    let cancelled := (← IO.getEnv "LEAN_POSIX_TERMIOS").isNone
+    let dropped ← termCtl .takeHanded
     discard <| termCtl .handOver
+    let e ← execResume "/nonexistent/lean-posix"
+    let still := (← IO.getEnv "LEAN_POSIX_TERMIOS").isNone
     let took ← termCtl .takeHanded
-    let removed := (← IO.getEnv "LEAN_POSIX_TERMIOS").isNone
-    IO.print s!"handed {put} {h.length} {hex} {cancelled} took {took} {removed}."
+    unless still do return 4
+    IO.print s!"handed {put} env {without} {same} dropped {dropped} exec {e} took {took} {← handedGone}."
     (← IO.getStdout).flush
     discard <| termCtl .leave
     return 0
@@ -1899,6 +1955,7 @@ def main (args : List String) : IO UInt32 := do
     signals t
     spawns t dir
     spawnCwd t dir
+    drains t
     term t
     termStops t
   finally

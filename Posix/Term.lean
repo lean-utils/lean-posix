@@ -5,26 +5,36 @@
 terminal is put back however the program ends: on its own, on an error, and on
 every signal that ends a process and can be caught. A program can also hand the
 terminal as found to the next build of itself that it executes in the same process
-(`Posix.execResume`), through the environment variable `LEAN_POSIX_TERMIOS`.
+(`Posix.execResume`), in the environment variable `LEAN_POSIX_TERMIOS`.
+
+## The hand-over
+
+The hand-over is held in memory, not in this process's environment, which nothing
+here changes once the program has started: another thread may be reading it, as a
+spawn does. `handOver` holds it, `execResume` gives it to the next build as
+`LEAN_POSIX_TERMIOS` in an environment made for that one exec, and the next build's
+constructor copies it and takes the variable out of its environment. So no child
+spawned by either gets it, and once the constructor has run `getenv` of it gives
+nothing; a variable something sets after the start is never read.
 
 ## The next build
 
 A program that links `c/term.c` runs a constructor before Lean's runtime starts.
-When `LEAN_POSIX_TERMIOS` holds a handed terminal that names this process's pid
-(or none, as an older build wrote it) and stdin is a terminal left raw (not in
-canonical mode) with this process in its foreground (or is not its controlling
-terminal), the constructor takes it as `takeHanded` does, installs the handlers as
-`installHandlers` does (SIGPIPE's aside in effect: Lean's start ignores SIGPIPE
-afterwards, until `installHandlers` is called), and unsets the variable. A
-variable that cannot be read is unset, and a terminal so left raw gets the
-system's default cooked mode flags, its control characters as they are, and the
-full screen left. In both cases, and
-when this process may not take the terminal (the variable then stays for
-`takeHanded`), it unblocks the signals `Posix.execResume` blocks, whatever blocked
-them: one that arrived during the hand-over is delivered there, and every later
-thread and child inherits them unblocked. A variable naming another pid (a child
-that inherited it) is left alone, the mask too. So a signal in the hand-over finds
-the terminal as handed and puts it back.
+It always unsets `LEAN_POSIX_TERMIOS`. When the variable held a handed terminal
+that names this process's pid (or none, as an older build wrote it) and stdin is a
+terminal left raw (not in canonical mode) with this process in its foreground (or
+is not its controlling terminal), the constructor takes it as `takeHanded` does and
+installs the handlers as `installHandlers` does (SIGPIPE's aside in effect: Lean's
+start ignores SIGPIPE afterwards, until `installHandlers` is called). For a
+variable that cannot be read, a terminal so left raw gets the system's default
+cooked mode flags, its control characters as they are, and the full screen left. In
+both cases, and when this process may not take the terminal (the hand-over is then
+held for `takeHanded`), it unblocks the signals `Posix.execResume` blocks, whatever
+blocked them: one that arrived during the hand-over is delivered there, and every
+later thread and child inherits them unblocked. A hand-over naming another pid (a
+child that inherited the variable) is held for `takeHanded` and nothing else is
+done, the mask left too. So a signal in the hand-over finds the terminal as handed
+and puts it back.
 
 Not covered, the terminal then left as it was: a signal in the new program before
 its constructor runs, when the old build did not block it (`successorTakes` not
@@ -121,21 +131,21 @@ inductive TermMouse where
   leaves the terminal's mode as it is, so the signal ends the process instead of
   SIGTTOU stopping it. A stopped process runs the handler only once it is
   continued (a shell's `kill` of a stopped job sends SIGCONT too);
-- `handOver` puts the terminal as found into the environment, as
-  `LEAN_POSIX_TERMIOS` in hex, with this process's pid and the mouse mode the
-  screen was entered with, for the next build `execResume` starts (1 when the
-  full screen was not entered), and `dropHanded` takes it out again when that
-  build did not start;
-- `takeHanded`, in that next build, takes the terminal as found from there and
-  holds it as its own, the terminal being in the full screen already, so nothing
-  is written and nothing cleared. 0 also when the constructor or an earlier call
-  took it and it is still held (not left since); an `enter` then keeps the
-  terminal as handed, never reading the raw mode into it. 1 when there is none or
-  it is not whole; one that is not whole, the full screen not entered and the
-  terminal left raw with this process in its foreground, is repaired: the default
-  cooked mode flags set and the full screen left. A successor the constructor could
-  not let take the terminal calls `takeHanded` before `installHandlers`, so that
-  no handler runs before the terminal is held. -/
+- `handOver` holds the terminal as found, with this process's pid and the mouse
+  mode the screen was entered with, for the next build `execResume` starts, which
+  gets it as `LEAN_POSIX_TERMIOS` in hex (1 when the full screen was not entered),
+  and `dropHanded` drops it, and one held for `takeHanded`, when that build did not
+  start. The process's environment is not changed, so `Posix.exec` and a spawn pass
+  nothing on;
+- `takeHanded`, in that next build, takes the terminal as found from the hand-over
+  held and holds it as its own, the terminal being in the full screen already, so
+  nothing is written and nothing cleared, and drops the hand-over. 0 also when the
+  constructor or an earlier call took it and it is still held (not left since); an
+  `enter` then keeps the terminal as handed, never reading the raw mode into it. 1
+  when there is none (a variable that could not be read the constructor has dealt
+  with). A successor the constructor could not let take the terminal calls
+  `takeHanded` before `installHandlers`, so that no handler runs before the
+  terminal is held. -/
 inductive TermOp where
   | enter (mouse : TermMouse)
   | reenter (mouse : TermMouse)
@@ -190,8 +200,8 @@ example "Reset the pointer to default", and says "The terminal must maintain
 separate shape stacks for the _main_ and _alternate_ screens".
 
 The C is `lean_posix_term_ctl` in `c/term.c`, which keeps the terminal as found
-and whether the full screen is entered in statics, so the terminal state is
-process-global. The handler `installHandlers` installs is a `void handler(int)`
+whether the full screen is entered and the hand-over in statics, so the terminal
+state is process-global. The handler `installHandlers` installs is a `void handler(int)`
 there, with SA_ONSTACK, SA_RESETHAND, which resets it as the signal arrives
 (not SIGILL or SIGTRAP on macOS, so the handler sets the default itself too), and
 SA_NODEFER, which leaves the signal unblocked while it runs, so `raise` ends the

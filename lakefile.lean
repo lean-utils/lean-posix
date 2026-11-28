@@ -84,8 +84,9 @@ target «lean-posix-term-job» pkg : System.FilePath := do
     buildFileUnlessUpToDate' exe (compileExe exe #[o.toString, "-isysroot", sdk] lean.cc)
     return exe
 
-/-- `lean-posix-exec-signal.dylib`, which the tests insert into one job to send
-it a signal inside `execResume` (`Tests/exec_signal.c`), for `tests` only. -/
+/-- `lean-posix-exec-signal.dylib`, which the tests insert into some jobs, to
+send one a signal inside `execResume`, and into `tests drain-steal`, to read
+beside a drain (`Tests/exec_signal.c`), for `tests` only. -/
 target «lean-posix-exec-signal» pkg : System.FilePath := do
   let lean ← getLeanInstall
   let (sdk, sdkTrace) ← macSdk

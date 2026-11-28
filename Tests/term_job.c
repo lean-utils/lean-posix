@@ -5,7 +5,10 @@
  * starts `TESTS term-job MODE` on it in a process group of its own, in the
  * foreground, and stops, continues and signals it. In the hand-over scenarios
  * the job is this program as `predecessor KIND TESTS`: a build that leaves the
- * terminal raw, hands it over and executes `TESTS --resume`. Every step waits for
+ * terminal raw, hands it over and executes `TESTS --resume`. A job whose
+ * `execResume` runs this program, with `--resume`, makes it a successor with no
+ * constructor, as an older build: it reports the hand-over it was given, leaves
+ * the full screen and puts back the terminal as handed. Every step waits for
  * an event
  * (bytes on the pty, a line of the job's report on its stderr, a stop or an end
  * from waitpid); a deadline only fails a run that hangs. Exit 0 when the scenario
@@ -447,6 +450,32 @@ static int predecessor(const char *kind, const char *tests) {
     return 1;
 }
 
+/* A next build with no constructor, which reads the hand-over from its
+ * environment: reports how many entries carry it, whose pid it names and its
+ * mouse byte, then leaves the full screen and puts back the terminal it
+ * carries. */
+static int successor(void) {
+    const char *h = getenv("LEAN_POSIX_TERMIOS");
+    unsigned char wire[128];
+    expect(h != NULL && strlen(h) == 256 && strspn(h, "0123456789abcdef") == 256, "a hand-over of 256 hex digits");
+    for (int i = 0; i < 128; i++) {
+        unsigned v;
+        expect(sscanf(h + 2 * i, "%2x", &v) == 1, "hex");
+        wire[i] = (unsigned char)v;
+    }
+    int entries = 0;
+    for (char **e = environ; *e; e++) entries += !strncmp(*e, "LEAN_POSIX_TERMIOS=", 19);
+    uint32_t pid = 0;
+    for (int i = 0; i < 4; i++) pid |= (uint32_t)wire[120 + i] << (8 * i);
+    fprintf(stderr, "wire: entries %d, pid %s, mouse %02x\n", entries, pid == (uint32_t)getpid() ? "own" : "other",
+            wire[127]);
+    struct termios as_found;
+    memcpy(&as_found, wire, sizeof as_found);
+    expect(write(STDOUT_FILENO, LEAVE, strlen(LEAVE)) == (ssize_t)strlen(LEAVE), "leave");
+    expect(tcsetattr(STDIN_FILENO, TCSANOW, &as_found) == 0, "the terminal as handed");
+    return 0;
+}
+
 static void hand_over_from(const char *self, const char *kind, const char *tests) {
     char *argv[] = {(char *)self, "predecessor", (char *)kind, (char *)tests, NULL};
     start_argv(argv, 0, 0);
@@ -494,9 +523,10 @@ static void handed_scenarios(const char *self, const char *scenario, const char 
         expect_shell_modes();
     } else if (!strcmp(scenario, "handover-adopt")) {
         hand_over_from(self, "adopt", tests);
-        await_said("first: gone true, took 0 0, mouse 02, entered 0, mouse 03\n");
+        await_said("first: gone true, took 0 0, entered 0\n");
         await_said("mask []\n");
-        await_said("second: gone true, took 0, mouse 03\n");
+        await_said("second: gone true, took 0\n");
+        await_said("wire: entries 1, pid own, mouse 03\n");
         /* Entering a screen held turns the mode before off first. */
         exits();
         drain_keeping();
@@ -506,17 +536,32 @@ static void handed_scenarios(const char *self, const char *scenario, const char 
         expect_shell_modes();
     } else if (!strcmp(scenario, "handover-old")) {
         hand_over_from(self, "old", tests);
-        await_said("old: gone true, took 0, mouse 00\n");
+        await_said("old: gone true, took 0\n");
+        await_said("wire: entries 1, pid own, mouse 00\n");
         exits_restored();
+    } else if (!strcmp(scenario, "handover-carry")) {
+        hand_over_from(self, "carry", tests);
+        await_said("carry: gone true, took 0\n");
+        await_said("wire: entries 1, pid own, mouse 02\n");
+        exits_restored();
+    } else if (!strcmp(scenario, "handover-malformed")) {
+        /* The constructor repairs it, and `takeHanded` then finds none. */
+        hand_over_from(self, "malformed", tests);
+        await_said("malformed: gone true, took 1\n");
+        exits();
+        drain_keeping();
+        expect(memmem(tty, tty_n, LEAVE, strlen(LEAVE)) != NULL, "the screen is not left");
+        expect((modes().c_lflag & (ICANON | ECHO)) == (ICANON | ECHO), "cooked");
     } else if (!strcmp(scenario, "handover-foreign")) {
         hand_over_from(self, "foreign", tests);
-        await_said("foreign: gone false, blocked true, took 0\n");
+        await_said("foreign: gone true, blocked true, took 0\n");
         exits_restored();
     } else fail("no such scenario");
 }
 
 int main(int argc, char **argv) {
     if (argc == 4 && !strcmp(argv[1], "predecessor")) return predecessor(argv[2], argv[3]);
+    if (argc == 2 && !strcmp(argv[1], "--resume")) return successor();
     if (argc != 3) {
         fprintf(stderr, "usage: lean-posix-term-job SCENARIO TESTS\n");
         return 2;
@@ -545,24 +590,19 @@ int main(int argc, char **argv) {
     else if (!strcmp(argv[1], "term-running")) terminated_running(argv[2]);
     else if (!strcmp(argv[1], "orphan")) orphan(argv[2]);
     else if (!strncmp(argv[1], "handover-", 9)) handed_scenarios(argv[0], argv[1], argv[2]);
-    else if (!strcmp(argv[1], "repair-take")) {
-        struct termios raw = found;
-        cfmakeraw(&raw);
-        expect(tcsetattr(slave, TCSANOW, &raw) == 0, "raw");
-        start(argv[2], "repair", 0);
+    else if (!strcmp(argv[1], "exec-old")) {
+        start(argv[2], "exec-old", 0);
         close(report[1]);
         fg();
-        await_said("took 1, gone true\n");
-        exits();
-        drain_keeping();
-        expect(memmem(tty, tty_n, LEAVE, strlen(LEAVE)) != NULL, "the screen is not left");
-        expect((modes().c_lflag & (ICANON | ECHO)) == (ICANON | ECHO), "cooked");
+        entered();
+        await_said("wire: entries 1, pid own, mouse 02\n");
+        exits_restored();
     } else if (!strcmp(argv[1], "exec-failed")) {
         start(argv[2], "exec-failed", 0);
         close(report[1]);
         fg();
         entered();
-        await_said("exec 2, gone true, took 1\n");
+        await_said("exec 2, env true true, gone true, took 1\n");
         await_said("mask []\n");
         await_said("waiting\n");
         expect(kill(job, SIGTERM) == 0, "SIGTERM");

@@ -79,8 +79,16 @@ makes each write land at the end, but a short write's rest is another write. -/
 def appendLine (path : System.FilePath) (bytes : ByteArray) : IO (Except UInt32 Bool) :=
   appendLineRaw path.toString bytes
 
-/-- What the pipe at `fd` holds now, and no more: it never waits for a writer.
-It asks FIONREAD, which on macOS says 0 for a pty's master: for pipes only. -/
+/-- What the pipe at `fd` holds now: it asks FIONREAD how many bytes
+are there and reads at most that many, in one `read`, retried past EINTR, so it
+never waits for a writer while nothing else reads the pipe. Another reader that
+takes some of them in between leaves it fewer, or bytes written after the look in
+their place; one that takes them all leaves the
+`read` of a blocking descriptor waiting until more is written or every writer has
+closed (a non-blocking one gives none). The descriptor's flags, which others may
+share, are never changed. An empty result is not the end of the input: it is also
+what an empty pipe with writers, and an error, give.
+FIONREAD says 0 for a pty's master on macOS: for pipes only. -/
 @[extern "lean_posix_drain_now"]
 opaque drainNow (fd : UInt32) : IO ByteArray
 

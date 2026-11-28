@@ -1,6 +1,5 @@
 ## Next, in order
 
-d2vdz6 lean-posix: environment writes beside a spawn's read, a drain that a second reader blocks, and the stated SIGCHLD limit
 svjnfu lean-posix: a process identity that a clock step cannot repeat (boot, pid, start abstime), and the leader check in killSession
 xie55v lean-posix: tests that can hang, fail falsely or pass without proving their claim
 hilref lean-posix: recheck what the docs and issue 2kfkur say about IO.Process.spawn on nightly-2026-11-19
@@ -38,5 +37,7 @@ cl4upm lean-posix: push main and the pin/<sha12> tag of 3pbobp to origin after i
 on3gu4 lean-posix: processAuditToken could say EPERM of a live child of the same user that execs
 h3zm2i lean-posix: an audit token kept across a restart of its holder, bound to the boot
 gow7ql lean-posix: an audit token kept for 2^32 forks and execs can match a later process
+izq5r3 lean-posix: execResume with successorTakes passes on another process's hand-over, and the next build starts with its signals blocked
+zszqle lean-posix: takeHanded while the full screen is entered rewrites the saved terminal with the handlers able to read it
 
 ## Needs a decision

@@ -100,14 +100,13 @@ LEAN_EXPORT lean_obj_res lean_posix_drain_now(uint32_t fd) {
     int n = 0;
     if (ioctl((int)fd, FIONREAD, &n) != 0 || n < 0) n = 0;
     lean_object *b = lean_alloc_sarray(1, 0, (size_t)n);
-    ssize_t got = 0;
-    while (got < n) {
-        ssize_t r = read((int)fd, lean_sarray_cptr(b) + got, (size_t)(n - got));
-        if (r > 0) got += r;
-        else if (r < 0 && errno == EINTR) continue;
-        else break;
-    }
-    lean_sarray_set_size(b, (size_t)got);
+    ssize_t r = 0;
+    /* One read: a second one would wait, on a blocking descriptor, for bytes
+       another reader took since the FIONREAD. */
+    if (n > 0)
+        do r = read((int)fd, lean_sarray_cptr(b), (size_t)n);
+        while (r < 0 && errno == EINTR);
+    lean_sarray_set_size(b, r > 0 ? (size_t)r : 0);
     return lean_io_result_mk_ok(b);
 }
 

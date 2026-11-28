@@ -173,7 +173,18 @@ next to `IO.appPath`, and fails at `ctty helper` without it. The child's pid onc
 the program runs: the exec has succeeded by then. Or why no program runs, the child
 being reaped already. The caller's descriptors stay open and its own: close the
 child's ends after the spawn, whatever its result. The pid is the caller's to reap
-(`waitpid`), once. Throws, starting nothing, when a descriptor is 0, 1 or 2, which
+(`waitpid`), once. For that the program must not ignore SIGCHLD (an ignored one
+is inherited across exec too) or set SA_NOCLDWAIT, and nothing else in it may
+reap its children: otherwise a child that ended may be gone before the caller
+waits, the wait finds no child (ECHILD), with SIGCHLD ignored perhaps only after
+the other children have ended too, and its pid may be another process's by then.
+Nothing here checks this.
+
+The environment, PATH included, is read from this process during the call, with no
+lock another's writer would hold: no other thread may change it (`setenv`,
+`unsetenv`, `putenv`) meanwhile, as that can crash the process or give the child a
+wrong environment. Nothing in this library changes it once the program has
+started. Throws, starting nothing, when a descriptor is 0, 1 or 2, which
 the child's own setup would overwrite.
 
 With `keep := some fds`, the child gets its 0, 1 and 2 (`stdin`, `stdout` and
@@ -264,7 +275,9 @@ def pipe : IO (UInt32 × UInt32) := do
 
 /-- Waits for the child `pid` to exit and reaps it, past any EINTR: its exit status,
 or 128 plus the signal that ended it, as Lean's `Child.wait` gives them. Throws when
-`pid` is no child of this process to wait for. -/
+`pid` is no child of this process to wait for, which a child is not once something
+else has reaped it, or when SIGCHLD is ignored or has SA_NOCLDWAIT: the program
+must see to it that neither is so (`trySpawn`). -/
 @[extern "lean_posix_waitpid"]
 opaque waitpid (pid : UInt32) : IO UInt32
 
@@ -305,7 +318,8 @@ private opaque waitStatus (pid : UInt32) : IO UInt32
 
 /-- Waits for the child `pid` to exit and reaps it, past any EINTR: whether it
 exited, with its code, or a signal ended it, with the signal. Throws when `pid`
-is no child of this process to wait for. `waitpid` gives the same end as one
+is no child of this process to wait for, with `waitpid`'s conditions on SIGCHLD and
+on other reapers. `waitpid` gives the same end as one
 number. A stop is reported without WUNTRACED only for a traced child; this wait
 passes such a report by and resumes nothing, so it is not for a child this
 process traces (one that called PT_TRACE_ME), which would stay stopped and the

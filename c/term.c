@@ -45,6 +45,9 @@ static const char cancel_seq[] = CANCEL_SEQ;
 static const char leave_seq[] = CANCEL_SEQ
     "\x1b[?1006l\x1b[?1003l\x1b[?1000l\x1b]22;\x1b\\\x1b[0m\x1b[?7h\x1b[?25h\x1b[?1049l";
 
+/* The environment variable a hand-over travels in. */
+#define HANDED "LEAN_POSIX_TERMIOS"
+
 /* `LEAN_POSIX_TERMIOS` holds WIRE bytes in lowercase hex: the `struct termios`
  * first; at WIRE_PID the pid of the process that wrote it, 4 bytes, the lowest
  * first; at WIRE_MOUSE the mouse mode plus 1; zeros elsewhere. A zero pid or
@@ -287,41 +290,88 @@ static void repair(void) {
     pthread_sigmask(SIG_SETMASK, &mask, NULL);
 }
 
-/* 0 when the full screen held was taken from a predecessor, by the constructor
- * or an earlier call, or is taken now from the variable. */
-static uint32_t take_handed(void) {
-    const char *h = getenv("LEAN_POSIX_TERMIOS");
-    unsigned char wire[WIRE];
-    uint32_t r = on && handed ? 0 : 1;
-    /* One held already is not copied again: `handler` may be reading it. */
-    if (h && r != 0) {
-        if (parse_wire(h, wire)) {
-            take(wire);
-            r = 0;
-        } else if (!on) repair();
-    }
-    unsetenv("LEAN_POSIX_TERMIOS");
-    return r;
+/* The hand-over this process holds, when `holding`: the one `hand_over` made for
+ * the next build, or the one this build was started with and has not taken, which
+ * the constructor copied. It is here and not in the environment, which nothing
+ * after the constructor writes: another thread may be reading it (a spawn).
+ * Under `handover_lock`. */
+static pthread_mutex_t handover_lock = PTHREAD_MUTEX_INITIALIZER;
+static unsigned char handover[WIRE];
+static int holding = 0;
+
+static void hold(const unsigned char wire[WIRE]) {
+    pthread_mutex_lock(&handover_lock);
+    memcpy(handover, wire, WIRE);
+    holding = 1;
+    pthread_mutex_unlock(&handover_lock);
 }
 
-static int set_wire(const unsigned char wire[WIRE]) {
+/* Whether a hand-over is held, into `wire`; with `drop`, held no longer. */
+static int held_handover(unsigned char wire[WIRE], int drop) {
+    pthread_mutex_lock(&handover_lock);
+    int there = holding;
+    if (there) memcpy(wire, handover, WIRE);
+    if (drop) holding = 0;
+    pthread_mutex_unlock(&handover_lock);
+    return there;
+}
+
+static void drop_handover(void) {
+    unsigned char wire[WIRE];
+    (void)held_handover(wire, 1);
+}
+
+/* 0 when the full screen held was taken from a predecessor, by the constructor
+ * or an earlier call, or is taken now from the hand-over held. */
+static uint32_t take_handed(void) {
+    unsigned char wire[WIRE];
+    int there = held_handover(wire, 1);
+    /* One taken already is not copied again: `handler` may be reading it. */
+    if (on && handed) return 0;
+    if (!there) return 1;
+    take(wire);
+    return 0;
+}
+
+/* The room `NAME=hex` of a hand-over takes, its NUL included. */
+#define ENTRY (sizeof HANDED + 2 * WIRE + 1)
+
+static void handed_entry(const unsigned char wire[WIRE], char entry[ENTRY]) {
     static const char hex[] = "0123456789abcdef";
-    char h[WIRE * 2 + 1];
+    memcpy(entry, HANDED "=", sizeof HANDED);
+    char *h = entry + sizeof HANDED;
     for (int i = 0; i < WIRE; i++) {
         h[2 * i] = hex[wire[i] >> 4];
         h[2 * i + 1] = hex[wire[i] & 15];
     }
-    h[sizeof h - 1] = 0;
-    return setenv("LEAN_POSIX_TERMIOS", h, 1);
+    h[2 * WIRE] = 0;
+}
+
+/* The process's environment with `entry` in place of any entry of its name, for
+ * one `execve`: the caller frees the array, not its strings. */
+static char **environment_with(char *entry) {
+    extern char **environ;
+    size_t n = 0;
+    while (environ[n]) n++;
+    char **e = malloc((n + 2) * sizeof(char *));
+    if (!e) lean_internal_panic_out_of_memory();
+    size_t k = 0;
+    for (size_t j = 0; j < n; j++)
+        if (strncmp(environ[j], HANDED "=", sizeof HANDED) != 0) e[k++] = environ[j];
+    e[k++] = entry;
+    e[k] = NULL;
+    return e;
 }
 
 static uint32_t hand_over(void) {
+    if (!on) return 1;
     unsigned char wire[WIRE] = {0};
     uint32_t pid = (uint32_t)getpid();
     memcpy(wire, &saved, sizeof saved);
     for (int i = 0; i < 4; i++) wire[WIRE_PID + i] = (unsigned char)(pid >> (8 * i));
     wire[WIRE_MOUSE] = mouse_wire;
-    return on && set_wire(wire) == 0 ? 0 : 1;
+    hold(wire);
+    return 0;
 }
 
 /* An alternate signal stack for the calling thread, unless it has one (every
@@ -361,30 +411,33 @@ static void install(void) {
 }
 
 /* In the next build, before Lean's runtime starts and while this is the only
- * thread, so that every later one inherits the mask left here. A hand-over this
- * process's pid wrote, or one that names none: the terminal left raw is taken and
- * the handlers installed, the variable unset; one this process may not take
- * (`left_raw`) stays for `take_handed`. One that cannot be read is repaired and
- * unset. Then, in each of those cases, the signals the predecessor may have
- * blocked are unblocked: one that arrived meanwhile is delivered here. Another
- * process's hand-over (a child that inherited the variable) and no variable do
- * nothing. */
+ * thread, so that every later one inherits the mask left here. The variable is
+ * copied and always unset, so that no later reader or child sees it. A hand-over
+ * this process's pid wrote, or one that names none: the terminal left raw is
+ * taken and the handlers installed; one this process may not take (`left_raw`)
+ * is held for `take_handed`. One that cannot be read is repaired. Then, in each
+ * of those cases, the signals the predecessor may have blocked are unblocked:
+ * one that arrived meanwhile is delivered here. Another process's hand-over (a
+ * child that inherited the variable) is held for `take_handed` and nothing else
+ * is done, as with no variable. */
 __attribute__((constructor)) static void take_at_start(void) {
-    const char *h = getenv("LEAN_POSIX_TERMIOS");
+    const char *h = getenv(HANDED);
     if (!h) return;
     unsigned char wire[WIRE];
-    if (!parse_wire(h, wire)) {
-        repair();
-        unsetenv("LEAN_POSIX_TERMIOS");
-    } else {
+    int readable = parse_wire(h, wire);
+    unsetenv(HANDED);
+    if (!readable) repair();
+    else {
         uint32_t pid = 0;
         for (int i = 0; i < 4; i++) pid |= (uint32_t)wire[WIRE_PID + i] << (8 * i);
-        if (pid != 0 && pid != (uint32_t)getpid()) return;
+        if (pid != 0 && pid != (uint32_t)getpid()) {
+            hold(wire);
+            return;
+        }
         if (left_raw()) {
             take(wire);
-            unsetenv("LEAN_POSIX_TERMIOS");
             set_handlers();
-        }
+        } else hold(wire);
     }
     unblock_held();
 }
@@ -402,8 +455,10 @@ static void forward(int sig) {
     errno = e;
 }
 
-/* `Posix.execResume`: the errno of a failed `execv`. With `takes`, and a
- * hand-over in the environment, the successor unblocks `held`, so it is blocked
+/* `Posix.execResume`: the errno of a failed exec. A hand-over held goes to the
+ * successor in an environment of the `execve`'s own, this process's unchanged;
+ * without one this is `execv`. With `takes`, and a
+ * hand-over held, the successor unblocks `held`, so it is blocked
  * here: a signal then stays pending until the successor has taken the terminal.
  * The mask is this thread's only, and the process's first thread, which Lean
  * leaves waiting, would be given the signal instead; so each of `held` that would
@@ -417,11 +472,21 @@ LEAN_EXPORT lean_obj_res lean_posix_exec_resume(b_lean_obj_arg path, uint8_t tak
     const char *p = lean_string_cstr(path);
     char *const a[] = {(char *)p, "--resume", NULL};
     if (takes) pthread_mutex_lock(&exec_lock);
-    /* Read under the lock: another call's failure takes it out. */
-    if (!takes || !getenv("LEAN_POSIX_TERMIOS")) {
+    /* Read under the lock: another call's failure drops it. */
+    unsigned char wire[WIRE];
+    if (!held_handover(wire, 0)) {
         if (takes) pthread_mutex_unlock(&exec_lock);
         execv(p, a);
         return lean_io_result_mk_ok(lean_box_uint32((uint32_t)errno));
+    }
+    char entry[ENTRY];
+    handed_entry(wire, entry);
+    char **env = environment_with(entry);
+    if (!takes) {
+        execve(p, a, env);
+        int e = errno;
+        free(env);
+        return lean_io_result_mk_ok(lean_box_uint32((uint32_t)e));
     }
     sigset_t set = held_set(), mask;
     pthread_sigmask(SIG_BLOCK, &set, &mask);
@@ -449,11 +514,12 @@ LEAN_EXPORT lean_obj_res lean_posix_exec_resume(b_lean_obj_arg path, uint8_t tak
         pthread_sigmask(SIG_UNBLOCK, &one, NULL);
         raise(by);
     }
-    execv(p, a);
+    execve(p, a, env);
     int e = errno;
     for (size_t i = 0; i < HELDS; i++)
         if (forwarded[i]) sigaction(held[i], &before[i], NULL);
-    unsetenv("LEAN_POSIX_TERMIOS");
+    drop_handover();
+    free(env);
     /* Last: a pending signal is delivered now, to the disposition put back. */
     pthread_sigmask(SIG_SETMASK, &mask, NULL);
     pthread_mutex_unlock(&exec_lock);
@@ -482,7 +548,7 @@ LEAN_EXPORT lean_obj_res lean_posix_term_ctl(uint32_t op) {
     else if (op == 1001) install();
     else if (op == 1002) r = take_handed();
     else if (op == 1003) r = hand_over();
-    else if (op == 1004) unsetenv("LEAN_POSIX_TERMIOS");
+    else if (op == 1004) drop_handover();
     else r = 1;
     return lean_io_result_mk_ok(lean_box_uint32(r));
 }

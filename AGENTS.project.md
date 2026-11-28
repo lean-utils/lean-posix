@@ -64,7 +64,7 @@ Modules, each under `Posix/`, all in `namespace Posix`:
   path, opened and closed per call), `readFileAt` (device, inode, size and
   bytes from one descriptor; `FileAt`, `noSuchFile`), `appendLine` (a line
   appended after a check of the last byte, on one descriptor), `drainNow` (a pipe's
-  bytes without waiting), `handleFd` (the descriptor under an
+  bytes in one `read` of at most what it holds), `handleFd` (the descriptor under an
   `IO.FS.Handle`), `isatty`, `strerror`, `setTimes` (`utimes`). Its C is
   `c/fd.c`, with `struct stat`, `struct timeval` and the constants from the
   SDK's headers.
@@ -125,11 +125,13 @@ Modules, each under `Posix/`, all in `namespace Posix`:
   headers; `ExitWatch`'s bookkeeping is Lean.
 - `Term.lean`: `termCtl` (one entry point by a `TermOp`: enter with a
   `TermMouse` mode, take it again after a stop, leave, install signal handlers,
-  hand the terminal across exec through `LEAN_POSIX_TERMIOS`; its numbers private
+  hand the terminal across exec, as `LEAN_POSIX_TERMIOS` in the exec's own
+  environment; its numbers private
   to the module, with theorems that they are distinct and no signal's),
   `termEnter` and `termRead` (the terminal read without waiting, through an open
   of its own; `TermRead`). Its C is `c/term.c`, which keeps the saved terminal,
-  its "entered" and "handed" flags, the mouse mode and a kqueue recording the
+  its "entered" and "handed" flags, the mouse mode, the hand-over held (never
+  written to the environment) and a kqueue recording the
   ending signals as they are sent in statics, so the terminal state is
   process-global; a signal arrives only at its handlers, never through
   `termCtl` (`docs/decisions/0003-reenter-after-stop.md`). A constructor in it
@@ -163,8 +165,8 @@ module imports another; nothing here imports a consumer. The tests import
   stops the process group (SIGTTOU) in the background, and ends this process when
   an ending signal was sent meanwhile; `execResume` with `successorTakes` blocks
   ending signals in its thread and replaces their actions across the `execv`; the
-  constructor of `c/term.c` changes the terminal, the handlers and the mask when
-  `LEAN_POSIX_TERMIOS` is set; `trySpawn`
+  constructor of `c/term.c`, when `LEAN_POSIX_TERMIOS` is set, unsets it and
+  changes the terminal, the handlers and the mask; `trySpawn`
   starts processes with `posix_spawn`, never `fork`, and a `ctty` spawn runs
   (and a `record` one) the executable `lean-posix-ctty` it finds next to `IO.appPath` with the
   child's descriptors and environment: whoever can write that directory
@@ -204,7 +206,8 @@ Other users, if any, are not known here.
   that the C harness `Tests/term_job.c` (the Lake target `lean-posix-term-job`)
   runs on a controlling terminal (`tests term-job`, `tests --resume`; one job
   has `Tests/exec_signal.c`, the Lake target `lean-posix-exec-signal`, inserted
-  to send a signal inside its `execv`); the exit status is the number of
+  to send a signal inside its `execve`, as `tests drain-steal` has it to take a
+  byte before a drain's `read`); the exit status is the number of
   failures, at most 255. Some tests run system programs (for
   example `stat(1)`) to compare results.
 - `lake exe spawnstress ROUNDS SPAWNS THREADS [KIND,...]`

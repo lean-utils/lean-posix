@@ -19,13 +19,18 @@ stderr, and returns. -/
 opaque exec (argv : @& Array String) (what : @& String) : IO Unit
 
 /-- Executes `path` as `path --resume`, in this process, with this environment;
-returns only when that fails, with the errno.
+returns only when that fails, with the errno. A terminal handed over
+(`termCtl .handOver`, or one this build was started with and has not taken) goes to
+the new program as `LEAN_POSIX_TERMIOS`, in an environment made for this exec: this
+process's own is never changed. That environment is read from this process's during
+the call, so no other thread may change it (`setenv`, `unsetenv`, `putenv`)
+meanwhile.
 
 `successorTakes` says that the program at `path` is built with a lean-posix whose
 constructor takes a handed terminal and unblocks the signals: give it only for
 such a program, as any other starts with those signals blocked and, unless it
 unblocks them, cannot be ended by them. With it, and the terminal handed over
-(`termCtl .handOver`; without that it changes nothing), the signals that end a
+(`termCtl .handOver`; without a hand-over held it changes nothing), the signals that end a
 process and come from outside the running code (SIGHUP, SIGINT, SIGQUIT,
 SIGPIPE, SIGALRM, SIGTERM, SIGXCPU, SIGXFSZ, SIGVTALRM, SIGPROF, SIGUSR1,
 SIGUSR2; never a fault's) are blocked in this thread across the `execv`, and one
@@ -37,8 +42,8 @@ Not covered, the signal then lost, and the terminal perhaps left halfway by its
 handler: one given to another thread that the `execv` ends before that thread has
 sent it on, or, for one this thread had blocked, before it has ended the process.
 When the `execv` fails, the actions and this thread's mask are put back as they
-were and the handed terminal is taken out of the environment (`dropHanded`'s
-effect), before a pending signal is delivered. With the hand-over, when
+were and the hand-over is dropped (`dropHanded`'s effect, on one another thread
+made meanwhile too; without `successorTakes` it stays held), before a pending signal is delivered. With the hand-over, when
 `installHandlers`'s handler is already ending the process on another thread, this
 call ends it, the screen left, with no `execv`. No other thread may set those
 signals' actions during the call: putting them back would undo it. The C is
