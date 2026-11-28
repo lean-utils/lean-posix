@@ -22,7 +22,6 @@ alityj lean-posix: record the owner's accepted limits in DECISIONS.md and state 
 ## Proposed
 
 ybs2ri lean-posix: killSession leaves running a member whose audit token macOS refuses, such as a setuid program a kill by pid ended
-sqd2aa lean-posix: `keep` still fails with EBADF for an inherited 0, 1 or 2 that is close-on-fork or a kqueue
 zcab24 lean-posix: the inline expressions left in the tests and Diag write declarations and constants by hand, unchecked
 7oodhl lean-posix: kqSetup's errno does not say which watch failed, nor whether SIGWINCH is watched
 acatpe lean-posix: the helper can wait for a foreign holder of the go pipe when its caller execs or a debugger takes it over
