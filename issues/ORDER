@@ -27,3 +27,5 @@ pms2lm lean-posix: a ctty spawn near ARG_MAX fails at the helper where the progr
 atkubz lean-posix: test the record barrier with the helper held before it publishes
 
 ## Needs a decision
+
+d2vdz6 lean-posix: the theoretical limits the audit found: state them, fix them or leave them
