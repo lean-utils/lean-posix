@@ -1,9 +1,11 @@
 /-!
 # Processes: exec, killing a process, a group or a session, signals, identities, audit tokens, start times, resources
 
-Lean's `IO.Process` spawns and waits; it cannot become another program in the same
-process, kill a process group or a session, put signals back to their defaults, or
-signal a process by an identity a reused pid does not carry.
+Lean's `IO.Process` spawns and waits, and its `Child.kill` sends SIGKILL or SIGTERM
+to the group of a child it started with `setsid`; it cannot become another program in the same
+process, signal any other process group or a session, put this process's signals
+back to their defaults, or signal a process by an identity a reused pid does not
+carry.
 The numbers are macOS's: EPERM 1, ESRCH 3, EIO 5, EINVAL 22, EAGAIN 35, ENOSYS 78.
 The C is `c/process.c`, which takes `struct proc_bsdinfo`, `struct rusage`,
 `struct rusage_info_v0`, `struct kevent`, `audit_token_t` and every constant from the SDK's headers; `execResume`'s is in `c/term.c`, beside the terminal

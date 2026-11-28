@@ -10,9 +10,11 @@ own errno: when the exec fails, no child is left, and the failure comes back as 
 value, its stage and errno. Lean's `IO.Process.spawn`, on this repository's
 toolchain (leanprover/lean4:nightly-2026-11-19, libuv's `uv_spawn` since
 https://github.com/leanprover/lean4/pull/16418), throws when the program cannot
-be started, and its child inherits no descriptor beyond 0, 1 and 2; it has no
-`ctty`, `keep` or `record`. Before that toolchain it forked, and a child whose
-`execvp` failed printed "could not execute external process" and exited 255
+be started (a file the system cannot run directly it gives to `/bin/sh`), and its
+child inherits no descriptor beyond 0, 1 and 2 and starts with every signal at
+its default and none blocked; it has no `ctty`, `keep` or `record`. Before that
+change it forked, and a child whose `execvp` failed printed "could not execute
+external process" and exited 255
 (nightly-2026-10-25's `src/runtime/process.cpp`), like a program that ran and
 died at once.
 
@@ -40,16 +42,22 @@ descriptor given, durably, before it executes the program
 
 macOS has no `pipe2`, so a pipe (`pipe`, and the result pipe of a `ctty`
 spawn) is made close-on-exec in a second call, and a spawn in another thread in
-between gives its child the pipe's ends, without close-on-exec, until it exits.
-Every `pipe` and `spawn` here holds one lock, so they cannot leak into each
-other; a spawn by something else (Lean's own spawn) in that window gives its
-child such a copy, which delays the end of the pipe until that child exits.
+between that hands its child the parent's descriptors gives it the pipe's ends,
+without close-on-exec. Every `pipe` and `spawn` here holds one lock, so they
+cannot leak into each other; a spawn by something else (C code's `fork` and exec,
+or a `posix_spawn` without `POSIX_SPAWN_CLOEXEC_DEFAULT`) in that window gives
+its child such copies, and the write end's delays the end of the pipe until every
+process that holds it has closed it or exited. Lean's own spawn gives its child
+none.
 
-Signals are left as the parent has them, as Lean's spawn leaves them: Lean
-ignores SIGPIPE, and so does the child (`defaultSignals` restores it before an
-`exec`). Descriptors the parent has open without close-on-exec stay open in the
-child, as with Lean's spawn, unless the spawn names the ones it keeps (`keep`):
-then the child has its 0, 1 and 2 and those only (`POSIX_SPAWN_CLOEXEC_DEFAULT`,
+The spawn asks for no change of signals, unlike Lean's: a signal the parent
+ignores stays ignored in the child, one it catches is at its default there (as
+after any exec), and the child blocks what the calling thread blocks. Lean
+ignores SIGPIPE, so this spawn's child ignores it too, unless this process put it
+back to its default (`defaultPipe`) before the spawn. Descriptors the parent has
+open without close-on-exec stay open in the child, unlike with Lean's spawn,
+unless the spawn names the ones it keeps (`keep`): then the child has its 0, 1
+and 2 and those only (`POSIX_SPAWN_CLOEXEC_DEFAULT`,
 `posix_spawn_file_actions_addinherit_np`), each kept one at its own number and
 open across the child's exec, while the parent's stays as it is, close-on-exec
 included, so no copy is made and none is left behind on a failure.
@@ -279,7 +287,9 @@ def pipe : IO (UInt32 × UInt32) := do
 or 128 plus the signal that ended it, as Lean's `Child.wait` gives them. Throws when
 `pid` is no child of this process to wait for, which a child is not once something
 else has reaped it, or when SIGCHLD is ignored or has SA_NOCLDWAIT: the program
-must see to it that neither is so (`trySpawn`). -/
+must see to it that neither is so (`trySpawn`). Not for a child of Lean's
+`IO.Process.spawn`, which Lean reaps itself: its `Child.wait` never returns if
+other code reaps the child (Lean's documentation). -/
 @[extern "lean_posix_waitpid"]
 opaque waitpid (pid : UInt32) : IO UInt32
 

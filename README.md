@@ -15,11 +15,11 @@ their shells hold no C of their own.
 | Module          | What                                                              |
 | --------------- | ----------------------------------------------------------------- |
 | `Posix.Fd`      | `dup`, `dup2`, `close`, `read`, `pread`, a pipe drained without waiting, the descriptor under a `Handle`, `isatty`, `strerror`, a file's times (`utimes`), a file's device, inode, size and bytes from an offset, on one descriptor (`fstat`, `pread`), a line appended after a check of the last byte, on one descriptor (`O_APPEND`, `fstat`, `pread`, `write`) |
-| `Posix.Pty`     | a raw pty (`openpty`), `login_tty`, the window size, read and set  |
+| `Posix.Pty`     | a raw pty (`openpty`'s steps, both ends close-on-exec from the open), `login_tty`, the window size, read and set |
 | `Posix.Process` | `execvp`, `execv` of a new build, `kill` of a process or group, the processes of a session and the end of all of them, given the leader's identity and refused when another process holds its pid (`proc_listallpids`, `getsid`, SIGKILL in rounds until a round finds none left to kill), a process's identity that a clock step cannot repeat (boot UUID, pid, `ri_proc_start_abstime`) and the reading of a spawn's record, `alarm`, default signals before exec, a process's start time (`proc_pidinfo`), a process's audit token and a signal by it, which a process that took a reused pid does not get, its 32-bit pid version differing (`task_name_for_pid`, `proc_signal_with_audittoken`, macOS 14.2), peak RSS |
 | `Posix.Spawn`   | a spawn that says whether its exec failed (`posix_spawn` along PATH, no `fork`), in a session of its own, on a controlling terminal if asked (through the helper `lean-posix-ctty`), handing the child the descriptors named and no other if asked (`POSIX_SPAWN_CLOEXEC_DEFAULT`, `posix_spawn_file_actions_addinherit_np`), the child's identity and session written and synced to a descriptor before its program runs if asked (through the same helper), in a working directory of its own if asked (opened by the parent first, `O_SEARCH`, then `posix_spawn_file_actions_addfchdir`), `pipe`, `waitpid`, `waitOutcome` (an exit code kept apart from a signal), a write of every byte |
 | `Posix.Lock`    | exclusive `flock` on a file or a directory, such a lock handed to the next program this process executes (`fstat`, `stat`), `link` that fails on a taken name |
-| `Posix.Kqueue`  | kqueue: a process's exit with its output pipe and a directory; the exits of processes that need not be children; stdin, SIGWINCH, SIGCONT, files and exits of processes for a full-screen program, waited for with or without a timeout |
+| `Posix.Kqueue`  | kqueue: a process's exit with its output pipe and a directory; the exits of processes that need not be children; stdin, SIGWINCH, SIGCONT, files and exits of processes for a full-screen program, waited for with or without a timeout; catchable signals as events (`catchSignals`, `nextSignal`) |
 | `Posix.Term`    | a full-screen terminal in raw mode, with click or any-motion mouse reports or none, restored (mouse reports off, the pointer shape reset) on every exit and signal that can be caught (a stack overflow included), and handed to a new build across `exec`, which can take it before its runtime starts, signals held meanwhile; the full screen taken again after a stop (in the background the process stops until it has the foreground), and a read of the terminal that never waits |
 
 ## Why not `Std.Internal.UV`
@@ -30,18 +30,21 @@ timers, DNS, signals, system information and the event loop behind
 watching (libuv's `fs_event` is not bound), no process groups, no exec in the
 same process, no terminal modes, no `flock`, no process's exit as an event and no process's start
 time. `IO.Process` spawns and waits, but
-cannot report a process's exit as an event beside its output, nor kill a group.
-Since leanprover/lean4:nightly-2026-11-19 (`uv_spawn`,
+cannot report a process's exit as an event beside its output; its `Child.kill`
+sends SIGKILL or SIGTERM only, and to a process group only for a child it started
+with `setsid`, that child's group.
+On leanprover/lean4:nightly-2026-11-19 (`uv_spawn`,
 https://github.com/leanprover/lean4/pull/16418) it throws when the program
-cannot be started, where it used to start a child that exited 255; its child
-inherits no descriptor beyond 0, 1 and 2.
+cannot be started, where it used to start a child that exited 255 (a file the
+system cannot run directly it gives to `/bin/sh`); its child inherits no descriptor beyond 0, 1 and 2, and starts with every signal at its
+default and none blocked.
 
 ## Platform
 
-macOS only: the constants (flags, errnos, ioctl numbers, struct layouts,
-`__error()` for errno) are macOS's, written as numbers in each inline expression,
-listed in each module's header and checked against the SDK by `c/abi.c`; the C
-files take them from the SDK's headers.
+macOS only: the constants (flags, errnos, ioctl numbers, struct layouts) are
+macOS's. The C files take them from the SDK's headers; the errnos and signal
+numbers the Lean sources and their doc comments write as numbers are macOS's too,
+those listed in `c/abi.c` checked against the SDK.
 
 The deployment target is the compiler's default (none is set), or
 `MACOSX_DEPLOYMENT_TARGET`. The C picks between an API and its older `_np` name

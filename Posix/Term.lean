@@ -118,9 +118,11 @@ inductive TermMouse where
   can be caught, to run on an alternate signal stack, unblocks in the calling
   thread the signals `Posix.execResume` blocks (whatever blocked them), and
   ignores SIGTSTP (so `kill -TSTP` cannot stop the program
-  with the terminal raw); an ignored signal survives exec, so a child started
-  after it inherits SIGTSTP ignored unless it calls `Posix.defaultSignals`
-  first. Such a signal arriving leaves the full screen, then ends the process
+  with the terminal raw); an ignored signal survives exec, so SIGTSTP stays
+  ignored in a program this one later becomes (`Posix.exec`, `execResume`) or
+  starts with `spawn` or `trySpawn`; `Posix.defaultSignals` puts it back before an
+  `exec` (the child of Lean's `IO.Process.spawn` gets it at its default). An
+  ending signal arriving leaves the full screen, then ends the process
   by that signal, as the handler has reset it to the default; so a stack overflow
   restores the terminal too, on a thread that has an alternate stack: every thread
   of Lean's has one, the calling thread gets one if it has none, and a thread

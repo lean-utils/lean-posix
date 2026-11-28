@@ -3,8 +3,8 @@ import Posix.Fd
 /-!
 # kqueue: file, process and signal events
 
-Lean's library has no file watching and no process-exit event. These are the two
-ways of waiting a program built on this library uses, each one blocking `kevent`:
+Lean's library has no file watching and no process-exit event. These are the four
+kinds of waiting a program built on this library uses, each one blocking `kevent`:
 
 - a process and its output pipe (`watchSession`, `nextEvent`): its end is the
   process exiting (EVFILT_PROC, NOTE_EXIT), not its output closing, which an orphan
@@ -14,7 +14,7 @@ ways of waiting a program built on this library uses, each one blocking `kevent`
   wakes on events only, or also when a given time has passed;
 - the exits of processes that need not be this program's children
   (`watchExits`, `ExitWatch.wait`), which nothing else in Lean or POSIX can wait
-  for.
+  for;
 - catchable signals as events (`catchSignals`, `nextSignal`), for a program
   that passes them on to a child instead of dying of them.
 
@@ -90,13 +90,15 @@ program changed it), never a lost event. `nextSignal` reads them; `kqWait` would
 any of them but SIGCONT (`continued`) as `resized`, a new window size, so give them
 a kqueue of their own (from `kqOpen`) when the program also uses `kqWait`.
 
-Caught, not ignored: an ignored signal stays ignored across exec, so a child
-started afterwards (by `spawn`, `trySpawn`, Lean's spawn, `posix_spawn`) would not
-die of SIGINT on Ctrl-C; exec resets a caught signal to its default, so the program
-the child executes gets SIGHUP, SIGINT, SIGTERM and the others with their default
-effect. The signal mask is not changed, and a kqueue is not inherited. Between
-`fork` and exec, `trySpawn`'s child still has the handler: a signal sent to it in
-that window does nothing, and it executes its program all the same.
+Caught, not ignored: an ignored signal stays ignored across exec, so a program
+started afterwards by `spawn`, `trySpawn`, `exec` or a `posix_spawn` that resets
+no signal would not die of SIGINT on Ctrl-C; exec resets a caught signal to its
+default, so such a program gets SIGHUP, SIGINT, SIGTERM and the others at their
+default disposition (the child of Lean's `IO.Process.spawn` gets every signal at
+its default, none blocked, whatever this process does). This call does not change
+the signal mask, and a kqueue is not inherited. With SIGCHLD caught so, Lean's
+`Child.wait` still returned, for a child started before the call and one after
+(tried once on nightly-2026-11-19, macOS 27.2; not in `lake test`).
 
 A wrapper that forwards SIGTERM and SIGHUP to its child calls this before it starts
 the child: a signal before the call ends the wrapper while there is no child to

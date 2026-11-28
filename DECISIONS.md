@@ -32,6 +32,8 @@ The owner's standing rulings for this repository (AGENTS.md, Rule 5).
   of every consumer (rr, rr2, lean-tui, ffprogress), and `README.md` says so.
   The other bindings stay inline expressions; moving one into `c/` is its own
   change.
+- 2026-11-28, a note on the state, no new ruling: since then the other bindings
+  moved into `c/` too, and `Posix/` holds no inline expression.
 
 ## Toolchain
 

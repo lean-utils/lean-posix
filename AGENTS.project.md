@@ -190,10 +190,12 @@ module imports another; nothing here imports a consumer. The tests import
 
 ## Consumers
 
-Found by the lakefiles that require `«lean-posix»` (2026-11-09):
+Found by the lakefiles that require `«lean-posix»` (2026-11-09; ffprogress
+checked 2026-11-28):
 
 - rr2 (`lakefile.lean`, pinned commit).
 - rr (`lakefile.lean`, pinned commit).
+- ffprogress (`lakefile.lean`, pinned commit).
 - lean-tui (`lakefile.lean`, pinned commit), and through it lean-markdown,
   which requires lean-tui only.
 
