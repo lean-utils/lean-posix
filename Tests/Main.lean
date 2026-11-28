@@ -742,6 +742,8 @@ def kq (t : T) (dir : System.FilePath) : IO Unit := do
   -- A process and its output: `head` echoes the 3 bytes it is given, then exits.
   let child ← IO.Process.spawn { cmd := "head", args := #["-c", "3"], stdin := .piped, stdout := .piped }
   let out ← handleFd child.stdout
+  -- Open still once `child`'s handle is dropped, which closes `out`.
+  let kept ← t.fd "dupPrivate copies the child's output" (← dupPrivate out)
   let wakes := dir / "wakes"
   IO.FS.createDirAll wakes
   let d ← t.fd "openEvents opens a directory" (← openEvents wakes.toString)
@@ -783,10 +785,11 @@ def kq (t : T) (dir : System.FilePath) : IO Unit := do
   discard (waitpid pid)
   close k3
   close outR
-  let w2 ← watchSession child.pid out 0xffffffff
+  let w2 ← watchSession child.pid kept 0xffffffff
   t.check "watchSession of an exited process says it exited" w2.exited
   close k
   close w2.kq
+  close kept
   close d
 
 /-- A `cat` that lives until it is killed: its stdin stays open. -/
