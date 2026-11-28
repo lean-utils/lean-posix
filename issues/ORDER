@@ -1,6 +1,5 @@
 ## Next, in order
 
-4uft6y lean-posix: nextEvent reports a failed wait as the process's exit
 nfixjs lean-posix: ExitWatch.wait can close a descriptor number reused since, and block on a consumed exit
 izq5r3 lean-posix: execResume with successorTakes passes on another process's hand-over, and the next build starts with its signals blocked
 zszqle lean-posix: takeHanded while the full screen is entered rewrites the saved terminal with the handlers able to read it
@@ -23,6 +22,8 @@ alityj lean-posix: record the owner's accepted limits in DECISIONS.md and state 
 c6yafn lean-posix: publish main with its breaking changes, after the consumers' adaptations are verified
 zmues3 lean-posix: a hung child of `lake test` outlives the watchdog and can keep the run's output open
 5ozpjw lean-posix: the watchdog of `lake test` cannot end a run that is stopped
+ke4lq5 lean-posix: publishing main must count rr2's nextEvent callers among the adaptations
+7rddq3 lean-posix: no test that a signal leaves nextEvent's wait running
 
 ## Needs a decision
 

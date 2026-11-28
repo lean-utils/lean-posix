@@ -19,6 +19,7 @@
 
 /* The errnos Posix/Kqueue.lean writes as numbers. */
 _Static_assert(ESRCH == 3, "ESRCH is 3");
+_Static_assert(EIO == 5, "EIO is 5");
 _Static_assert(EBADF == 9, "EBADF is 9");
 _Static_assert(EINVAL == 22, "EINVAL is 22");
 _Static_assert(EMFILE == 24, "EMFILE is 24");
@@ -97,10 +98,15 @@ LEAN_EXPORT lean_obj_res lean_posix_watch_session(uint32_t pid, uint32_t fd, uin
     return lean_io_result_mk_ok(lean_box_uint64(r));
 }
 
+/* `nextEventRaw`: the event's code, or 0x80000000 or-ed with the errno. A wait
+ * with no timeout that gives no event and no error, which kevent(2) does not
+ * describe, is EIO. */
 LEAN_EXPORT lean_obj_res lean_posix_next_event(uint32_t kq) {
     struct kevent e;
     int n = next((int)kq, &e);
-    uint32_t r = n != 1 || e.filter == EVFILT_PROC     ? 2
+    uint32_t r = n < 0                                  ? 0x80000000u | (uint32_t)errno
+                 : n != 1                               ? 0x80000000u | EIO
+                 : e.filter == EVFILT_PROC              ? 2
                  : e.filter == EVFILT_VNODE             ? 3
                  : (e.flags & EV_EOF) && e.data == 0    ? 1
                                                         : 0;

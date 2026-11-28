@@ -24,9 +24,9 @@ constant from the SDK's headers.
 
 namespace Posix
 
-/-- A result of `openEvents` or `watch`, encoded: the descriptor, or 0x80000000
-or-ed with the errno. A descriptor is a nonnegative `int`, so its high bit is
-clear. -/
+/-- A result of `openEvents`, `kqOpen`, `watch` or `nextEvent`, encoded: the
+value, or 0x80000000 or-ed with the errno. A value is a descriptor, a
+nonnegative `int`, or `nextEvent`'s 0 to 3, so its high bit is clear. -/
 private def ofFdRaw (r : UInt32) : Except UInt32 UInt32 :=
   if r &&& 0x80000000 == 0 then .ok r else .error (r &&& 0x7fffffff)
 
@@ -70,11 +70,19 @@ def watchSession (pid fd : UInt32) (dir : Option UInt32) : IO (Except UInt32 Ses
   return if r &&& ((1 : UInt64) <<< 63) == 0 then .ok { kq := r.toUInt32, exited := r &&& ((1 : UInt64) <<< 32) != 0 }
     else .error (r &&& 0xffffffff).toUInt32
 
-/-- Blocks until the kqueue of `watchSession` has news: 0 the output is readable, 1
-the output closed with nothing left in it, 2 the process exited (or the kqueue
-failed, which ends the wait all the same), 3 the directory was written to. -/
+/-- `nextEvent`'s result, encoded as `ofFdRaw` reads it. -/
 @[extern "lean_posix_next_event"]
-opaque nextEvent (kq : UInt32) : IO UInt32
+private opaque nextEventRaw (kq : UInt32) : IO UInt32
+
+/-- Blocks until the kqueue of `watchSession` has news: 0 the output is readable, 1
+the output closed with nothing left in it, 2 the process exited, 3 the directory
+was written to. A signal that interrupts the wait does not end it.
+
+Or the errno of a failed wait, EBADF (9) for `kq` not open or no kqueue, and EIO
+(5) for a wait that gave neither an event nor an errno: an error says nothing
+about the process, which may still be live. -/
+def nextEvent (kq : UInt32) : IO (Except UInt32 UInt32) :=
+  ofFdRaw <$> nextEventRaw kq
 
 /-- Stops reporting `fd`, whose writers are all gone. -/
 @[extern "lean_posix_unwatch_read"]

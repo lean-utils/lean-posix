@@ -128,11 +128,17 @@ def sayErrno : Except UInt32 α → String
   | .ok _ => "ok"
   | .error e => toString e
 
+/-- `nextEvent`'s event; an errno throws. -/
+def event (kq : UInt32) : IO UInt32 := do
+  match ← nextEvent kq with
+  | .ok e => return e
+  | .error e => throw (IO.userError s!"nextEvent errno {e}")
+
 /-- Up to `n` events of the kqueue of `watchSession`, until `stop` is one. -/
 def eventsUntil (kq : UInt32) (stop : UInt32) : Nat → IO (List UInt32)
   | 0 => return []
   | n + 1 => do
-    let e ← nextEvent kq
+    let e ← event kq
     if e == stop then return [e] else return e :: (← eventsUntil kq stop n)
 
 /-- A copy of `fd` at the lowest free number from 200 up (F_DUPFD, 0 on macOS),
@@ -983,7 +989,7 @@ def kq (t : T) (dir : System.FilePath) : IO Unit := do
   t.check "watchSession watches a live process" !w.exited
   let k := w.kq
   IO.FS.writeFile (wakes / "1") ""
-  t.check "nextEvent: the directory was written to" ((← nextEvent k) == 3)
+  t.check "nextEvent: the directory was written to" ((← event k) == 3)
   let (stdin, child) ← child.takeStdin
   stdin.putStr "abc"
   stdin.flush
@@ -996,7 +1002,7 @@ def kq (t : T) (dir : System.FilePath) : IO Unit := do
   let evs := early ++ late
   t.check "nextEvent: the output closed" (late.getLast? == some 1) s!"{evs}"
   unwatchRead k out
-  let after ← if evs.contains 2 then pure [] else (·::[]) <$> nextEvent k
+  let after ← if evs.contains 2 then pure [] else (·::[]) <$> event k
   t.check "nextEvent: the process exited, before or after its output closed"
     ((evs ++ after).contains 2) s!"{evs} then {after}"
   discard child.wait
@@ -1009,15 +1015,19 @@ def kq (t : T) (dir : System.FilePath) : IO Unit := do
   t.check "watchSession watches a live cat" !w3.exited
   let k3 := w3.kq
   close inW
-  t.check "nextEvent: the exit comes while the output is still open" ((← nextEvent k3) == 2)
+  t.check "nextEvent: the exit comes while the output is still open" ((← event k3) == 2)
   close outW
-  t.check "nextEvent: then the output closes" ((← nextEvent k3) == 1)
+  t.check "nextEvent: then the output closes" ((← event k3) == 1)
   discard (waitpid pid)
   close k3
   close outR
   let w2 ← watched child.pid kept
   t.check "watchSession of an exited process says it exited" w2.exited
   close k
+  let r ← nextEvent k
+  t.check "nextEvent of a closed kqueue gives EBADF, not the process's exit" (r == .error 9) s!"{repr r}"
+  let r ← nextEvent d
+  t.check "nextEvent of a descriptor that is no kqueue gives EBADF" (r == .error 9) s!"{repr r}"
   close w2.kq
   close kept
   close d
@@ -2034,7 +2044,7 @@ partial def readHeld (fd : UInt32) (acc : ByteArray) : IO ByteArray := do
 /-- `acc` and what comes on `master` until the exit `kq` (from `watchSession`)
 watches: read as it comes, as a child whose output nobody reads does not end. -/
 partial def readUntilExit (kq master : UInt32) (acc : ByteArray) : IO ByteArray := do
-  let e ← nextEvent kq
+  let e ← event kq
   let acc ← readHeld master acc
   if e == 2 then return acc else readUntilExit kq master acc
 
