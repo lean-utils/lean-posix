@@ -25,5 +25,3 @@ hnqfnr lean-posix: state or fix what the pid, session and spawn contracts do not
 ldk3yp lean-posix: entering the full screen twice keeps the terminal as first found
 
 ## Needs a decision
-
-4krth7 lean-posix: drop c/abi.c's struct sigaction, sigset_t and SA_RESTART assertions, which no inline expression uses
