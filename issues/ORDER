@@ -21,7 +21,6 @@ alityj lean-posix: record the owner's accepted limits in DECISIONS.md and state 
 
 ## Proposed
 
-42f4wb lean-posix: a signal the program once ignored or caught can end it at a later reenter
 6o3k65 lean-posix: a background program can stay stopped after SIGTERM in the windows reenter does not cover
 a6a5uz lean-posix: the ending-signal handler blocks for ever in its write when the terminal takes no output
 w67hpa lean-posix: a successor started in the background with a pending signal dies leaving the full screen entered
