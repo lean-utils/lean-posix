@@ -114,8 +114,8 @@ private opaque nextSignalRaw (kq : UInt32) : IO UInt64
 
 /-- Blocks until a signal watched on `kq` by `catchSignals` arrives, and gives its
 number. One signal sent again before it is read comes once (the count is not
-kept). Two different signals sent one after the other came in that order (the
-test, on macOS 27); macOS's `kevent(2)` promises no order, so no more is claimed. The errno when the wait fails,
+kept). Different signals come in no promised order, the order they were sent in
+or another (macOS's `kevent(2)` promises none). The errno when the wait fails,
 or EINVAL (22) when `kq` gave an event that is not a signal's: `kq` holds signal
 watches only. -/
 def nextSignal (kq : UInt32) : IO (Except UInt32 UInt32) := do

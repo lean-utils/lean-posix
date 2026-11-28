@@ -54,6 +54,12 @@ def eventsUntil (kq : UInt32) (stop : UInt32) : Nat → IO (List UInt32)
     let e ← nextEvent kq
     if e == stop then return [e] else return e :: (← eventsUntil kq stop n)
 
+/-- A copy of `fd` at the lowest free number from 200 up (F_DUPFD, 0 on macOS),
+so over no descriptor in use, or 0xffffffff, which is no descriptor. Closed, its
+number stays free: an open takes the lowest free one. -/
+@[extern c inline "({ extern int fcntl(int, int, ...); lean_io_result_mk_ok(lean_box_uint32((uint32_t)fcntl((int)#1, 0, 200))); })"]
+opaque highCopy (fd : UInt32) : IO UInt32
+
 def fds (t : T) (dir : System.FilePath) : IO Unit := do
   let file := dir / "f"
   IO.FS.writeFile file "0123456789"
@@ -67,8 +73,13 @@ def fds (t : T) (dir : System.FilePath) : IO Unit := do
   let d ← dupPrivate fd
   let r2 := text (← read d 2)
   t.check "dupPrivate shares the offset" (r2 == "45") r2.quote
+  -- It reads first, so the copy was there to close.
+  let high ← highCopy d
   close d
-  t.check "read of a closed descriptor is empty" ((← read d 2).size == 0)
+  let r3 := text (← read high 1)
+  close high
+  let r4 := text (← read high 2)
+  t.check "read of a closed descriptor is empty" (r3 == "6" && r4 == "") s!"{r3.quote} {r4.quote}"
   t.check "isatty of a file is false" (!(← isatty fd))
   -- The handle's last reference closes its descriptor: it is kept until here.
   discard h.isTty
@@ -175,7 +186,16 @@ def pty (t : T) : IO Unit := do
   let w ← IO.FS.Handle.mk s!"/dev/fd/{s}" .write
   w.putStr "a\nb\n"
   w.flush
-  t.check "the pty is raw: \\n stays \\n, nothing echoed" (text (← read m 64) == "a\nb\n")
+  t.check "the pty is raw: \\n stays \\n on output" (text (← read m 64) == "a\nb\n")
+  -- Input, which ends in \n so that a terminal in canonical mode gives it too.
+  -- An echo is queued for the master before the slave has the input, so it would
+  -- come before the "!" written after.
+  discard <| writeAll m (bytes "q\r\n")
+  let typed := text (← read s 64)
+  discard <| writeAll s (bytes "!")
+  let back := text (← read m 64)
+  t.check "the pty is raw: input reaches the slave as typed, nothing echoed"
+    (typed == "q\r\n" && back == "!") s!"{typed.quote} {back.quote}"
   let d ← dupPrivate s
   dup2 m d
   let w2 ← IO.FS.Handle.mk s!"/dev/fd/{d}" .write
@@ -185,8 +205,6 @@ def pty (t : T) : IO Unit := do
   close d
   close s
   close m
-  let (rows, cols) ← winSize
-  t.check "winSize is positive" (rows > 0 && cols > 0)
   -- A child on a pty that its session controls: the size set before it starts, and
   -- again while it runs, which it hears as SIGWINCH (`tests winch`, which watches
   -- for it on a kqueue before it prints the first size, so none is missed).
@@ -276,32 +294,34 @@ def childFds (limit : Nat) : IO (List Nat) := do
   return (out.trimAscii.toString.splitOn " ").filterMap String.toNat?
 
 /-- What a child inherits of the descriptors made here: none, neither
-`openPty`'s master nor its slave, a kqueue, a lock's descriptor or a pipe.
-Descriptors this process got from whoever started it do not count. A copy of
-the slave with close-on-exec cleared, as `dup2` makes, shows that the child
-reports what it inherits. -/
+`openPty`'s master nor its slave, a `dupPrivate` copy, a kqueue, a lock's
+descriptor or a pipe. Descriptors this process got from whoever started it do not
+count. A copy of the slave with close-on-exec cleared, as `dup2` makes, shows
+that the child reports what it inherits. -/
 def inherited (t : T) (dir : System.FilePath) : IO Unit := do
   let (m, s) ← t.pty
   let k ← kqOpen
   let (pr, pw) ← Posix.pipe
   let d ← dupPrivate s
   dup2 s d
+  let copy ← dupPrivate s
   match ← lockFile (dir / "inherited") false with
   | .error e => t.check "lockFile takes a lock" false s!"{e}"; close d
   | .ok lk =>
-    let ours := [m, s, k, lk, pr, pw].map (·.toNat)
-    let limit := (d :: [m, s, k, lk, pr, pw]).foldl (fun a x => max a x.toNat) 0 + 1
+    let ours := [m, s, copy, k, lk, pr, pw].map (·.toNat)
+    -- A failed copy, which the check refuses, is no limit to look up to.
+    let limit := ((d :: [m, s, copy, k, lk, pr, pw]).filter (· < 0x80000000)).foldl (fun a x => max a x.toNat) 0 + 1
     let after ← childFds limit
     -- The baseline: a child started once the inheritable copy is closed, which has
     -- what this process got from whoever started it, and any of ours that leaked.
     close d
     let without ← childFds limit
-    t.check "a child inherits none of openPty's master and slave, a kqueue, a lock or a pipe, but a copy dup2 made"
-      (after.contains d.toNat && !without.contains d.toNat
+    t.check "a child inherits none of openPty's master and slave, a dupPrivate copy, a kqueue, a lock or a pipe, but a copy dup2 made"
+      (after.contains d.toNat && !without.contains d.toNat && copy < 0x80000000
         && ours.all (!after.contains ·) && after.filter (· != d.toNat) == without)
-      s!"with the copy {after}, without {without}; master {m} slave {s} copy {d} kqueue {k} lock {lk} pipe {pr} {pw}"
+      s!"with dup2's copy {after}, without {without}; master {m} slave {s} dup2's copy {d} dupPrivate's {copy} kqueue {k} lock {lk} pipe {pr} {pw}"
     unlock lk
-  close s; close pr; close pw; close k; close m
+  close s; close copy; close pr; close pw; close k; close m
 
 /-- The descriptors below `limit` open in `tests open-fds LIMIT`, spawned with
 `keep` and a pipe as its stdout. The program opens some of its own as it starts
@@ -679,11 +699,14 @@ def kq (t : T) (dir : System.FilePath) : IO Unit := do
   let (stdin, child) ← child.takeStdin
   stdin.putStr "abc"
   stdin.flush
-  t.check "nextEvent: the output is readable" ((← nextEvent k) == 0)
+  -- The kernel orders the exit neither after the readable output nor after the
+  -- output's end: it may come before either.
+  let early ← eventsUntil k 0 8
+  t.check "nextEvent: the output is readable" (early.getLast? == some 0) s!"{early}"
   t.check "drainNow takes what is there without waiting" (text (← drainNow out) == "abc")
-  -- The kernel does not order the exit and the output's end: the exit may come first.
-  let evs ← eventsUntil k 1 8
-  t.check "nextEvent: the output closed" (evs.getLast? == some 1) s!"{evs}"
+  let late ← eventsUntil k 1 8
+  let evs := early ++ late
+  t.check "nextEvent: the output closed" (late.getLast? == some 1) s!"{evs}"
   unwatchRead k out
   let after ← if evs.contains 2 then pure [] else (·::[]) <$> nextEvent k
   t.check "nextEvent: the process exited, before or after its output closed"
@@ -751,10 +774,15 @@ def exits (t : T) : IO Unit := do
   t.check "and its exit ends a wait of its own" ((← w4.wait) == 0)
   discard cd.wait
   discard ce.wait
-  -- A watch on a closed kqueue fails with EBADF.
+  -- A watch on a closed kqueue fails with EBADF: one closed at a number no open
+  -- takes again, which before the close said of the reaped `a` ESRCH.
   let k ← kqOpen
+  let high ← highCopy k
   close k
-  t.check "watchExit on a closed kqueue gives EBADF" ((← watchExit k a) == 9)
+  let before ← watchExit high a
+  close high
+  let after ← watchExit high a
+  t.check "watchExit on a closed kqueue gives EBADF" (before == 3 && after == 9) s!"{before} {after}"
 
 def kqView (t : T) (dir : System.FilePath) : IO Unit := do
   let k ← kqOpen
@@ -774,8 +802,11 @@ def kqView (t : T) (dir : System.FilePath) : IO Unit := do
   t.check "kqWaitFor waits its time out" (took >= 50) s!"{took} ms"
   -- An event that comes before the time is up is reported.
   IO.FS.withFile file .append (·.putStr "x")
+  let t0 ← IO.monoMsNow
   let r ← kqWaitFor k 60000
-  t.check "kqWaitFor reports an event that comes first" (r == .ok { changed := #[fd] }) s!"{repr r}"
+  let took := (← IO.monoMsNow) - t0
+  t.check "kqWaitFor reports an event that comes first, before its time is up"
+    (r == .ok { changed := #[fd] } && took < 60000) s!"{repr r} after {took} ms"
   IO.FS.withFile file .append (·.putStr "x")
   IO.FS.withFile other .append (·.putStr "x")
   let r ← kqWait k true
@@ -1296,6 +1327,10 @@ def spawnedIn (argv : Array String) (cwd : Option System.FilePath) (record : Opt
     let out := text (← readAll r)
     return .ok (out, ← waitpid pid)
 
+/-- The effective user id: root's, 0, searches a directory whatever its mode. -/
+@[extern c inline "({ extern unsigned geteuid(void); lean_io_result_mk_ok(lean_box_uint32(geteuid())); })"]
+opaque effectiveUid : IO UInt32
+
 /-- `cwd`: the child starts in the directory given, directly and through the
 helper, a relative program path looked up from there; the caller's directory
 without it, and the caller's own unchanged; a directory that cannot be entered
@@ -1329,8 +1364,10 @@ def spawnCwd (t : T) (dir : System.FilePath) : IO Unit := do
   let closed := dir / "cwd-closed"
   IO.FS.createDirAll closed
   discard <| IO.Process.output { cmd := "chmod", args := #["600", closed.toString] }
-  for (name, at_, errno) in [("missing", dir / "cwd-missing", (2 : UInt32)), ("a file", file, 20),
-      ("without search permission", closed, 13)] do
+  let root := (← effectiveUid) == 0
+  if root then t.check "skipped: root searches a directory without search permission" true
+  for (name, at_, errno) in [("missing", dir / "cwd-missing", (2 : UInt32)), ("a file", file, 20)]
+      ++ (if root then [] else [("without search permission", closed, 13)]) do
     let r ← trySpawn #["/usr/bin/touch", ran.toString] (cwd := some at_)
     t.check s!"a cwd {name} fails the spawn at chdir with its errno, and runs nothing"
       (r == .error { stage := "chdir", errno } && !(← ran.pathExists)) s!"{repr r}"
@@ -1524,8 +1561,21 @@ def signals (t : T) : IO Unit := do
   t.check "kill 0 to this process checks it" ((← kill (← IO.Process.getPID).toInt32 0) == 0)
   t.check "kill of no such signal is EINVAL" ((← kill (← IO.Process.getPID).toInt32 99) == 22)
   let out ← IO.Process.output { cmd := (← IO.appPath).toString, args := #["signals"] }
-  t.check "catchSignals reports SIGTERM then SIGHUP sent to the process, which lives on; a child spawned after it dies of SIGINT"
-    (out.exitCode == 0 && out.stdout == "15 1 2\n") s!"{out.exitCode} {out.stdout.quote} {out.stderr.quote}"
+  t.check "catchSignals reports SIGTERM and SIGHUP sent to the process, in either order, which lives on; a child spawned after it dies of SIGINT"
+    (out.exitCode == 0 && (out.stdout == "15 1 2\n" || out.stdout == "1 15 2\n"))
+    s!"{out.exitCode} {out.stdout.quote} {out.stderr.quote}"
+
+/-- `acc` and what the non-blocking `fd` holds now, read until it gives nothing. -/
+partial def readHeld (fd : UInt32) (acc : ByteArray) : IO ByteArray := do
+  let b ← read fd 4096
+  if b.isEmpty then return acc else readHeld fd (acc ++ b)
+
+/-- `acc` and what comes on `master` until the exit `kq` (from `watchSession`)
+watches: read as it comes, as a child whose output nobody reads does not end. -/
+partial def readUntilExit (kq master : UInt32) (acc : ByteArray) : IO ByteArray := do
+  let e ← nextEvent kq
+  let acc ← readHeld master acc
+  if e == 2 then return acc else readUntilExit kq master acc
 
 /-- The output on the pty's master of `tests ARG` run with the slave as its stdio,
 and how that process ended; with no pty, its errno and exit 255, which every
@@ -1535,13 +1585,21 @@ def onPty (arg : String) : IO (String × ExitOutcome) := do
     | .ok p => pure p
     | .error e => return (s!"openPty errno {e}", .exited 255)
   let self := (← IO.appPath).toString
-  let code ← waitOutcome (← spawn #[self, arg] (stdin := s) (stdout := s))
-  -- Read while the slave is open: its last close drops what the master holds. Not
-  -- `drainNow`: FIONREAD on a pty's master says 0 on macOS.
-  let out ← read m 4096
+  let pid ← spawn #[self, arg] (stdin := s) (stdout := s)
+  -- `watchSession` makes the master non-blocking, so no read of it waits: with
+  -- the slave open, one of a master holding nothing would wait for ever. Not
+  -- `drainNow`: FIONREAD on a pty's master says 0 on macOS. The slave stays open
+  -- until all is read: its last close drops what the master holds.
+  let w ← watchSession pid m 0xffffffff
+  let out ← if w.exited then readHeld m .empty else readUntilExit w.kq m .empty
+  close w.kq
+  let code ← waitOutcome pid
   close s
   close m
   return (text out, code)
+
+/-- What `tests flood` writes: over a megabit, each place telling where it is. -/
+def flooded : String := " ".intercalate ((List.range 40000).map toString)
 
 def term (t : T) : IO Unit := do
   t.check "termCtl .takeHanded with nothing handed over fails" ((← termCtl .takeHanded) == 1)
@@ -1571,6 +1629,18 @@ def term (t : T) : IO Unit := do
   close r
   close w
   t.check "kqSetup reports SIGCONT as continued and nothing else" (code == .exited 0) s!"{repr code}"
+  let silent ← onPty "silent"
+  t.check "onPty of a child that wrote nothing returns, with nothing" (silent.1 == "" && silent.2 == .exited 0)
+    s!"{silent.1.quote} {repr silent.2}"
+  let flood ← onPty "flood"
+  t.check "onPty reads a child that writes more than a pty holds, all of it, in order"
+    (flood.1 == flooded && flood.2 == .exited 0) s!"{flood.1.length} of {flooded.length} {repr flood.2}"
+  -- `winSize` where stdout says no size; a size set is `tests winch`'s (`pty`).
+  let piped ← spawned #[(← IO.appPath).toString, "win-size"]
+  t.check "winSize with stdout a pipe is 24 by 80" (piped == .ok ("24 80\n", 0)) s!"{repr piped}"
+  let (out, code) ← onPty "win-size"
+  t.check "winSize with stdout a pty of no size set is 24 by 80" (out == "24 80\n" && code == .exited 0)
+    s!"{out.quote} {repr code}"
   let enter := "\x1b[?1049h"
   let leave := "\x1b[?1049l"
   let (out, code) ← onPty "term"
@@ -1883,8 +1953,26 @@ def termStops (t : T) : IO Unit := do
       { cmd := (dir / "lean-posix-term-job").toString, args := #[scenario, self.toString], setsid := true }
     t.check name (out.exitCode == 0) s!"{out.exitCode} {out.stdout.quote} {out.stderr.quote}"
 
+/-- After a signal this process sent itself, which is to end it: nothing is
+watched, so the wait ends only with the process, whichever thread the signal's
+handler runs on. The deadline only fails a run that would hang: "survived", and
+the caller's exit 0. -/
+def outlive : IO Unit := do
+  discard <| kqWaitFor (← kqOpen) 60000
+  IO.print "survived"
+
 def main (args : List String) : IO UInt32 := do
   match args with
+  | ["silent"] => return 0
+  | ["flood"] =>
+    IO.print flooded
+    (← IO.getStdout).flush
+    return 0
+  | ["win-size"] =>
+    let (rows, cols) ← winSize
+    IO.println s!"{rows} {cols}"
+    (← IO.getStdout).flush
+    return 0
   | ["exec-fails"] => exec #["/nonexistent/lean-posix"] "lean-posix exec"; return 0
   | ["exec"] => exec #["echo", "became"] "exec"; return 1
   | ["exec-loop-start", n] =>
@@ -2101,7 +2189,7 @@ def main (args : List String) : IO UInt32 := do
     discard <| termCtl .installHandlers
     if (← termEnter (motion := true)) != 0 then return 3
     discard <| IO.Process.output { cmd := "kill", args := #["-TERM", toString (← IO.Process.getPID)] }
-    IO.print "survived"
+    outlive
     return 0
   | ["term-dispositions"] =>
     defaultSignals
@@ -2148,7 +2236,7 @@ def main (args : List String) : IO UInt32 := do
     discard <| termCtl .installHandlers
     if (← termCtl (.enter .buttons)) != 0 then return 3
     discard <| IO.Process.output { cmd := "kill", args := #["-TERM", toString (← IO.Process.getPID)] }
-    IO.print "survived"
+    outlive
     return 0
   | _ =>
   let t : T := { bad := ← IO.mkRef 0 }

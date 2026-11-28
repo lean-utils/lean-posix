@@ -220,7 +220,8 @@ Other users, if any, are not known here.
   (`Diag/SpawnStress.lean`): a diagnostic stress run of `trySpawn` in fresh
   processes whose other threads call into libSystem, counting each child's
   outcome; not a test, and not run by `lake test`. Its exit status is 1 when
-  any spawn did not reach its exec and exit 0. Measured on macOS 27.2 arm64
+  any spawn did not reach its exec and exit 0, or a worker made no call of a
+  kind it was to stress with, and 2 for arguments that run nothing. Measured on macOS 27.2 arm64
   with `200 20 2`: 30 of 4000 children killed by SIGKILL with the forking
   `trySpawn`, none with `posix_spawn` (item 53zc6j).
 

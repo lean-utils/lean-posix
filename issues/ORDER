@@ -1,6 +1,5 @@
 ## Next, in order
 
-xie55v lean-posix: tests that can hang, fail falsely or pass without proving their claim
 hilref lean-posix: recheck what the docs and issue 2kfkur say about IO.Process.spawn on nightly-2026-11-19
 4cxhy4 lean-posix: killSession can signal a process that took a member's pid between its second getsid and its kill: accept the window or find a fix
 ldk3yp lean-posix: entering the full screen twice keeps the terminal as first found
@@ -42,5 +41,6 @@ nmmuhi lean-posix: killSession can end a later session that took the number, in 
 adu5o3 lean-posix: killSession cannot end a session whose leader belongs to another user, this user's members included
 3llfb4 lean-posix: push main and the pin/<sha12> tag of svjnfu to origin after its integration
 prrsic rr2: move the lean-posix pin to the process identity: read the lpr3 record and call killSession with the leader's identity
+tt3qat lean-posix: lake test has no deadline, so a broken binding hangs it instead of failing it
 
 ## Needs a decision

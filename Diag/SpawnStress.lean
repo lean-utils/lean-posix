@@ -32,6 +32,11 @@ child is then reaped with `waitOutcome`. Every spawn's outcome is counted:
 - `setup failure: STAGE errno N`: `trySpawn` reported a failed stage.
 
 THREADS 0 is the control: the same spawns with no other thread calling in.
+The exit status is 0 only when every spawn reached its exec and exited 0 and,
+with THREADS above 0, each worker made at least one call of each kind asked for
+(a worker that made none of a kind is counted as `no calls KIND`: it did not
+stress with it); else 1. It is 2, nothing run, for arguments that are not
+numbers, for no ROUNDS or SPAWNS, and for an unknown kind.
 KIND,... limits the threads to those kinds of call (`notify`, `getaddrinfo`,
 `getpwuid_r`, `dispatch`).
 A worker or child that hangs hangs the run; that is a finding too, seen as
@@ -117,6 +122,9 @@ def worker (spawns perKind : Nat) (only : List String) : IO Unit := do
     match ← IO.wait t with
     | .ok (n, e) => counts := (counts.add s!"calls {name}" n).add s!"calls {name} non-zero" e
     | .error err => counts := counts.add s!"thread error {name}: {err}"
+  for (name, _) in kinds do
+    if tasks.any (·.1 == name) && counts.getD s!"calls {name}" 0 == 0 then
+      counts := counts.add s!"no calls {name}"
   for (k, n) in counts do
     IO.println s!"{n}\t{k}"
 
@@ -154,12 +162,22 @@ def driver (rounds spawns perKind : Nat) (only : List String) : IO UInt32 := do
 
 def kindsOf (o : String) : List String := (o.splitOn ",").filter (!·.isEmpty)
 
+def usage : IO UInt32 := do
+  IO.eprintln "usage: spawnstress ROUNDS SPAWNS THREADS [KIND,...], ROUNDS and SPAWNS above 0"
+  return 2
+
+/-- The driver, for arguments that run at least one spawn. -/
+def run (r s k o : String) : IO UInt32 := do
+  match r.toNat?, s.toNat?, k.toNat? with
+  | some (r + 1), some (s + 1), some k =>
+    match (kindsOf o).find? (fun n => !kinds.any (·.1 == n)) with
+    | some n => IO.eprintln s!"spawnstress: no kind of call {n}"; return 2
+    | none => driver (r + 1) (s + 1) k (kindsOf o)
+  | _, _, _ => usage
+
 def main (args : List String) : IO UInt32 := do
   match args with
   | ["worker", s, k, o] => worker s.toNat! k.toNat! (kindsOf o); return 0
-  | [r, s, k] => driver r.toNat! s.toNat! k.toNat! []
-  | [r, s, k, o] =>
-    match (kindsOf o).find? (fun n => !kinds.any (·.1 == n)) with
-    | some n => IO.eprintln s!"spawnstress: no kind of call {n}"; return 2
-    | none => driver r.toNat! s.toNat! k.toNat! (kindsOf o)
-  | _ => IO.eprintln "usage: spawnstress ROUNDS SPAWNS THREADS [KIND,...]"; return 2
+  | [r, s, k] => run r s k ""
+  | [r, s, k, o] => run r s k o
+  | _ => usage
