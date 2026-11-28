@@ -45,7 +45,19 @@
  * `watchSession`'s are there, fails with ENOMEM; set to "winch"
  * (`tests kq-setup-closed`), one that adds a watch of SIGWINCH. With
  * LEAN_POSIX_TEST_SHORT_PIDINFO set (`tests short-pidinfo`), a `proc_pidinfo` of
- * this process gives 0, a short result, and leaves `errno` as it was.
+ * this process gives 0, a short result, and leaves `errno` as it was. The
+ * LEAN_POSIX_TEST_KILL_FAULT "refused-pid-reused" refuses the pid's first signal
+ * and its resend with EPERM, and from then on `sysctl` gives the pid a start one
+ * second later, as of another process that took it. With
+ * LEAN_POSIX_TEST_DIE_AT_EXEC set (given to the ctty helper by the spawn's
+ * environment), the first `execve` does not happen: "kill" ends the process with
+ * SIGKILL, "exit" with status 0. LEAN_POSIX_TEST_REFUSE_WATCH set to "exec"
+ * refuses a watch of a process's exec, as the parent's of a spawn through the
+ * helper. With LEAN_POSIX_TEST_DIE_BEFORE_GO set (`tests spawn-orphan`), a watch
+ * of a process's exec is made, then a child is forked that keeps every
+ * descriptor, its pid said on stdout as "holder PID", and this process ends
+ * itself with SIGKILL: a caller that died before it let the helper go on, with
+ * the go pipe's write end held elsewhere.
  */
 #include <errno.h>
 #include <fcntl.h>
@@ -61,11 +73,15 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/event.h>
+#include <sys/sysctl.h>
 #include <sys/wait.h>
 #include <termios.h>
 #include <unistd.h>
 
 static int signalled_execve(const char *path, char *const argv[], char *const env[]) {
+    const char *die = getenv("LEAN_POSIX_TEST_DIE_AT_EXEC");
+    if (die && strcmp(die, "kill") == 0) kill(getpid(), SIGKILL);
+    if (die && strcmp(die, "exit") == 0) _exit(0);
     const char *s = getenv("LEAN_POSIX_TEST_SIGNAL_IN_EXEC");
     if (!s) return execve(path, argv, env); /* this library's own calls are not interposed */
     int sig = atoi(s);
@@ -181,7 +197,7 @@ extern int proc_signal_with_audittoken(audit_token_t *, int);
 
 /* One thread calls killSession: whether a signal of the pid was sent, and
    whether its refused one is to be sent again. */
-static int sent = 0, resend = 0;
+static int sent = 0, resend = 0, reused_after = 0;
 
 static int faulted_signal(audit_token_t *t, int sig) {
     static int met = 0;
@@ -189,6 +205,10 @@ static int faulted_signal(audit_token_t *t, int sig) {
     resend = 0;
     if (pid == faulted("signal-eperm")) return EPERM;
     if (pid == faulted("signal-eagain")) return EAGAIN;
+    if (reused_after < 2 && pid == faulted("refused-pid-reused")) {
+        resend = ++reused_after == 1;
+        return EPERM;
+    }
     if (!met && pid == faulted("signal-eperm-once")) return met = resend = 1, EPERM;
     if (!met && pid == faulted("signal-esrch-once")) return met = 1, ESRCH;
     int r = proc_signal_with_audittoken(t, sig);
@@ -205,11 +225,30 @@ static int watched_kevent(int kq, const struct kevent *changes, int nchanges, st
         ((strcmp(w, "read") == 0 && changes->filter == EVFILT_READ && changes->ident == 200) ||
          (strcmp(w, "vnode") == 0 && changes->filter == EVFILT_VNODE && changes->ident == 201) ||
          (strcmp(w, "proc") == 0 && changes->filter == EVFILT_PROC) ||
+         (strcmp(w, "exec") == 0 && changes->filter == EVFILT_PROC && (changes->fflags & NOTE_EXEC)) ||
          (strcmp(w, "winch") == 0 && changes->filter == EVFILT_SIGNAL && changes->ident == SIGWINCH))) {
         errno = ENOMEM;
         return -1;
     }
-    return kevent(kq, changes, nchanges, events, nevents, timeout);
+    int r = kevent(kq, changes, nchanges, events, nevents, timeout);
+    if (getenv("LEAN_POSIX_TEST_DIE_BEFORE_GO") && nchanges == 1 && changes->filter == EVFILT_PROC &&
+        (changes->fflags & NOTE_EXEC)) {
+        pid_t holder = fork();
+        if (holder == 0)
+            for (;;) pause();
+        dprintf(STDOUT_FILENO, "holder %d\n", (int)holder);
+        kill(getpid(), SIGKILL);
+    }
+    return r;
+}
+
+static int restarted_sysctl(int *name, u_int namelen, void *old, size_t *oldlen, void *new, size_t newlen) {
+    int r = sysctl(name, namelen, old, oldlen, new, newlen);
+    if (r == 0 && reused_after == 2 && namelen == 4 && name[0] == CTL_KERN && name[1] == KERN_PROC &&
+        name[2] == KERN_PROC_PID && name[3] == faulted("refused-pid-reused") && old &&
+        *oldlen == sizeof(struct kinfo_proc))
+        ((struct kinfo_proc *)old)->kp_proc.p_starttime.tv_sec += 1;
+    return r;
 }
 
 static int short_pidinfo(int pid, int flavor, uint64_t arg, void *buffer, int size) {
@@ -313,6 +352,11 @@ __attribute__((used, section("__DATA,__interpose"))) static const struct {
     int (*replacement)(int, int, const struct termios *);
     int (*replacee)(int, int, const struct termios *);
 } interposed_modes = {held_tcsetattr, tcsetattr};
+
+__attribute__((used, section("__DATA,__interpose"))) static const struct {
+    int (*replacement)(int *, u_int, void *, size_t *, void *, size_t);
+    int (*replacee)(int *, u_int, void *, size_t *, void *, size_t);
+} interposed_sysctl = {restarted_sysctl, sysctl};
 
 __attribute__((used, section("__DATA,__interpose"))) static const struct {
     int (*replacement)(int, int, uint64_t, void *, int);

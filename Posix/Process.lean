@@ -231,7 +231,10 @@ structure SessionKill where
   killed : Nat
   /-- Members SIGKILL was not sent to, each with the errno of taking its audit
   token (`processAuditToken`'s) or of the signal (`signalAuditToken`'s), ESRCH
-  and the lookup's EAGAIN aside; not tried again. EPERM (1) is a member whose
+  and the lookup's EAGAIN aside; that process is not tried again. A later member
+  that takes its pid, told from it by when it started (`processStart`'s time,
+  with that doc's limit on a clock set back), is another: it is tried, may be in
+  `left`, and may be listed here a second time under the same pid. EPERM (1) is a member whose
   token macOS refuses this process, as one running a setuid program (`top`,
   measured, which a signal by pid ends), or one the caller may not signal. -/
   refused : Array (UInt32 × UInt32)
@@ -258,7 +261,8 @@ inductive SessionKillError where
   | leaderUnreadable (errno : UInt32)
   /-- EINVAL (22) for a session no caller may name; ENOSYS (78) on macOS before
   14.2, which cannot signal by audit token, nothing signalled; or reading the
-  boot's UUID, listing or watching failed, some members perhaps killed by then. -/
+  boot's UUID, listing, watching or reading a member's start failed, some members
+  perhaps killed by then. -/
   | errno (errno : UInt32)
   deriving DecidableEq, Repr
 
@@ -295,13 +299,14 @@ effective user's) is therefore not ended at all, this user's members included.
 
 Then, in rounds, at most `rounds` of them: each lists the members
 (`sessionMembers`), and for each one watches its exit (kqueue `NOTE_EXIT`),
-takes its audit token, reads its session again and sends it SIGKILL by that token
+reads when it started (`sysctl`'s `KERN_PROC_PID`), takes its audit token, reads its session again and sends it SIGKILL by that token
 (`signalAuditToken`), never by pid; then it blocks until every process it sent
 the signal to has exited, so the next round sees what they forked before they
 died (but for a member whose pid passed to it from the process watched, between
 the watch and the token, the pid space gone round: it is signalled and not waited
 for). It ends when a listing finds no member left but the refused ones, or after
-the last round. A member that gives no token because it is exiting or in an exec
+the last round. A refused one is told by its pid and when it started, so a later
+process with that pid is no refused one. A member that gives no token because it is exiting or in an exec
 (ESRCH, EAGAIN), or whose token is dead by the signal (it exec'd meanwhile), is
 listed again by the next round; a round counts among `rounds` also when it sent
 no signal, and then does not wait. A member whose token is refused, or the signal,

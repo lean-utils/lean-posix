@@ -68,4 +68,7 @@ would have passed or hung.
   while it lives. A child it was forking when signalled could then be missed by a
   last listing. It needs the pid space to go round between two calls.
 
+Since item hnqfnr a refused member is told apart by its pid and its start, so a
+later member that reuses the pid is tried (`0008-exec-acknowledged.md`).
+
 To undo: revert the commit that adds this file.

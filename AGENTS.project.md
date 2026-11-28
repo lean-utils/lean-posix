@@ -114,7 +114,9 @@ Modules, each under `Posix/`, all in `namespace Posix`:
 - `helper/ctty.c`: the executable `lean-posix-ctty`, the Lake target of that
   name, through which a `ctty` or `record` spawn starts its program: `setsid`,
   `ioctl(TIOCSCTTY)`, the child's identity line written and synced to the
-  `record` descriptor, the `execve`s, and a failure reported on a
+  `record` descriptor, the `execve`s, made once the parent watches for them (the
+  go pipe; success is the kqueue's `NOTE_EXEC`,
+  `docs/decisions/0008-exec-acknowledged.md`), and a failure reported on a
   close-on-exec result pipe, in a versioned protocol stated in its header and
   spoken by `c/spawn.c` (`docs/decisions/0001-ctty-helper.md`,
   `docs/decisions/0002-spawn-record.md`, `0006-process-identity.md`). Not linked
@@ -230,7 +232,10 @@ Other users, if any, are not known here.
   `tests drain-steal` has it to take a
   byte before a drain's `read`, `tests kill-faults` to fail the calls `killSession` makes on a member,
   `tests exec-no-memory` to fail `exec`'s allocation, `tests dup-spawn` to
-  start a child as soon as `dupPrivate`'s copy exists, `tests watch-refused` to
+  start a child as soon as `dupPrivate`'s copy exists, a helper spawn to end the
+  helper at its `execve`, `tests spawn-unwatched` to refuse the watch of the exec,
+  `tests spawn-orphan` to end the caller before it lets the helper go on,
+  `tests watch-refused` to
   fail one of `watchSession`'s registrations and `tests short-pidinfo` to give
   `processStart` a short `proc_pidinfo` result); the exit status is the number of
   failures, at most 255. Some tests run system programs (for

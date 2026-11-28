@@ -32,22 +32,27 @@ macOS's `posix_spawn` has `POSIX_SPAWN_SETSID` but no attribute for a
 controlling terminal, so a spawn with `ctty` starts the helper `lean-posix-ctty`
 (`helper/ctty.c`, the Lake target of that name, with the protocol in its
 header), which does `setsid`, `ioctl(TIOCSCTTY)` and the `execve`s, and reports
-a failure through a pipe whose write end closes on exec
-(`docs/decisions/0001-ctty-helper.md`). A spawn with `record` goes through it
+a failure through a pipe (`docs/decisions/0001-ctty-helper.md`). That the exec
+happened the parent learns from the kernel: it watches the helper for
+`NOTE_EXEC` on a kqueue and only then lets it execute, through a second pipe, so
+a helper that dies before its exec fails the spawn
+(`docs/decisions/0008-exec-acknowledged.md`). A spawn with `record` goes through it
 too: no code of the caller's runs in a `posix_spawn` child before its exec, so
 the helper writes the child's identity (pid, session, boot and start) to the
 descriptor given, durably, before it executes the program
 (`docs/decisions/0002-spawn-record.md`). The helper is looked for next to
 `IO.appPath`: a program that spawns with `ctty` or `record` installs it there.
 
-macOS has no `pipe2`, so a pipe (`pipe`, and the result pipe of a `ctty`
-spawn) is made close-on-exec in a second call, and a spawn in another thread in
+macOS has no `pipe2`, so a pipe (`pipe`, and the result and go pipes of a `ctty`
+or `record` spawn) is made close-on-exec in a second call, and a spawn in another thread in
 between that hands its child the parent's descriptors gives it the pipe's ends,
 without close-on-exec. Every `pipe` and `spawn` here holds one lock, so they
 cannot leak into each other; a spawn by something else (C code's `fork` and exec,
 or a `posix_spawn` without `POSIX_SPAWN_CLOEXEC_DEFAULT`) in that window gives
 its child such copies, and the write end's delays the end of the pipe until every
-process that holds it has closed it or exited. Lean's own spawn gives its child
+process that holds it has closed it or exited (of the helper's pipes only the
+wait for its greeting meets that: the exec is not told by a pipe's end, and the
+helper watches for its caller's exit too). Lean's own spawn gives its child
 none.
 
 The spawn asks for no change of signals, unlike Lean's: a signal the parent
@@ -110,7 +115,9 @@ get. Each of
 `stdin`, `stdout` and `stderr` is a descriptor above 2, made the child's 0, 1 or 2,
 or `inherit` or `devNull`. The pid; or, with the high bit set, what failed in bits
 32 to 39 (0 the exec, 1 opening `/dev/null`, 2 `dup2`, 3 `setsid`, 4 `pipe`, 6 a
-result pipe that failed or gave a record cut short, the child then killed, 7
+result pipe that failed or gave a record cut short, or a helper that ended
+without executing the program or saying why (EIO), or whose exec could not be
+watched for or waited for, the child then killed, 7
 `ioctl(TIOCSCTTY)`, 8 the ctty helper, 9 the identity record, 10 opening `cwd` or
 adding the change to it) and its errno in
 the low 32 bits; 3 only with `ctty`, since a spawn without it makes the session with
@@ -148,12 +155,16 @@ structure SpawnFailure where
   before it that failed: `open /dev/null`, `dup2`, `setsid`, `TIOCSCTTY`,
   `pipe`, `chdir` when the working directory `cwd` could not be opened (ENOENT,
   ENOTDIR, EACCES without search permission), `the result pipe` for a record
-  cut short, `record` when the identity
+  cut short, and with EIO for a helper that ended after its greeting without
+  executing the program or saying why (killed, say), or with the errno of the
+  kqueue, watch or write that kept the parent from learning of the exec (the
+  program then not run), `record` when the identity
   record of a `record` spawn could not be obtained, written, synced or closed (the
   program then not run), or `ctty helper` when the helper of a `ctty` or `record`
   spawn could not be started (the errno of its `posix_spawn`, ENOENT when it is
   missing) or did not greet in this library's protocol version
-  (EPROTONOSUPPORT: a helper of another version, or one that died first). `setsid` is said only with `ctty`: without it the session is made
+  (EPROTONOSUPPORT: a helper of another version, or one that died before
+  greeting). `setsid` is said only with `ctty`: without it the session is made
   by `posix_spawn`, whose failure is said as `exec`. -/
   stage : String
   errno : UInt32
@@ -181,7 +192,10 @@ stdin, which must then be a terminal no session controls, becomes its controllin
 terminal (`TIOCSCTTY`), so it gets SIGWINCH when the terminal's size is set, as
 `login_tty` does; such a spawn goes through the helper `cttyHelperName`, found
 next to `IO.appPath`, and fails at `ctty helper` without it. The child's pid once
-the program runs: the exec has succeeded by then. Or why no program runs, the child
+the program runs: the exec has succeeded by then, by the kernel's word for it
+(`posix_spawn`'s return, or through the helper its `NOTE_EXEC`). That is the
+kernel's commitment to the program, not that it got far: one the kernel ends
+while loading it still counts, and ends by a signal. Or why no program runs, the child
 being reaped already. The caller's descriptors stay open and its own: close the
 child's ends after the spawn, whatever its result. The pid is the caller's to reap
 (`waitpid`), once. For that the program must not ignore SIGCHLD (an ignored one
@@ -222,15 +236,17 @@ session, the pid itself with `setsid`; and the boot and start of its
 the line) to `fd` at its offset (the caller gives a file that holds nothing
 there, `SpawnRecord.parse`), `fsync`s it and closes its copy,
 and only then executes the program, which never holds `fd`. When that fails,
-the program does not run and the spawn fails at `record` with the errno. A
-failed exec after it leaves the line of a process that ran nothing. `fd` is the
+the program does not run and the spawn fails at `record` with the errno. The
+line proves that the identity was published, not that the program was executed: a
+failed exec after it, or a helper that dies before its exec, leaves the line of a
+process that ran nothing, and the spawn fails. `fd` is the
 caller's, and stays open in the caller. The line is in the file before any code
 of the program runs, whatever becomes of the caller meanwhile; the `fsync` is no
 promise against a loss of the disk's own cache. An exclusive `flock` the caller
 holds on `fd` (`lockFile`) is held by the child's copy too until the line is
 written: a process that takes that lock on the file once the caller has let go
 of it (closed its descriptor, or died) finds the whole line there when the
-program ran; else nothing, or the start of a line, without its newline, that a
+program ran (and perhaps when none ran); else nothing, or the start of a line, without its newline, that a
 failed or killed write left: only a line that ends in its newline is a record. Throws, starting nothing, when `fd` is 0, 1 or 2, not below 2^31, a
 stream's source or kept.
 

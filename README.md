@@ -91,7 +91,7 @@ runs each binding against the system: a file read by device, inode and offset as
 process, its pipe, a directory and files, the exits of processes watched
 while alive, after their exit and after their reaping, on their own kqueue and a full-screen
 program's, a full-screen program's wait that times out with nothing and one an event ends first, processes' start times, identities across fork, exec, exit and reaping, a session ended by its leader's identity and refused by another's, spawn records read in both formats, exec, kill, audit tokens across a child's exec, exit and reaping, spawns that
-run and spawns whose exec or setup fails, each with its errno, spawns in a working directory given (directly and through the helper) and ones whose directory cannot be entered, and the terminal's full
+run and spawns whose exec or setup fails, each with its errno, spawns in a working directory given (directly and through the helper) and ones whose directory cannot be entered, a helper that ends before its exec or whose caller does, and the terminal's full
 screen entered with and without mouse reports, left, and left on a signal, with mouse reports
 turned off and the pointer shape reset, stopped and continued, and handed to a new build with
 signals arriving on the way, in children on a pty.

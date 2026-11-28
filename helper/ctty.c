@@ -6,26 +6,32 @@
  * Lake builds it as the target `lean-posix-ctty`; the library looks for it next
  * to `IO.appPath`.
  *
- * Protocol version 3, which c/spawn.c speaks too:
+ * Protocol version 4, which c/spawn.c speaks too:
  *
- *     lean-posix-ctty --lean-posix-ctty-v3 FD SETSID CTTY RECORD N PATH... ARG...
+ *     lean-posix-ctty --lean-posix-ctty-v4 FD GO SETSID CTTY RECORD N PATH... ARG...
  *
  * spawned with the child's stdin, stdout and stderr already in place and the
- * child's environment. FD is the write end of the result pipe, inherited; SETSID
- * and CTTY are 1 or 0; RECORD is 0 or an inherited descriptor above 2; then N
- * paths to try in order and the program's arguments. The helper makes FD
- * close-on-exec and writes the greeting `lpctty3\n` to it; then it calls setsid
+ * child's environment. FD is the write end of the result pipe and GO the read
+ * end of the go pipe, both inherited; SETSID and CTTY are 1 or 0; RECORD is 0 or
+ * an inherited descriptor above 2; then N paths to try in order and the
+ * program's arguments. The helper makes FD and GO close-on-exec and writes the
+ * greeting `lpctty4\n` to FD; then it calls setsid
  * (if SETSID is 1) and ioctl(0, TIOCSCTTY) (if CTTY is 1); with RECORD, it
  * writes the line `lpr3 PID SID BOOT ABSTIME\n` (its pid, which the program
  * keeps, and its session, in decimal; the boot session's UUID,
  * `kern.bootsessionuuid`; and its start, `ri_proc_start_abstime` of
  * proc_pid_rusage, in decimal: the identity `Posix.processIdentity` gives, which
  * `Posix.SpawnRecord.parse` reads) to RECORD, fsyncs it and closes it, so the
- * program never holds it; then it execve's each path in turn, as `trySpawn`
- * without ctty tries them. On a failure it writes a record of two native ints,
- * the stage (0 the exec, 3 setsid, 7 TIOCSCTTY, 9 the identity record) and the
- * errno, and exits 127, the program not run; a successful exec closes FD with
- * no record.
+ * program never holds it. The line is proof that it was published, not that the
+ * exec happened. Then it waits until the caller is watching for its exec: a byte
+ * on GO, GO's end, or the caller's exit (so a program whose caller died is still
+ * run); then it execve's each path in turn, as `trySpawn` without ctty tries
+ * them. On a failure it writes a record of two native ints, the stage (0 the
+ * exec, 3 setsid, 6 the wait for GO, 7 TIOCSCTTY, 9 the identity record) and
+ * the errno, and exits 127, the program not run. A successful exec says nothing
+ * here: the caller learns of it from the kernel (a kqueue's NOTE_EXEC, which it
+ * registers before it writes to GO), and takes an exit without one as a program
+ * not run, whether a record is on FD or not.
  * Any other first argument, or a malformed one, is refused with a line on
  * stderr and exit status 127, before any greeting, so the library finds a
  * helper of another version by the greeting's absence. That stderr is the
@@ -38,13 +44,14 @@
 #include <libproc.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/event.h>
 #include <sys/ioctl.h>
 #include <sys/resource.h>
 #include <sys/sysctl.h>
 #include <unistd.h>
 
-#define CTTY_MARKER "--lean-posix-ctty-v3"
-#define CTTY_GREETING "lpctty3\n"
+#define CTTY_MARKER "--lean-posix-ctty-v4"
+#define CTTY_GREETING "lpctty4\n"
 
 extern char **environ;
 
@@ -104,30 +111,73 @@ static int publish(int fd) {
     return e;
 }
 
+/* `kevent` past EINTR. */
+static int kevent_retried(int kq, const struct kevent *c, int nc, struct kevent *r, int nr) {
+    int got;
+    do got = kevent(kq, c, nc, r, nr, NULL);
+    while (got < 0 && errno == EINTR);
+    return got;
+}
+
+/* Waits until the caller says it watches for this process's exec, by a byte on
+   `go` or its end, or until the caller exits, then closes `go`: 0, or the errno.
+   The caller's exit is watched too, since a process another thread of it started
+   may hold the pipe's write end, which then does not end with the caller. A
+   caller that is gone already has left this process to pid 1. */
+static int await_go(int go) {
+    pid_t parent = getppid();
+    int kq = kqueue();
+    if (kq < 0) return errno;
+    struct kevent c, r;
+    int e = 0, gone = parent == 1;
+    EV_SET(&c, (uintptr_t)go, EVFILT_READ, EV_ADD | EV_RECEIPT, 0, 0, NULL);
+    if (kevent_retried(kq, &c, 1, &r, 1) != 1) e = errno != 0 ? errno : EIO;
+    else if (r.data != 0) e = (int)r.data;
+    if (e == 0 && !gone) {
+        EV_SET(&c, (uintptr_t)parent, EVFILT_PROC, EV_ADD | EV_RECEIPT, NOTE_EXIT, 0, NULL);
+        if (kevent_retried(kq, &c, 1, &r, 1) != 1) e = errno != 0 ? errno : EIO;
+        else if (r.data == ESRCH) gone = 1;
+        else if (r.data != 0) e = (int)r.data;
+        /* Gone before the watch, whose pid another may have by now. */
+        else if (getppid() != parent) gone = 1;
+    }
+    /* Either event: the caller wrote or closed, or it exited. */
+    if (e == 0 && !gone && kevent_retried(kq, NULL, 0, &r, 1) != 1) e = errno != 0 ? errno : EIO;
+    close(kq);
+    close(go);
+    return e;
+}
+
 int main(int argc, char **argv) {
-    long fd = argc >= 7 ? number(argv[2]) : -1;
-    long record = argc >= 7 ? number(argv[5]) : -1;
-    long n = argc >= 7 ? number(argv[6]) : -1;
-    if (argc < 7 || strcmp(argv[1], CTTY_MARKER) != 0 || fd < 3 || n < 0 || n > argc - 7 || !flag(argv[3])
-        || !flag(argv[4]) || record < 0 || (record > 0 && record < 3) || record == fd) {
+    long fd = argc >= 8 ? number(argv[2]) : -1;
+    long go = argc >= 8 ? number(argv[3]) : -1;
+    long record = argc >= 8 ? number(argv[6]) : -1;
+    long n = argc >= 8 ? number(argv[7]) : -1;
+    if (argc < 8 || strcmp(argv[1], CTTY_MARKER) != 0 || fd < 3 || go < 3 || go == fd || n < 0 || n > argc - 8
+        || !flag(argv[4]) || !flag(argv[5]) || record < 0 || (record > 0 && record < 3) || record == fd
+        || record == go) {
         static const char msg[] = "lean-posix-ctty: not started by lean-posix with protocol " CTTY_MARKER "\n";
         write_all(2, msg, sizeof msg - 1);
         return 127;
     }
     int w = (int)fd;
-    if (fcntl(w, F_SETFD, FD_CLOEXEC) < 0 || write_all(w, CTTY_GREETING, 8) < 0) return 127;
+    if (fcntl(w, F_SETFD, FD_CLOEXEC) < 0 || fcntl((int)go, F_SETFD, FD_CLOEXEC) < 0
+        || write_all(w, CTTY_GREETING, 8) < 0)
+        return 127;
     int stage = 0, err = 0;
-    if (argv[3][0] == '1' && setsid() < 0) {
+    if (argv[4][0] == '1' && setsid() < 0) {
         stage = 3;
         err = errno;
     }
-    if (stage == 0 && argv[4][0] == '1' && ioctl(0, TIOCSCTTY, 0) < 0) {
+    if (stage == 0 && argv[5][0] == '1' && ioctl(0, TIOCSCTTY, 0) < 0) {
         stage = 7;
         err = errno;
     }
     if (stage == 0 && record > 0 && (err = publish((int)record)) != 0) stage = 9;
+    /* After the record, which a caller's death must not delay. */
+    if (stage == 0 && (err = await_go((int)go)) != 0) stage = 6;
     if (stage == 0) {
-        char **paths = argv + 7, **args = argv + 7 + n;
+        char **paths = argv + 8, **args = argv + 8 + n;
         int seen = 0, stop = 0;
         for (long i = 0; i < n && !stop; i++) {
             execve(paths[i], args, environ);

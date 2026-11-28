@@ -11,6 +11,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/event.h>
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -87,8 +88,8 @@ LEAN_EXPORT lean_obj_res lean_posix_write_all(uint32_t fd, b_lean_obj_arg bytes)
 }
 
 /* The stages of a failed spawn, as `SpawnFailure.ofStage` decodes them. The
-   ctty helper (helper/ctty.c) reports 0, 3, 7 and 9 (the identity record)
-   with the same numbers. */
+   ctty helper (helper/ctty.c) reports 0, 3, 6 (its wait to go on), 7 and 9
+   (the identity record) with the same numbers. */
 enum {
     STAGE_EXEC = 0,
     STAGE_DEVNULL = 1,
@@ -111,13 +112,13 @@ static int add_fchdir(posix_spawn_file_actions_t *fa, int fd) {
 #endif
 }
 
-/* The ctty helper's protocol, version 3, which helper/ctty.c speaks too: its
+/* The ctty helper's protocol, version 4, which helper/ctty.c speaks too: its
    first argument is the marker, and the first 8 bytes it writes to the result
    pipe are the greeting. A helper of another version refuses the marker and
    writes no greeting. `lake test` spawns through the helper, so a mismatch
    between the two copies fails it. */
-#define CTTY_MARKER "--lean-posix-ctty-v3"
-#define CTTY_GREETING "lpctty3\n"
+#define CTTY_MARKER "--lean-posix-ctty-v4"
+#define CTTY_GREETING "lpctty4\n"
 
 static uint64_t failed(int stage, int err) {
     return (1ULL << 63) | ((uint64_t)(stage & 0xff) << 32) | (uint32_t)err;
@@ -132,6 +133,27 @@ static int above2(int fd) {
     close(fd);
     errno = e;
     return d;
+}
+
+/* A pipe in `p`, both ends close-on-exec and above 2: so that no stream of a
+   child's overwrites the end it inherits, and so that a 0, 1 or 2 the parent has
+   closed, whose number either end may have taken, stays closed in the child. 0,
+   or -1 with errno and no end left open. */
+static int pipe_above2(int p[2]) {
+    if (pipe_cloexec(p) != 0) return -1;
+    p[0] = above2(p[0]);
+    if (p[0] >= 0) {
+        p[1] = above2(p[1]);
+        if (p[1] >= 0) return 0;
+        int e = errno;
+        close(p[0]);
+        errno = e;
+        return -1;
+    }
+    int e = errno;
+    close(p[1]);
+    errno = e;
+    return -1;
 }
 
 /* Reads up to `n` bytes into `buf`, past EINTR and short reads, until the
@@ -159,57 +181,114 @@ static void kill_and_reap(pid_t pid) {
     while (waitpid(pid, &s, 0) < 0 && errno == EINTR) {}
 }
 
+/* Watches the exec and the exit of the child `pid` on `kq`: 0, ESRCH when it
+   has exited already, or the errno. */
+static int watch_exec(int kq, pid_t pid) {
+    struct kevent c, r;
+    int got;
+    EV_SET(&c, (uintptr_t)pid, EVFILT_PROC, EV_ADD | EV_RECEIPT, NOTE_EXEC | NOTE_EXIT, 0, NULL);
+    do got = kevent(kq, &c, 1, &r, 1, NULL);
+    while (got < 0 && errno == EINTR);
+    if (got < 0) return errno;
+    if (got != 1 || !(r.flags & EV_ERROR)) return EIO;
+    return (int)r.data;
+}
+
+/* What became of the helper `pid`, which has greeted on `result` and waits for a
+   byte on `go`: the pid once the kernel says it executed the program, or the
+   failure, the helper then killed and reaped. The kernel's word alone says the
+   exec happened (NOTE_EXEC, which XNU posts before the program runs, and so
+   before its exit): the end of the result pipe says only that its write end was
+   closed, by an exec or by a death. The watch is made before the helper is let
+   go on, so no exec goes unseen. `go`'s read end is still open here, so the
+   write raises no SIGPIPE. */
+static uint64_t await_exec(pid_t pid, int result, int go) {
+    int kq = kqueue();
+    if (kq < 0) {
+        int e = errno;
+        kill_and_reap(pid);
+        return failed(STAGE_RESULT, e);
+    }
+    int e = watch_exec(kq, pid), exec = 0;
+    if (e == 0) {
+        ssize_t w;
+        do w = write(go, "", 1);
+        while (w < 0 && errno == EINTR);
+        if (w != 1) e = w < 0 ? errno : EIO;
+    }
+    if (e == 0) {
+        struct kevent r;
+        int got;
+        do got = kevent(kq, NULL, 0, &r, 1, NULL);
+        while (got < 0 && errno == EINTR);
+        if (got != 1) e = got < 0 ? errno : EIO;
+        else exec = (r.fflags & NOTE_EXEC) != 0;
+    }
+    close(kq);
+    if (exec) return (uint64_t)(uint32_t)pid;
+    /* The helper is gone (an exit without an exec, or before the watch), or the
+       watch failed and it is ended here: either way it ran no program, since it
+       waits for `go`, which the caller closes only after this. */
+    kill_and_reap(pid);
+    if (e != 0 && e != ESRCH) return failed(STAGE_RESULT, e);
+    /* What the helper said before it ended, if anything: read without waiting,
+       as a process another thread started may hold the write end. */
+    int rec[2], rerr = 0;
+    size_t got = 0;
+    int fl = fcntl(result, F_GETFL);
+    if (fl < 0 || fcntl(result, F_SETFL, fl | O_NONBLOCK) < 0) rerr = errno;
+    else got = read_upto(result, rec, sizeof rec, &rerr);
+    if (got == sizeof rec) return failed(rec[0], rec[1]);
+    return failed(STAGE_RESULT, rerr && rerr != EAGAIN ? rerr : EIO);
+}
+
 /* The spawn through the helper: the helper at `helper`, given the child's
    descriptors and environment, does setsid and TIOCSCTTY when asked, writes
-   the identity record to `record` when it is not 0, and the execve along `c`;
-   what it reports on the result pipe `p` decides. */
+   the identity record to `record` when it is not 0, and the execve along `c`
+   once `g` lets it; its report on the result pipe `p` and the kernel's word on
+   its exec decide. Closes both pipes. */
 static uint64_t spawn_ctty(const char *helper, posix_spawn_file_actions_t *fa, posix_spawnattr_t *at, int p[2],
-                           char **c, size_t nc, char **argv, size_t na, char **env, int setsid_, int ctty,
-                           int record) {
-    char wfd[16], rfd[16], count[24];
+                           int g[2], char **c, size_t nc, char **argv, size_t na, char **env, int setsid_,
+                           int ctty, int record) {
+    char wfd[16], gfd[16], rfd[16], count[24];
     snprintf(wfd, sizeof wfd, "%d", p[1]);
+    snprintf(gfd, sizeof gfd, "%d", g[0]);
     snprintf(rfd, sizeof rfd, "%d", record);
     snprintf(count, sizeof count, "%zu", nc);
-    char **v = malloc((7 + nc + na + 1) * sizeof(char *));
+    char **v = malloc((8 + nc + na + 1) * sizeof(char *));
     if (!v) lean_internal_panic_out_of_memory();
     v[0] = (char *)helper;
     v[1] = CTTY_MARKER;
     v[2] = wfd;
-    v[3] = setsid_ ? "1" : "0";
-    v[4] = ctty ? "1" : "0";
-    v[5] = rfd;
-    v[6] = count;
-    for (size_t i = 0; i < nc; i++) v[7 + i] = c[i];
-    for (size_t i = 0; i < na; i++) v[7 + nc + i] = argv[i];
-    v[7 + nc + na] = NULL;
+    v[3] = gfd;
+    v[4] = setsid_ ? "1" : "0";
+    v[5] = ctty ? "1" : "0";
+    v[6] = rfd;
+    v[7] = count;
+    for (size_t i = 0; i < nc; i++) v[8 + i] = c[i];
+    for (size_t i = 0; i < na; i++) v[8 + nc + i] = argv[i];
+    v[8 + nc + na] = NULL;
     pid_t pid = 0;
     int r = posix_spawn(&pid, helper, fa, at, v, env);
     free(v);
     close(p[1]);
-    if (r != 0) {
-        close(p[0]);
-        return failed(STAGE_HELPER, r);
-    }
-    char hello[8];
-    int rerr;
-    size_t got = read_upto(p[0], hello, sizeof hello, &rerr);
     uint64_t res;
-    if (rerr) {
-        kill_and_reap(pid);
-        res = failed(STAGE_RESULT, rerr);
-    } else if (got != 8 || memcmp(hello, CTTY_GREETING, 8) != 0) {
-        kill_and_reap(pid);
-        res = failed(STAGE_HELPER, EPROTONOSUPPORT);
-    } else {
-        int rec[2];
-        got = read_upto(p[0], rec, sizeof rec, &rerr);
-        if (got == 0 && !rerr) res = (uint64_t)(uint32_t)pid;
-        else {
+    if (r != 0) res = failed(STAGE_HELPER, r);
+    else {
+        char hello[8];
+        int rerr;
+        size_t got = read_upto(p[0], hello, sizeof hello, &rerr);
+        if (rerr) {
             kill_and_reap(pid);
-            res = got == 8 ? failed(rec[0], rec[1]) : failed(STAGE_RESULT, rerr ? rerr : EIO);
-        }
+            res = failed(STAGE_RESULT, rerr);
+        } else if (got != 8 || memcmp(hello, CTTY_GREETING, 8) != 0) {
+            kill_and_reap(pid);
+            res = failed(STAGE_HELPER, EPROTONOSUPPORT);
+        } else res = await_exec(pid, p[0], g[1]);
     }
     close(p[0]);
+    close(g[0]);
+    close(g[1]);
     return res;
 }
 
@@ -258,7 +337,7 @@ LEAN_EXPORT lean_obj_res lean_posix_spawn(b_lean_obj_arg paths, b_lean_obj_arg a
 
     int fds[3] = {(int)in, (int)out, (int)err};
     size_t nk = only ? lean_array_size(keep) : 0;
-    int nul = -1, dir = -1, p[2] = {-1, -1}, faInit = 0;
+    int nul = -1, dir = -1, p[2] = {-1, -1}, g[2] = {-1, -1}, faInit = 0;
     posix_spawn_file_actions_t fa;
     uint64_t res = 0;
     /* A source or a kept descriptor that is not open is refused before
@@ -284,22 +363,11 @@ LEAN_EXPORT lean_obj_res lean_posix_spawn(b_lean_obj_arg paths, b_lean_obj_arg a
         if (nul < 0) res = failed(STAGE_DEVNULL, errno);
     }
     if (!res && helped) {
-        if (pipe_cloexec(p) != 0) res = failed(STAGE_PIPE, errno);
-        else {
-            /* Both above 2: so that no stream of the child's overwrites the
-               write end, and so that a 0, 1 or 2 the parent has closed, whose
-               number either end may have taken, stays closed in the child. */
-            p[0] = above2(p[0]);
-            if (p[0] < 0) {
-                res = failed(STAGE_PIPE, errno);
-                close(p[1]);
-            } else {
-                p[1] = above2(p[1]);
-                if (p[1] < 0) {
-                    res = failed(STAGE_PIPE, errno);
-                    close(p[0]);
-                }
-            }
+        if (pipe_above2(p) != 0) res = failed(STAGE_PIPE, errno);
+        else if (pipe_above2(g) != 0) {
+            res = failed(STAGE_PIPE, errno);
+            close(p[0]);
+            close(p[1]);
         }
     }
     if (!res) {
@@ -320,8 +388,10 @@ LEAN_EXPORT lean_obj_res lean_posix_spawn(b_lean_obj_arg paths, b_lean_obj_arg a
             if (r != 0) res = failed(STAGE_DUP2, r);
         }
         if (!res && helped) {
-            /* The helper's end of the result pipe, which it makes close-on-exec again. */
+            /* The helper's ends of the result and go pipes, which it makes
+               close-on-exec again. */
             r = posix_spawn_file_actions_addinherit_np(&fa, p[1]);
+            if (r == 0) r = posix_spawn_file_actions_addinherit_np(&fa, g[0]);
             if (r != 0) res = failed(STAGE_DUP2, r);
         }
         if (!res && record != 0) {
@@ -351,6 +421,8 @@ LEAN_EXPORT lean_obj_res lean_posix_spawn(b_lean_obj_arg paths, b_lean_obj_arg a
         if (res && helped) {
             close(p[0]);
             close(p[1]);
+            close(g[0]);
+            close(g[1]);
         }
     }
     posix_spawnattr_t at;
@@ -366,11 +438,14 @@ LEAN_EXPORT lean_obj_res lean_posix_spawn(b_lean_obj_arg paths, b_lean_obj_arg a
             if (helped) {
                 close(p[0]);
                 close(p[1]);
+                close(g[0]);
+                close(g[1]);
             }
         }
     }
     if (!res && helped) {
-        res = spawn_ctty(lean_string_cstr(helper), &fa, &at, p, c, nc, v, na, e, setsid_ && ctty, ctty, (int)record);
+        res = spawn_ctty(lean_string_cstr(helper), &fa, &at, p, g, c, nc, v, na, e, setsid_ && ctty, ctty,
+                         (int)record);
     } else if (!res) {
         int r;
         /* Each path in turn, as execvp tries them: one the kernel finds no file

@@ -134,12 +134,54 @@ static int all_pids(pid_t **out) {
     return -1;
 }
 
-/* The live processes of session `sid` but the caller and the `nskip` pids of
-   `skip`, each once (`kill_round` waits for one exit per entry, and a pid has
+/* When the process that holds `pid` started (`kinfo_proc`'s `p_starttime`, in
+   microseconds), in `*start`: 1; 0 when no process holds the pid; or -1 with
+   errno. Read by sysctl, which says it of any process, another user's and one
+   running a setuid program too; an exec keeps it. */
+static int start_of(pid_t pid, uint64_t *start) {
+    int name[4] = {CTL_KERN, KERN_PROC, KERN_PROC_PID, pid};
+    struct kinfo_proc info;
+    size_t n = sizeof info;
+    if (sysctl(name, 4, &info, &n, NULL, 0) != 0) return errno == ESRCH ? 0 : -1;
+    if (n == 0) return 0;
+    if (n != sizeof info) {
+        errno = EIO;
+        return -1;
+    }
+    *start = (uint64_t)info.kp_proc.p_starttime.tv_sec * 1000000ull + (uint64_t)info.kp_proc.p_starttime.tv_usec;
+    return 1;
+}
+
+/* A member a signal was refused for: its pid, when it started, which tells it
+   from a later process that takes the pid, and the errno. */
+struct refusal {
+    pid_t pid;
+    uint64_t start;
+    int err;
+};
+
+/* Whether `pid` is one of the `n` refused of `ref`, or no process any more: 1;
+   0 when it is to be listed; or -1 with errno. */
+static int skipped_pid(pid_t pid, const struct refusal *ref, size_t n) {
+    uint64_t start = 0;
+    int read = 0;
+    for (size_t i = 0; i < n; i++) {
+        if (ref[i].pid != pid) continue;
+        if (!read) {
+            read = start_of(pid, &start);
+            if (read <= 0) return read < 0 ? -1 : 1;
+        }
+        if (ref[i].start == start) return 1;
+    }
+    return 0;
+}
+
+/* The live processes of session `sid` but the caller and the `nskip` refused
+   processes of `skip`, each once (`kill_round` waits for one exit per entry, and a pid has
    one watch), in `*out` (malloc'd): their number, or -1 with errno. getsid fails
    with ESRCH for a process that has exited (a zombie included), which is no
    member; any other failure of it fails the whole listing. */
-static int members(pid_t sid, const pid_t *skip, size_t nskip, pid_t **out) {
+static int members(pid_t sid, const struct refusal *skip, size_t nskip, pid_t **out) {
     pid_t *all;
     int n = all_pids(&all);
     if (n < 0) return -1;
@@ -149,18 +191,19 @@ static int members(pid_t sid, const pid_t *skip, size_t nskip, pid_t **out) {
         pid_t p = all[i];
         if (p <= 0 || p == self) continue;
         int skipped = 0;
-        for (size_t j = 0; j < nskip && !skipped; j++) skipped = skip[j] == p;
         for (int j = 0; j < k && !skipped; j++) skipped = all[j] == p;
         if (skipped) continue;
         pid_t s = getsid(p);
         if (s < 0 && errno == ESRCH) continue;
-        if (s < 0) {
+        if (s >= 0 && s != sid) continue;
+        if (s >= 0) skipped = skipped_pid(p, skip, nskip);
+        if (s < 0 || skipped < 0) {
             int e = errno;
             free(all);
             errno = e;
             return -1;
         }
-        if (s == sid) all[k++] = p;
+        if (!skipped) all[k++] = p;
     }
     *out = all;
     return k;
@@ -299,7 +342,9 @@ static void unwatch(int kq, pid_t pid) {
 }
 
 /* One round of `killSession` over the members `m`, each pid in it once: each
-   one's exit is watched on a new kqueue, then its audit token is taken, then its
+   one's exit is watched on a new kqueue, then when it started is read (for a
+   refusal to name the process, not the pid; read before the token, so a pid that
+   passes on in between is tried again), then its audit token is taken, then its
    session is read again, then SIGKILL is sent by that token, never by pid. The
    token is taken before the check, so when the check passes it is the checked
    process's or a dead one's (`AuditToken`): the signal reaches a member or
@@ -314,11 +359,11 @@ static void unwatch(int kq, pid_t pid) {
    member is left for the next listing, its exit not waited for, when its token's
    lookup says ESRCH or EAGAIN, or the signal says ESRCH: it exited, or it execs
    or exec'd and lives on. Any other errno of the lookup (for a member still in
-   the session) or of the signal adds the pid and the errno to `refused`, a
-   signal's EPERM only when the same token gets it twice. The
-   number of processes the signal was sent to, or -1 with errno when the kqueue
-   or a watch fails otherwise; no member whose watch failed is signalled. */
-static int kill_round(pid_t sid, const pid_t *m, int n, pid_t *refused, int *errs, size_t *nref) {
+   the session) or of the signal adds the member to `refused`, a signal's EPERM
+   only when the same token gets it twice. The number of processes the signal was
+   sent to, or -1 with errno when the kqueue, a watch or the read of a start
+   fails otherwise; no member whose watch or read failed is signalled. */
+static int kill_round(pid_t sid, const pid_t *m, int n, struct refusal *refused, size_t *nref) {
     int kq = kqueue();
     if (kq < 0) return -1;
     /* 1 for each member whose exit the round still waits for. */
@@ -336,6 +381,16 @@ static int kill_round(pid_t sid, const pid_t *m, int n, pid_t *refused, int *err
         else if (r.data == ESRCH) continue;
         else if (r.data != 0) failed = (int)r.data;
         if (failed) break;
+        uint64_t start = 0;
+        int there = start_of(m[i], &start);
+        if (there < 0) {
+            failed = errno;
+            break;
+        }
+        if (there == 0) {
+            unwatch(kq, m[i]);
+            continue;
+        }
         audit_token_t t;
         int e = pid_token(m[i], &t);
         if (getsid(m[i]) != sid) {
@@ -360,8 +415,7 @@ static int kill_round(pid_t sid, const pid_t *m, int n, pid_t *refused, int *err
             continue;
         }
         if (e != ESRCH && !again) {
-            refused[*nref] = m[i];
-            errs[(*nref)++] = e;
+            refused[(*nref)++] = (struct refusal){m[i], start, e};
         }
         unwatch(kq, m[i]);
     }
@@ -399,9 +453,8 @@ LEAN_EXPORT lean_obj_res lean_posix_kill_session_raw(uint32_t sid, uint32_t roun
     if (forbidden_session(sid)) return lean_io_result_mk_ok(except_error(EINVAL));
     if (&proc_signal_with_audittoken == NULL) return lean_io_result_mk_ok(except_error(ENOSYS));
     size_t cap = 64, nref = 0;
-    pid_t *refused = malloc(cap * sizeof(pid_t));
-    int *errs = malloc(cap * sizeof(int));
-    if (!refused || !errs) lean_internal_panic_out_of_memory();
+    struct refusal *refused = malloc(cap * sizeof *refused);
+    if (!refused) lean_internal_panic_out_of_memory();
     uint32_t killed = 0;
     pid_t *m = NULL;
     int n = 0, failed = 0;
@@ -414,11 +467,10 @@ LEAN_EXPORT lean_obj_res lean_posix_kill_session_raw(uint32_t sid, uint32_t roun
         if (n == 0 || round == rounds) break;
         if (nref + (size_t)n > cap) {
             while (nref + (size_t)n > cap) cap *= 2;
-            refused = realloc(refused, cap * sizeof(pid_t));
-            errs = realloc(errs, cap * sizeof(int));
-            if (!refused || !errs) lean_internal_panic_out_of_memory();
+            refused = realloc(refused, cap * sizeof *refused);
+            if (!refused) lean_internal_panic_out_of_memory();
         }
-        int k = kill_round((pid_t)sid, m, n, refused, errs, &nref);
+        int k = kill_round((pid_t)sid, m, n, refused, &nref);
         free(m);
         m = NULL;
         if (k < 0) {
@@ -432,7 +484,8 @@ LEAN_EXPORT lean_obj_res lean_posix_kill_session_raw(uint32_t sid, uint32_t roun
     else {
         lean_object *ref = lean_alloc_array(nref, nref);
         for (size_t i = 0; i < nref; i++)
-            lean_array_set_core(ref, i, lean_box_uint64((uint64_t)(uint32_t)refused[i] | ((uint64_t)(uint32_t)errs[i] << 32)));
+            lean_array_set_core(ref, i, lean_box_uint64((uint64_t)(uint32_t)refused[i].pid |
+                                                         ((uint64_t)(uint32_t)refused[i].err << 32)));
         lean_object *t = lean_alloc_ctor(0, 2, 0);
         lean_ctor_set(t, 0, ref);
         lean_ctor_set(t, 1, pid_array(m, (size_t)n));
@@ -443,6 +496,5 @@ LEAN_EXPORT lean_obj_res lean_posix_kill_session_raw(uint32_t sid, uint32_t roun
     }
     free(m);
     free(refused);
-    free(errs);
     return lean_io_result_mk_ok(res);
 }
