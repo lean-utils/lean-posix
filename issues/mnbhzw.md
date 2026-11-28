@@ -1,7 +1,6 @@
 lean-posix: trySpawn leaves the child the parent's ignored signals and mask, unlike Lean's spawn
 
-Question: should `trySpawn` start its child with every signal at its default and none blocked?
-Options: reset only SIGPIPE and SIGTSTP to their defaults in the child | reset all and empty the mask | add an opt-in parameter, default unchanged | keep as is, documented
+Decided by user 2026-11-28 (round 20261129-003440-edfc): reset only SIGPIPE and SIGTSTP to their defaults in the child. Not chosen: reset all and empty the mask | add an opt-in parameter, default unchanged | keep as is, documented.
 
 Found in item hilref. `c/spawn.c` (`lean_posix_spawn`) sets only `POSIX_SPAWN_SETSID` and `POSIX_SPAWN_CLOEXEC_DEFAULT`: no `SETSIGDEF`, no `SETSIGMASK`, and `helper/ctty.c` changes no signal state. So a signal the parent ignores (SIGPIPE in every Lean program, SIGTSTP after `termCtl .installHandlers`) stays ignored in the child, and the child blocks what the calling thread blocks. Probed on nightly-2026-11-19, macOS 27.2: `/bin/sh -c 'kill -PIPE $$; echo survived'` prints `survived` under `Posix.spawn` and ends by SIGPIPE (exit 141) under `IO.Process.spawn`. Today the only way to give a child the default is to change this process's own dispositions before the spawn (`defaultPipe`, `defaultSignals`), which is process-wide and undoes `installHandlers`.
 

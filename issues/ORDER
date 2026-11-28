@@ -16,6 +16,7 @@ urs4gu lean-posix: test that the spawn's /dev/null and result pipe write end sta
 atkubz lean-posix: test the record barrier with the helper held before it publishes
 n77rdd lean-posix: test the exec acknowledgement's failed wait, refused watch of an exited helper and the helper's own watch report
 alityj lean-posix: record the owner's accepted limits in DECISIONS.md and state each one where its caller reads it
+mnbhzw lean-posix: trySpawn leaves the child the parent's ignored signals and mask, unlike Lean's spawn
 
 ## Proposed
 
@@ -27,5 +28,4 @@ ke4lq5 lean-posix: publishing main must count rr2's nextEvent callers among the 
 
 ## Needs a decision
 
-mnbhzw lean-posix: trySpawn leaves the child the parent's ignored signals and mask, unlike Lean's spawn
 ybs2ri lean-posix: killSession leaves running a member whose audit token macOS refuses, such as a setuid program a kill by pid ended
