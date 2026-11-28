@@ -1,11 +1,14 @@
 lean-posix: the theoretical limits the audit found: state them, fix them or leave them
 
-Question: What should happen to the theoretical limits the audit of 2026-11-28 found, each of which only the owner can accept?
-Options: fix those that have a fix and state the rest in doc comments | state all in doc comments | leave them as they are
+Question: Which treatment of the five limits should become work (audited in round 20261128-172831-5a28)?
+Options: fix identity, environment, the drain loop and the leader check for sessions, state the rest | fix identity and environment only, state the rest | state all in doc comments | leave them as they are
 
-Rounds 20261128-162911-2f59 and 20261128-165203-476c (sol, fable). None was reproduced.
-- With SIGCHLD ignored, children are reaped by the kernel, so `kill_and_reap` and callers can signal a reused pid.
-- `processStart` as an identity assumes the clock is not set back.
-- `killSession` and `sessionMembers` do not say that a dead session's id can be taken again.
-- A `setenv` in another thread (`termCtl .handOver`) during a spawn can invalidate the environment strings the spawn borrows.
-- `drainNow` can block when another reader empties the pipe after FIONREAD.
+Rounds 20261128-162911-2f59, 20261128-165203-476c and 20261128-172831-5a28 (sol, fable). None of the limits was reproduced as a failure.
+Prior art read (Rust std 1.98.1, Zig 0.17.1, Odin core:os): Rust locks the environment around spawn, caches a wait status before a kill and drains non-blocking; Zig passes the environment explicitly; Odin identifies a Darwin process by its monotonic start time.
+Probed on macOS 27.2 (scratch C programs): `proc_pid_rusage`'s `ri_proc_start_abstime` lies between `mach_absolute_time` before and after a fork, is unchanged across exec and for a zombie, gives ESRCH after the reap and EPERM for pid 1 (`PROC_PIDTBSDINFO` fails for pid 1 too). SIGCHLD ignored or SA_NOCLDWAIT set in the process gives `waitpid` ECHILD; SIG_IGN inherited across exec did not (the child was waitable). The public SDK headers declare no `environ_lock_np`.
+
+1. Identity by wall clock. Fix: a new identity (boot UUID, pid, start abstime) compared for equality only, defined for a zombie, so no liveness test; keep `processStart`. The helper's record changes, so its protocol version and rr2's reader change under one pin; never fall back silently to the old timestamp. Do it before u7ijrz's binding and 4cxhy4.
+2. Environment writes while a spawn reads it. `lean_posix_spawn` counts `environ` and indexes it again; `trySpawn` reads PATH outside the lock; item 3pbobp adds writes (the failed-exec `unsetenv`) and an `exec_lock` that the terminal ops do not take. Fix, as its own item after 3pbobp: the wire stays in a static, `execResume` passes it in an `execve` environment of its own, the successor's constructor copies and always unsets it. Foreign `setenv` (Lean's `osSetenv`) stays and is stated.
+3. SIGCHLD ignored. State: the program must not ignore it or set SA_NOCLDWAIT, and nothing else may reap its children. Possible: `trySpawn` refuses then (a behaviour change), or the helper's complete failure reports reap without a kill.
+4. Recycled session id. Possible partial fix, with limit 1: `killSession` takes the leader's identity and refuses when another process holds pid = sid (that a live session's id is not reallocated is from memory); a new session between rounds and the window after the check stay and are stated.
+5. `drainNow`. Its read loop turns a partial steal by a second reader into a block: one read (past EINTR) removes that; a total steal still blocks a blocking descriptor, which is stated (`watchSession`'s descriptors are non-blocking). Never change the shared flags inside it. `Posix.read` returns empty for EAGAIN, which a caller can take for the end: check against fqhwlg.
