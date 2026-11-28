@@ -41,5 +41,3 @@ tt3qat lean-posix: lake test has no deadline, so a broken binding hangs it inste
 mnbhzw lean-posix: trySpawn leaves the child the parent's ignored signals and mask, unlike Lean's spawn
 
 ## Needs a decision
-
-prrsic rr2: move the lean-posix pin to the process identity: read the lpr3 record and call killSession with the leader's identity
