@@ -11,6 +11,7 @@ jkzky7 lean-posix: `leave` drops the terminal as found when restoring it fails
 gcygzj lean-posix: reenter can end the process for a signal sent while installHandlers left it ignored
 htczpn lean-posix: killSession's exit watch can hold another process than the one signalled when a pid passes between the watch and the token
 dl6pfd lean-posix: signalAuditToken can say EPERM for a signal that meets an exec, which its doc and AuditToken's retry recipe do not allow for
+dszbfy lean-posix: `enter` and `reenter` report success when writing the screen fails
 
 ## Proposed
 
@@ -34,7 +35,6 @@ hrvtk6 lean-posix: killSession may report an execing member as refused and leave
 gujez3 lean-posix: killSession spends rounds without waiting on a member that gives no token or whose token is dead, and can report it left
 ybs2ri lean-posix: killSession leaves running a member whose audit token macOS refuses, such as a setuid program a kill by pid ended
 h7zhbo lean-posix: a background enter gives 1 after `fg` instead of entering
-dszbfy lean-posix: `enter` and `reenter` report success when writing the screen fails
 swib6l lean-posix: installHandlers leaves the terminal unrestored when abort or a fault meets an ignored signal
 4huuwf lean-posix: a signal set to ignored on another thread during installHandlers can get the handler
 urs4gu lean-posix: test that the spawn's /dev/null and result pipe write end stay above 2
