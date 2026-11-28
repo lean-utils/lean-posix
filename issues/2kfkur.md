@@ -1,5 +1,8 @@
 lean-posix: note for 53zc6j: trySpawn's fork kills children before exec in a multithreaded Lean process (tuvst2 result)
 
+Question: Drop this item, its note was for the finished item 53zc6j; the spawnstress re-run it asks for moved into hilref?
+Options: drop it | keep it
+
 A note to add to 53zc6j, from the diagnostic tuvst2 (commit "Diagnose trySpawn's fork while other threads are inside libSystem (tuvst2)").
 
 What was run: `lake exe spawnstress ROUNDS SPAWNS THREADS [KIND,...]` (`Diag/SpawnStress.lean`, a labelled diagnostic stress run, not in `lake test`). Each round is a fresh worker process whose dedicated Lean threads call into libSystem from the start (libnotify `notify_register_check`/`notify_post`/`notify_check`/`notify_cancel`, `getaddrinfo("localhost")`, `getpwuid_r`, libdispatch group of 8 blocks), while its main thread starts children one at a time with today's `Posix.trySpawn`, each `/bin/echo ack` with the ack read back from a pipe, then reaped with `waitOutcome`. macOS 27.2 (26B123), arm64, Lean nightly-2026-10-25, 2026-11-09.
