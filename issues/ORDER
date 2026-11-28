@@ -21,7 +21,6 @@ alityj lean-posix: record the owner's accepted limits in DECISIONS.md and state 
 
 ## Proposed
 
-gow7ql lean-posix: an audit token kept for 2^32 forks and execs can match a later process
 hrvtk6 lean-posix: killSession may report an execing member as refused and leave it running, after two EPERM in a row
 gujez3 lean-posix: killSession spends rounds without waiting on a member that gives no token or whose token is dead, and can report it left
 ybs2ri lean-posix: killSession leaves running a member whose audit token macOS refuses, such as a setuid program a kill by pid ended
