@@ -51,18 +51,23 @@
  * second later, as of another process that took it. With
  * LEAN_POSIX_TEST_DIE_AT_EXEC set (given to the ctty helper by the spawn's
  * environment), the first `execve` does not happen: "kill" ends the process with
- * SIGKILL, "exit" with status 0. LEAN_POSIX_TEST_REFUSE_WATCH set to "exec"
- * refuses a watch of a process's exec, as the parent's of a spawn through the
- * helper. With LEAN_POSIX_TEST_DIE_BEFORE_GO set (`tests spawn-orphan`), a watch
- * of a process's exec is made, then a child is forked that keeps every
- * descriptor, its pid said on stdout as "holder PID", and this process ends
- * itself with SIGKILL: a caller that died before it let the helper go on, with
- * the go pipe's write end held elsewhere.
+ * SIGKILL, "exit" with status 0. In the caller of a spawn through the helper
+ * (`tests spawn-record`), LEAN_POSIX_TEST_REFUSE_WATCH set to "exec" refuses its
+ * watch of the helper's exec, and set to "caller" the helper's watch of it; with
+ * LEAN_POSIX_TEST_EXIT_BEFORE_WAIT set, the caller's wait for the exec begins
+ * only once the child has exited. LEAN_POSIX_TEST_LOSE_CALLER (`tests
+ * spawn-orphan`), "exit" or "exec": before the caller's `posix_spawn` of the
+ * helper, a child is forked that keeps every descriptor, the go pipe's among
+ * them, its pid said on stdout as "holder PID"; the caller, once it watches for
+ * the exec, goes no further, so it never lets the helper go on; and the helper,
+ * as it begins to wait, ends the caller with SIGKILL ("exit"), or has it execute
+ * `/bin/cat` ("exec"), by SIGUSR2, which this library blocks as it is loaded.
  */
 #include <errno.h>
 #include <fcntl.h>
 #include <libproc.h>
 #include <mach/mach.h>
+#include <pthread.h>
 #include <sched.h>
 #include <signal.h>
 #include <spawn.h>
@@ -217,27 +222,70 @@ static int faulted_signal(audit_token_t *t, int sig) {
     return r;
 }
 
-static int watched_kevent(int kq, const struct kevent *changes, int nchanges, struct kevent *events, int nevents,
-    const struct timespec *timeout) {
-    if (getenv("LEAN_POSIX_TEST_KILL_PID") && !sent && nchanges == 0 && nevents == 64 && !timeout) _exit(5);
-    const char *w = getenv("LEAN_POSIX_TEST_REFUSE_WATCH");
-    if (w && nchanges == 1 && (changes->flags & EV_ADD) &&
-        ((strcmp(w, "read") == 0 && changes->filter == EVFILT_READ && changes->ident == 200) ||
-         (strcmp(w, "vnode") == 0 && changes->filter == EVFILT_VNODE && changes->ident == 201) ||
-         (strcmp(w, "proc") == 0 && changes->filter == EVFILT_PROC) ||
-         (strcmp(w, "exec") == 0 && changes->filter == EVFILT_PROC && (changes->fflags & NOTE_EXEC)) ||
-         (strcmp(w, "winch") == 0 && changes->filter == EVFILT_SIGNAL && changes->ident == SIGWINCH))) {
-        errno = ENOMEM;
-        return -1;
-    }
-    int r = kevent(kq, changes, nchanges, events, nevents, timeout);
-    if (getenv("LEAN_POSIX_TEST_DIE_BEFORE_GO") && nchanges == 1 && changes->filter == EVFILT_PROC &&
-        (changes->fflags & NOTE_EXEC)) {
+/* Whether this process is the ctty helper. */
+static int in_helper(void) { return strcmp(getprogname(), "lean-posix-ctty") == 0; }
+
+__attribute__((constructor)) static void block_for_lost_caller(void) {
+    const char *s = getenv("LEAN_POSIX_TEST_LOSE_CALLER");
+    if (!s || strcmp(s, "exec") != 0) return;
+    sigset_t set;
+    sigemptyset(&set);
+    sigaddset(&set, SIGUSR2);
+    pthread_sigmask(SIG_BLOCK, &set, NULL);
+}
+
+static int held_posix_spawn(pid_t *pid, const char *path, const posix_spawn_file_actions_t *fa,
+    const posix_spawnattr_t *at, char *const argv[], char *const env[]) {
+    if (getenv("LEAN_POSIX_TEST_LOSE_CALLER") && !in_helper()) {
         pid_t holder = fork();
         if (holder == 0)
             for (;;) pause();
         dprintf(STDOUT_FILENO, "holder %d\n", (int)holder);
-        kill(getpid(), SIGKILL);
+    }
+    return posix_spawn(pid, path, fa, at, argv, env);
+}
+
+static int watched_kevent(int kq, const struct kevent *changes, int nchanges, struct kevent *events, int nevents,
+    const struct timespec *timeout) {
+    if (getenv("LEAN_POSIX_TEST_KILL_PID") && !sent && nchanges == 0 && nevents == 64 && !timeout) _exit(5);
+    const char *w = getenv("LEAN_POSIX_TEST_REFUSE_WATCH");
+    /* The caller's watch of the helper's exec, kept for its wait. */
+    static int exec_kq = -1;
+    static pid_t exec_pid = 0;
+    int exec_watch = !in_helper() && nchanges == 1 && changes->filter == EVFILT_PROC && (changes->fflags & NOTE_EXEC);
+    if (w && nchanges == 1 && (changes->flags & EV_ADD) &&
+        ((strcmp(w, "read") == 0 && changes->filter == EVFILT_READ && changes->ident == 200) ||
+         (strcmp(w, "vnode") == 0 && changes->filter == EVFILT_VNODE && changes->ident == 201) ||
+         (strcmp(w, "proc") == 0 && changes->filter == EVFILT_PROC) ||
+         (strcmp(w, "exec") == 0 && exec_watch) ||
+         (strcmp(w, "caller") == 0 && in_helper() && changes->filter == EVFILT_PROC) ||
+         (strcmp(w, "winch") == 0 && changes->filter == EVFILT_SIGNAL && changes->ident == SIGWINCH))) {
+        errno = ENOMEM;
+        return -1;
+    }
+    const char *lose = getenv("LEAN_POSIX_TEST_LOSE_CALLER");
+    if (lose && in_helper() && nchanges == 0) kill(getppid(), strcmp(lose, "exec") == 0 ? SIGUSR2 : SIGKILL);
+    if (getenv("LEAN_POSIX_TEST_EXIT_BEFORE_WAIT") && !in_helper() && nchanges == 0 && kq == exec_kq) {
+        siginfo_t info;
+        exec_kq = -1;
+        while (waitid(P_PID, (id_t)exec_pid, &info, WEXITED | WNOWAIT) < 0 && errno == EINTR) {}
+    }
+    int r = kevent(kq, changes, nchanges, events, nevents, timeout);
+    if (exec_watch) {
+        exec_kq = kq;
+        exec_pid = (pid_t)changes->ident;
+        if (lose && strcmp(lose, "exit") == 0)
+            for (;;) pause();
+        if (lose) {
+            sigset_t set;
+            int got;
+            sigemptyset(&set);
+            sigaddset(&set, SIGUSR2);
+            sigwait(&set, &got);
+            char *argv[] = {"/bin/cat", NULL}, *env[] = {NULL};
+            execve(argv[0], argv, env);
+            _exit(8);
+        }
     }
     return r;
 }
@@ -352,6 +400,13 @@ __attribute__((used, section("__DATA,__interpose"))) static const struct {
     int (*replacement)(int, int, const struct termios *);
     int (*replacee)(int, int, const struct termios *);
 } interposed_modes = {held_tcsetattr, tcsetattr};
+
+__attribute__((used, section("__DATA,__interpose"))) static const struct {
+    int (*replacement)(pid_t *, const char *, const posix_spawn_file_actions_t *, const posix_spawnattr_t *,
+        char *const[], char *const[]);
+    int (*replacee)(pid_t *, const char *, const posix_spawn_file_actions_t *, const posix_spawnattr_t *,
+        char *const[], char *const[]);
+} interposed_spawn = {held_posix_spawn, posix_spawn};
 
 __attribute__((used, section("__DATA,__interpose"))) static const struct {
     int (*replacement)(int *, u_int, void *, size_t *, void *, size_t);

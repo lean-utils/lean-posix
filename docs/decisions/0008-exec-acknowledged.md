@@ -26,10 +26,10 @@ with EIO, or with the errno of the kqueue, watch or write that failed). The kill
 comes before the go pipe is closed, as the helper takes the pipe's end as "go
 on".
 
-The helper waits for the byte, the go pipe's end or its caller's exit
-(`NOTE_EXIT` of its parent), whichever comes first, then executes: a program
-whose caller died is still run, as before, also while a process the caller
-started holds the go pipe's write end.
+The helper waits for the byte, the go pipe's end or its caller's exit or exec
+(`NOTE_EXIT` and `NOTE_EXEC` of its parent), whichever comes first, then
+executes: a program whose caller died is still run, as before, also while a
+process the caller started holds the go pipe's write end.
 
 A session member `killSession` refused is told apart by its pid and its start
 (`sysctl` `KERN_PROC_PID`, `p_starttime`, readable for any process), so a later
@@ -68,7 +68,9 @@ sources of the running kernel (Darwin 27.2); the behavior is covered by
 
 Design round 20261128-211446-f197 (sol, fable). Both found the kqueue event
 sound subject to checks; sol held it until the XNU path was read (done, above).
-From the round: the kill before the close (fable), waiting on the event rather
+The diff's review, round 20261128-212318-be8c (sol, fable), led to: the
+caller's kqueue moved above 2, the helper watching its caller's exec too, and
+tests that force their paths. From the design round: the kill before the close (fable), waiting on the event rather
 than the pipe's end (both), the helper watching its caller's exit (sol), a
 refused member identified by pid and start (fable's checks; sol asked for an
 identity bound to the token, which macOS offers no public call for).
@@ -77,7 +79,14 @@ identity bound to the token, which macOS offers no public call for).
 
 - The library and the helper must be of the same pin, as before; an older helper
   fails at `ctty helper` with EPROTONOSUPPORT.
-- Each helper spawn makes one kqueue and one more pipe.
+- Each helper spawn makes one kqueue and one more pipe; the helper makes a
+  kqueue too, so a child with no descriptor left fails the spawn at `the result
+  pipe` with EMFILE, where version 3 ran it.
+- Success is lost only if the caller's wait for the event fails after it let the
+  helper go on: the program, which may have started, is killed.
+- A caller that executes another program before the helper watches it, while
+  another process holds the go pipe's write end, leaves the helper waiting for
+  that process; so does a debugger that has taken the helper over from its caller.
 - The wait for the greeting still ends only with the greeting or the result
   pipe's end: a helper that dies before greeting while a process another thread
   started holds the write end keeps the spawn waiting.

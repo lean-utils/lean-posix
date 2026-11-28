@@ -233,8 +233,10 @@ Other users, if any, are not known here.
   byte before a drain's `read`, `tests kill-faults` to fail the calls `killSession` makes on a member,
   `tests exec-no-memory` to fail `exec`'s allocation, `tests dup-spawn` to
   start a child as soon as `dupPrivate`'s copy exists, a helper spawn to end the
-  helper at its `execve`, `tests spawn-unwatched` to refuse the watch of the exec,
-  `tests spawn-orphan` to end the caller before it lets the helper go on,
+  helper at its `execve`, `tests spawn-record` to refuse the watch of the exec or the helper's watch of
+  its caller, or to hold the caller's wait until the program has exited,
+  `tests spawn-orphan` to end the caller, or have it execute another program,
+  before it lets the helper go on,
   `tests watch-refused` to
   fail one of `watchSession`'s registrations and `tests short-pidinfo` to give
   `processStart` a short `proc_pidinfo` result); the exit status is the number of

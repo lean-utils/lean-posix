@@ -52,7 +52,8 @@ or a `posix_spawn` without `POSIX_SPAWN_CLOEXEC_DEFAULT`) in that window gives
 its child such copies, and the write end's delays the end of the pipe until every
 process that holds it has closed it or exited (of the helper's pipes only the
 wait for its greeting meets that: the exec is not told by a pipe's end, and the
-helper watches for its caller's exit too). Lean's own spawn gives its child
+helper watches for its caller's exit and exec too, from the moment it begins to
+wait). Lean's own spawn gives its child
 none.
 
 The spawn asks for no change of signals, unlike Lean's: a signal the parent
@@ -158,7 +159,8 @@ structure SpawnFailure where
   cut short, and with EIO for a helper that ended after its greeting without
   executing the program or saying why (killed, say), or with the errno of the
   kqueue, watch or write that kept the parent from learning of the exec (the
-  program then not run), `record` when the identity
+  program then not run) or of a wait for it that failed (the program, which may
+  have started by then, killed), `record` when the identity
   record of a `record` spawn could not be obtained, written, synced or closed (the
   program then not run), or `ctty helper` when the helper of a `ctty` or `record`
   spawn could not be started (the errno of its `posix_spawn`, ENOENT when it is
@@ -238,8 +240,8 @@ there, `SpawnRecord.parse`), `fsync`s it and closes its copy,
 and only then executes the program, which never holds `fd`. When that fails,
 the program does not run and the spawn fails at `record` with the errno. The
 line proves that the identity was published, not that the program was executed: a
-failed exec after it, or a helper that dies before its exec, leaves the line of a
-process that ran nothing, and the spawn fails. `fd` is the
+failed exec after it, or a helper that dies after writing it and before its exec,
+leaves the line of a process that ran nothing, and the spawn fails. `fd` is the
 caller's, and stays open in the caller. The line is in the file before any code
 of the program runs, whatever becomes of the caller meanwhile; the `fsync` is no
 promise against a loss of the disk's own cache. An exclusive `flock` the caller

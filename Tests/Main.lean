@@ -349,7 +349,7 @@ def cttyHelper (t : T) (dir : System.FilePath) : IO Unit := do
   t.check "a ctty spawn whose exec fails says so, with its errno" failed s!"{repr r}"
   close s; close m
   let helper := ((← IO.appPath).parent.getD ".") / cttyHelperName
-  let out ← IO.Process.output { cmd := helper.toString, args := #["--lean-posix-ctty-v3", "3", "0", "0", "0", "0"] }
+  let out ← IO.Process.output { cmd := helper.toString, args := #["--lean-posix-ctty-v3", "3", "4", "0", "0", "0", "0"] }
   t.check "the helper refuses another protocol version, with exit status 127"
     (out.exitCode == 127 && contains out.stderr "protocol --lean-posix-ctty-v4") s!"{out.exitCode} {out.stderr.quote}"
   let alone ← cttySpawnFrom (dir / "alone")
@@ -578,10 +578,11 @@ def records (t : T) (dir : System.FilePath) : IO Unit := do
 
 /-- Through the helper the spawn succeeds only on the kernel's word that the
 program was executed: a helper that ends at its exec, killed or of itself, after
-its greeting, fails the spawn, the record's line left; a program that ends at once
-still spawns; a caller that cannot watch for the exec fails the spawn and runs
-nothing; and a helper whose caller dies before letting it go on runs the program,
-though another process holds the pipe it waits on. -/
+its greeting, fails the spawn, the record's line left; a program that has ended
+before the caller looks still counts as run; a caller that cannot watch for the
+exec, or a helper that cannot watch its caller, fails the spawn and runs nothing;
+and a helper whose caller exits or executes before letting it go on runs the
+program, though another process holds the pipe it waits on. -/
 def execAcknowledged (t : T) (dir : System.FilePath) : IO Unit := do
   let self := (← IO.appPath).toString
   let lib := ((← IO.appPath).parent.getD ".") / "lean-posix-exec-signal.dylib"
@@ -603,39 +604,39 @@ def execAcknowledged (t : T) (dir : System.FilePath) : IO Unit := do
       t.check s!"a helper that ends at its exec ({how}, {with_}) fails the spawn at the result pipe with EIO, the program not run"
         (r == .error { stage := "the result pipe", errno := 5 } && !(← ran.pathExists)
           && (ctty || line matches some (.identity ..))) s!"{repr r} {repr line}"
-  let .ok fd ← lockFile (dir / "ack-quick") false | t.check "lockFile takes the record's lock" false
-  let mut ends : List String := []
-  for _ in [0:20] do
-    match ← trySpawn #["true"] (record := some fd) with
-    | .ok pid =>
-      let end_ ← waitOutcome pid
-      ends := (if end_ == .exited 0 then "ran" else s!"{repr end_}") :: ends
-    | .error f => ends := s!"{repr f}" :: ends
-  unlock fd
-  t.check "a program that ends at once through the helper spawns, each of 20 times"
-    (ends == List.replicate 20 "ran") s!"{ends}"
-  let out ← IO.Process.output
-    { cmd := self, args := #["spawn-unwatched", (dir / "ack-unwatched").toString, ran.toString],
-      env := #[("DYLD_INSERT_LIBRARIES", some lib.toString), ("LEAN_POSIX_TEST_REFUSE_WATCH", some "exec")] }
-  t.check "a spawn whose exec cannot be watched for fails at the result pipe with the errno, the program not run"
-    (out.exitCode == 0 && out.stdout == "the result pipe 12\n" && !(← ran.pathExists))
-    s!"{out.exitCode} {out.stdout.quote} {out.stderr.quote}"
-  -- The caller dies with a process of its own holding the go pipe open.
-  let (r, w) ← Posix.pipe
-  let caller ← spawn #[self, "spawn-orphan", (dir / "ack-orphan").toString]
-    #[inserted, "LEAN_POSIX_TEST_DIE_BEFORE_GO=1"] inherit w
-  close w
-  let said := (← linesOf r 2).splitOn "\n"
-  let holder := match said with
-    | first :: _ => (first.splitOn " ").getLast?.bind String.toNat?
-    | [] => none
-  let alive ← match holder with
-    | some h => pure (h > 0 && (← kill h.toUInt32.toInt32 9) == 0)
-    | none => pure false
-  let end_ ← waitOutcome caller
-  t.check "a helper whose caller died before letting it go on runs the program, the go pipe held elsewhere"
-    (alive && said.drop 1 == ["ran", ""] && end_ == .signaled 9) s!"{said} alive {alive} {repr end_}"
-  close r
+  for (name, value, says, runs, what) in
+      [("LEAN_POSIX_TEST_EXIT_BEFORE_WAIT", "1", "ran 0\n", true,
+          "a program that has ended before the caller looks for its exec spawns"),
+       ("LEAN_POSIX_TEST_REFUSE_WATCH", "exec", "the result pipe 12\n", false,
+          "a spawn whose exec cannot be watched for fails at the result pipe with the errno, the program not run"),
+       ("LEAN_POSIX_TEST_REFUSE_WATCH", "caller", "the result pipe 12\n", false,
+          "a helper that cannot watch its caller fails the spawn at the result pipe with the errno, the program not run")] do
+    let ran := dir / s!"ack-ran-{value}"
+    let out ← IO.Process.output
+      { cmd := self, args := #["spawn-record", (dir / s!"ack-record-{value}").toString, ran.toString],
+        env := #[("DYLD_INSERT_LIBRARIES", some lib.toString), (name, some value)] }
+    t.check what (out.exitCode == 0 && out.stdout == says && (← ran.pathExists) == runs)
+      s!"{out.exitCode} {out.stdout.quote} {out.stderr.quote}"
+  -- The caller exits, or executes `cat`, with a process of its own holding the go pipe open.
+  for (how, ended, what) in
+      [("exit", Posix.ExitOutcome.signaled 9, "exited"), ("exec", .exited 0, "executed another program")] do
+    let (ir, iw) ← Posix.pipe
+    let (r, w) ← Posix.pipe
+    let caller ← spawn #[self, "spawn-orphan", (dir / s!"ack-orphan-{how}").toString]
+      #[inserted, s!"LEAN_POSIX_TEST_LOSE_CALLER={how}"] ir w
+    close ir; close w
+    let said := (← linesOf r 2).splitOn "\n"
+    let holder := match said with
+      | first :: _ => (first.splitOn " ").getLast?.bind String.toNat?
+      | [] => none
+    let alive ← match holder with
+      | some h => pure (h > 0 && (← kill h.toUInt32.toInt32 9) == 0)
+      | none => pure false
+    close iw
+    let end_ ← waitOutcome caller
+    t.check s!"a helper whose caller {what} before letting it go on runs the program, the go pipe held elsewhere"
+      (alive && said.drop 1 == ["ran", ""] && end_ == ended) s!"{said} alive {alive} {repr end_}"
+    close r
 
 /-- The exit status of `tests lock-handed PATH FD` with `fd`, and `open` (a shell
 redirection) before it: 0 once it took over the lock, else the errno or 255, or
@@ -2457,14 +2458,14 @@ def main (args : List String) : IO UInt32 := do
     | .error (.errno e) => IO.println s!"{e}"
     | r => IO.println s!"ran {repr r}"
     return 0
-  | ["spawn-unwatched", record, ran] =>
+  | ["spawn-record", record, ran] =>
     let .ok fd ← lockFile record false | return 2
     match ← trySpawn #["/usr/bin/touch", ran] (record := some fd) with
     | .ok pid => IO.println s!"ran {← waitpid pid}"
     | .error f => IO.println s!"{f.stage} {f.errno}"
     return 0
   | ["spawn-orphan", record] =>
-    -- The inserted library ends this process inside the spawn.
+    -- The inserted library ends this process, or has it execute `cat`, inside the spawn.
     let .ok fd ← lockFile record false | return 2
     discard <| trySpawn #["/bin/echo", "ran"] (record := some fd)
     return 3

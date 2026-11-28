@@ -234,7 +234,8 @@ structure SessionKill where
   and the lookup's EAGAIN aside; that process is not tried again. A later member
   that takes its pid, told from it by when it started (`processStart`'s time,
   with that doc's limit on a clock set back), is another: it is tried, may be in
-  `left`, and may be listed here a second time under the same pid. EPERM (1) is a member whose
+  `left`, and may be listed here a second time under the same pid (as may one
+  that took the pid between the read of that start and the refused call). EPERM (1) is a member whose
   token macOS refuses this process, as one running a setuid program (`top`,
   measured, which a signal by pid ends), or one the caller may not signal. -/
   refused : Array (UInt32 × UInt32)

@@ -24,8 +24,8 @@
  * `Posix.SpawnRecord.parse` reads) to RECORD, fsyncs it and closes it, so the
  * program never holds it. The line is proof that it was published, not that the
  * exec happened. Then it waits until the caller is watching for its exec: a byte
- * on GO, GO's end, or the caller's exit (so a program whose caller died is still
- * run); then it execve's each path in turn, as `trySpawn` without ctty tries
+ * on GO, GO's end, or the caller's exit or exec (so a program whose caller died is
+ * still run); then it execve's each path in turn, as `trySpawn` without ctty tries
  * them. On a failure it writes a record of two native ints, the stage (0 the
  * exec, 3 setsid, 6 the wait for GO, 7 TIOCSCTTY, 9 the identity record) and
  * the errno, and exits 127, the program not run. A successful exec says nothing
@@ -120,10 +120,11 @@ static int kevent_retried(int kq, const struct kevent *c, int nc, struct kevent 
 }
 
 /* Waits until the caller says it watches for this process's exec, by a byte on
-   `go` or its end, or until the caller exits, then closes `go`: 0, or the errno.
-   The caller's exit is watched too, since a process another thread of it started
-   may hold the pipe's write end, which then does not end with the caller. A
-   caller that is gone already has left this process to pid 1. */
+   `go` or its end, or until the caller exits or executes another program, then closes
+   `go`: 0, or the errno. The caller's exit and exec are watched too, since a
+   process another thread of it started may hold the pipe's write end, which then
+   does not end with them. A caller that is gone already has left this process to
+   pid 1. */
 static int await_go(int go) {
     pid_t parent = getppid();
     int kq = kqueue();
@@ -134,14 +135,14 @@ static int await_go(int go) {
     if (kevent_retried(kq, &c, 1, &r, 1) != 1) e = errno != 0 ? errno : EIO;
     else if (r.data != 0) e = (int)r.data;
     if (e == 0 && !gone) {
-        EV_SET(&c, (uintptr_t)parent, EVFILT_PROC, EV_ADD | EV_RECEIPT, NOTE_EXIT, 0, NULL);
+        EV_SET(&c, (uintptr_t)parent, EVFILT_PROC, EV_ADD | EV_RECEIPT, NOTE_EXIT | NOTE_EXEC, 0, NULL);
         if (kevent_retried(kq, &c, 1, &r, 1) != 1) e = errno != 0 ? errno : EIO;
         else if (r.data == ESRCH) gone = 1;
         else if (r.data != 0) e = (int)r.data;
         /* Gone before the watch, whose pid another may have by now. */
         else if (getppid() != parent) gone = 1;
     }
-    /* Either event: the caller wrote or closed, or it exited. */
+    /* Either event: the caller wrote or closed, or it exited or executed. */
     if (e == 0 && !gone && kevent_retried(kq, NULL, 0, &r, 1) != 1) e = errno != 0 ? errno : EIO;
     close(kq);
     close(go);
