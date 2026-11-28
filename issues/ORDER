@@ -21,7 +21,6 @@ alityj lean-posix: record the owner's accepted limits in DECISIONS.md and state 
 
 ## Proposed
 
-rmn3f2 lean-posix: let a successor read or set the handed mouse mode without clearing the screen
 on3gu4 lean-posix: processAuditToken could say EPERM of a live child of the same user that execs
 h3zm2i lean-posix: an audit token kept across a restart of its holder, bound to the boot
 gow7ql lean-posix: an audit token kept for 2^32 forks and execs can match a later process
