@@ -23,6 +23,6 @@ fqhwlg lean-posix: watchSession, ExitWatch and processStart report their real fa
 
 pms2lm lean-posix: a ctty spawn near ARG_MAX fails at the helper where the program alone would start
 atkubz lean-posix: test the record barrier with the helper held before it publishes
-hnqfnr lean-posix: state or fix what the pid, session and spawn contracts do not keep
+hnqfnr lean-posix: a helper that dies before its exec fails the spawn, a refused pid does not hide a later member, and openPty's doc matches trySpawn
 
 ## Needs a decision
