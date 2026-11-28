@@ -21,5 +21,6 @@ xk4ozb lean-posix: `keep` fails with EBADF when the caller was started with its 
 hilref lean-posix: recheck what the docs and issue 2kfkur say about IO.Process.spawn on nightly-2026-11-19
 cdpga6 lean-posix: killNow, kill and the waits refuse a pid number that means a group or every process by accident
 nmze72 lean-posix: dupPrivate and dup2 report failure, and dupPrivate's copy is close-on-exec from the start
+w6wlep lean-posix: the spawn result pipe's read end stays above 2, and pipe setup failures are checked
 
 ## Needs a decision
