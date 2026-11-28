@@ -21,9 +21,9 @@ alityj lean-posix: record the owner's accepted limits in DECISIONS.md and state 
 
 ## Proposed
 
-ybs2ri lean-posix: killSession leaves running a member whose audit token macOS refuses, such as a setuid program a kill by pid ended
 c6yafn lean-posix: publish main with its breaking changes, after the consumers' adaptations are verified
 
 ## Needs a decision
 
 mnbhzw lean-posix: trySpawn leaves the child the parent's ignored signals and mask, unlike Lean's spawn
+ybs2ri lean-posix: killSession leaves running a member whose audit token macOS refuses, such as a setuid program a kill by pid ended
