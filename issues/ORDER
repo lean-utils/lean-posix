@@ -4,6 +4,7 @@ wd54aa lean-posix: reclaim the full screen after a stop: report SIGCONT, a re-en
 3pbobp lean-posix: keep the terminal restorable across a hand-over to a new build: signals blocked over execv, taken by a constructor, SA_ONSTACK
 ilovqt Licence: Apache License 2.0, as Lean itself
 u7ijrz lean-posix: signal a process by its audit token, so a kill cannot reach a process that took a reused pid (probe first)
+xie55v lean-posix: tests that can hang, fail falsely or pass without proving their claim
 
 ## Proposed
 
