@@ -9,6 +9,7 @@ jr7cxd lean-posix: installHandlers unblocks signals a program blocked on purpose
 jkzky7 lean-posix: `leave` drops the terminal as found when restoring it fails
 7rg2bc lean-posix: a second signal during the handler's cleanup can end the process before the terminal's modes are restored
 gcygzj lean-posix: reenter can end the process for a signal sent while installHandlers left it ignored
+htczpn lean-posix: killSession's exit watch can hold another process than the one signalled when a pid passes between the watch and the token
 
 ## Proposed
 
@@ -32,7 +33,6 @@ hrvtk6 lean-posix: killSession may report an execing member as refused and leave
 gujez3 lean-posix: killSession spends rounds without waiting on a member that gives no token or whose token is dead, and can report it left
 ybs2ri lean-posix: killSession leaves running a member whose audit token macOS refuses, such as a setuid program a kill by pid ended
 dl6pfd lean-posix: signalAuditToken can say EPERM for a signal that meets an exec, which its doc and AuditToken's retry recipe do not allow for
-htczpn lean-posix: killSession's exit watch can hold another process than the one signalled when a pid passes between the watch and the token
 h7zhbo lean-posix: a background enter gives 1 after `fg` instead of entering
 dszbfy lean-posix: `enter` and `reenter` report success when writing the screen fails
 swib6l lean-posix: installHandlers leaves the terminal unrestored when abort or a fault meets an ignored signal
