@@ -87,4 +87,4 @@ signals arriving on the way, in children on a pty.
 
 ## License
 
-MIT, see `LICENSE`.
+Apache License 2.0, see `LICENSE`.

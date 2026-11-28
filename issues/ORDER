@@ -1,6 +1,5 @@
 ## Next, in order
 
-ilovqt Licence: Apache License 2.0, as Lean itself
 u7ijrz lean-posix: signal a process by its audit token, so a kill cannot reach a process that took a reused pid (probe first)
 xie55v lean-posix: tests that can hang, fail falsely or pass without proving their claim
 hilref lean-posix: recheck what the docs and issue 2kfkur say about IO.Process.spawn on nightly-2026-11-19

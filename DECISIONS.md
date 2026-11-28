@@ -43,3 +43,15 @@ The owner's standing rulings for this repository (AGENTS.md, Rule 5).
   gta5-on-macos-aarch64 session as the owner's decision, and approved by the
   owner in the lean-posix session the same day (item ugxmnw). Moving to
   another toolchain is a new decision.
+
+## Licence
+
+- 2026-11-24, scope: this repository. The owner's Lean libraries and tools use
+  the licence the Lean project uses, the Apache License 2.0, instead of MIT
+  (or, where there was none, instead of no licence). Ruled from
+  grand-persuit's coordinating session; queued here as item ilovqt. The owner
+  is the only author in this repository's history, so he may relicense;
+  versions already published under MIT stay MIT for whoever took them.
+  `LICENSE` holds the licence's full text
+  (https://www.apache.org/licenses/LICENSE-2.0.txt) with the appendix's
+  copyright line filled in as "Copyright 2026 Roman Frołow".
