@@ -85,8 +85,9 @@ target «lean-posix-term-job» pkg : System.FilePath := do
     return exe
 
 /-- `lean-posix-exec-signal.dylib`, which the tests insert into some jobs, to
-send one a signal inside `execResume`, and into `tests drain-steal`, to read
-beside a drain (`Tests/exec_signal.c`), for `tests` only. -/
+send one a signal inside `execResume`, into `tests drain-steal`, to read
+beside a drain, and into `tests refused-kill`, to refuse a `kill`
+(`Tests/exec_signal.c`), for `tests` only. -/
 target «lean-posix-exec-signal» pkg : System.FilePath := do
   let lean ← getLeanInstall
   let (sdk, sdkTrace) ← macSdk

@@ -1,12 +1,12 @@
 /-!
-# Processes: exec, killing a process, a group or a session, signals, audit tokens, start times, resources
+# Processes: exec, killing a process, a group or a session, signals, identities, audit tokens, start times, resources
 
 Lean's `IO.Process` spawns and waits; it cannot become another program in the same
 process, kill a process group or a session, put signals back to their defaults, or
 signal a process by an identity a reused pid does not carry.
 The numbers are macOS's: EPERM 1, ESRCH 3, EIO 5, EINVAL 22, EAGAIN 35, ENOSYS 78.
 The C is `c/process.c`, which takes `struct proc_bsdinfo`, `struct rusage`,
-`struct kevent`, `audit_token_t` and every constant from the SDK's headers; `execResume`'s is in `c/term.c`, beside the terminal
+`struct rusage_info_v0`, `struct kevent`, `audit_token_t` and every constant from the SDK's headers; `execResume`'s is in `c/term.c`, beside the terminal
 hand-over it protects.
 -/
 
@@ -90,15 +90,113 @@ pid). `processStart` gives the two apart. -/
 private opaque processStartRaw (pid : UInt32) : IO UInt64
 
 /-- When process `pid` started, in microseconds since the Unix epoch: a process and
-the pid it holds are told from a later one that took the pid by this, as two
-processes that held one pid in turn started at different times. The time is set
-once, when the process is made, and does not follow the clock after. The errno
+the pid it holds are told from a later one that took the pid by this, while the
+clock only goes forward. The time is set once, when the process is made, and
+does not follow the clock after; but it is read from the clock, so a clock set
+back can give a later process that holds the pid the same one: `processIdentity`
+cannot be repeated so. The errno
 when it cannot be read: ESRCH (3) when no live process has the pid, a process that
 exited and is not reaped yet included (measured on macOS 27); another one, such as
 EPERM, says nothing of whether it lives. -/
 def processStart (pid : UInt32) : IO (Except UInt32 Nat) := do
   let r ← processStartRaw pid
   return if r &&& ((1 : UInt64) <<< 63) == 0 then .ok r.toNat else .error (r &&& 0xffffffff).toUInt32
+
+/-- A process's identity: the boot it runs in, its pid and when it started on the
+kernel's absolute time, which no clock step changes and which starts again with
+each boot. A fork gives the child its own; an exec keeps it; a process that
+exited and is not reaped yet still has it (measured on macOS 27). It is
+compared for equality only: `startAbstime` orders nothing across boots, and its
+unit is the kernel's. It assumes that no two processes of one boot get the same
+pid and start (the pid space would have to go round within one tick). It is
+data, not authority, and may be stored and made again from what was stored
+(`SpawnRecord.parse`); `killSession` trusts whoever gives it one. -/
+structure ProcessIdentity where
+  /-- The boot session's UUID (`kern.bootsessionuuid`). -/
+  boot : String
+  pid : UInt32
+  /-- `ri_proc_start_abstime` of `proc_pid_rusage`. -/
+  startAbstime : UInt64
+  deriving DecidableEq, Repr
+
+@[extern "lean_posix_boot_session_raw"]
+private opaque bootSessionRaw : IO (Except UInt32 String)
+
+@[extern "lean_posix_start_abstime_raw"]
+private opaque startAbstimeRaw (pid : UInt32) : IO (Except UInt32 UInt64)
+
+/-- The identity of the process that has pid `pid` during the call. It names the
+process meant only while the caller knows that pid to be its: its own, or a
+child's it has not reaped (with `AuditToken`'s conditions on that). The errno
+otherwise: ESRCH (3) when no process holds the pid, one reaped included (one
+still being made also says it); EPERM (1) for another effective user's process,
+launchd included (measured), and so a child that executed a setuid program (read
+in XNU's source, not measured); EINVAL (22) for
+`pid` 0 or above 2^31-1; or what reading the boot's UUID failed with. -/
+def processIdentity (pid : UInt32) : IO (Except UInt32 ProcessIdentity) := do
+  if pid == 0 || pid > 0x7fffffff then return .error 22
+  match ← bootSessionRaw with
+  | .error e => return .error e
+  | .ok boot => return (← startAbstimeRaw pid).map fun start => { boot, pid, startAbstime := start }
+
+/-- The line a `record` spawn writes (`trySpawn`), by its format. -/
+inductive SpawnRecord where
+  /-- `lpr3 PID SID BOOT ABSTIME`: the child's identity and its session. -/
+  | identity (process : ProcessIdentity) (sid : UInt32)
+  /-- `PID SID START`, which the helper of protocol version 2 wrote: the start in
+  microseconds since the epoch, to be compared with `processStart`. It has no
+  identity, and none is to be made up for it from the process that has the pid
+  now. -/
+  | startTime (pid sid : UInt32) (startUs : Nat)
+  deriving DecidableEq, Repr
+
+/-- The identity `killSession` takes, for a record of a child that leads its
+session (`setsid`); none for one in another's session, and none for a
+`startTime` record. -/
+def SpawnRecord.sessionLeader? : SpawnRecord → Option ProcessIdentity
+  | .identity process sid => if process.pid = sid then some process else none
+  | .startTime .. => none
+
+/-- `s` as a decimal number of at most `max`: ASCII digits only, no leading
+zero. -/
+private def decimal? (max : Nat) (s : String) : Option Nat :=
+  let c := s.toList
+  if c.isEmpty || !c.all Char.isDigit || (c.length > 1 && c.head? == some '0') then none
+  else s.toNat?.filter (· ≤ max)
+
+/-- A pid or session id: 1 to 2^31-1. -/
+private def id? (s : String) : Option UInt32 := do
+  let n ← decimal? 0x7fffffff s
+  if n == 0 then none else some n.toUInt32
+
+/-- Whether `s` has a UUID's form: 36 characters, hex digits but for the `-` at
+8, 13, 18 and 23. -/
+private def isUUID (s : String) : Bool :=
+  let c := s.toList
+  c.length == 36 && c.zipIdx.all fun (x, i) =>
+    if i == 8 || i == 13 || i == 18 || i == 23 then x == '-'
+    else x.isDigit || ('A' ≤ x && x ≤ 'F') || ('a' ≤ x && x ≤ 'f')
+
+/-- A record file's text as a record: one whole line, ended by its newline (a
+failed or killed write may leave the start of one, which is none), in one of the
+two formats; none for anything else. It assumes the file held nothing where the
+line was written: a write cut short over an older line may leave a mix of both
+that reads as a record. -/
+def SpawnRecord.parse (text : String) : Option SpawnRecord := do
+  guard (text.endsWith "\n")
+  match (text.dropEnd 1).toString.splitOn " " with
+  | ["lpr3", pid, sid, boot, start] =>
+    guard (isUUID boot)
+    let pid ← id? pid
+    let sid ← id? sid
+    let start ← decimal? 0xffffffffffffffff start
+    some (.identity { boot, pid, startAbstime := start.toUInt64 } sid)
+  | [pid, sid, start] =>
+    let pid ← id? pid
+    let sid ← id? sid
+    let start ← decimal? 0xffffffffffffffff start
+    some (.startTime pid sid start)
+  | _ => none
 
 @[extern "lean_posix_session_members"]
 private opaque sessionMembersRaw (sid : UInt32) : IO (Except UInt32 (Array UInt32))
@@ -108,7 +206,8 @@ excluded, from one pass over `proc_listallpids`: a process made or ended during
 the pass may be missed or listed. A process that exited and is not reaped yet is
 no member (macOS's `getsid` says ESRCH for it, measured on macOS 27). A session
 outlives its leader: its other processes keep it, and macOS gives no new process
-a pid that is still a live session's id. The errno when the listing fails, or
+a pid that is still a live session's id (`docs/decisions/0006-process-identity.md`:
+read in XNU's published source). The errno when the listing fails, or
 EINVAL (22) for `sid` 0 or above 2^31-1. -/
 def sessionMembers (sid : UInt32) : IO (Except UInt32 (Array UInt32)) :=
   sessionMembersRaw sid
@@ -129,27 +228,96 @@ structure SessionKill where
   left : Array UInt32
   deriving Repr, BEq
 
-/-- Ends every process of session `sid`, as macOS has no `pkill -s`. In rounds,
-at most `rounds` of them: each lists the members (`sessionMembers`), watches each
-one's exit (kqueue `NOTE_EXIT`), reads its session again and sends it SIGKILL,
-then blocks until every process it killed has exited, so the next round sees
-what they forked before they died. It ends when a round finds no member left to
-kill. A process SIGKILL cannot end at once (one in an uninterruptible wait in the
-kernel) keeps the call blocked until it exits: a caller that needs a deadline
-calls this on a thread of its own. Members that exit meanwhile, zombies and an
-exited leader are no trouble: the session's processes are found by their
-session id.
+/-- Why `killSession` ended nothing, or stopped. -/
+inductive SessionKillError where
+  /-- The identity is of another boot: its session is gone, and whatever has its
+  number now is not it. Nothing was signalled. -/
+  | otherBoot
+  /-- Another process than the identity's holds the pid that is the session's id.
+  When the identity was the leader's, its session is gone: the pid is given again
+  only after. Nothing was signalled. -/
+  | otherLeader
+  /-- Whether the process that holds that pid is the leader cannot be told, the
+  read of its start having failed with this errno, not ESRCH: EPERM (1) when it
+  is another effective user's, the leader itself once it executed a setuid
+  program such as `sudo` included. Nothing was signalled. -/
+  | leaderUnreadable (errno : UInt32)
+  /-- EINVAL (22) for a session no caller may name; or reading the boot's UUID,
+  listing or watching failed, some members perhaps killed by then. -/
+  | errno (errno : UInt32)
+  deriving DecidableEq, Repr
 
-Not atomic: a member that exits and whose pid another process takes between the
-second `getsid` and the `kill` gets the signal instead, as macOS signals by pid
-only; that needs the whole pid space to wrap around in that window.
+/-- Why the session of `leader` is not to be ended, if so, in boot `boot`, with
+`start` what reading the start of the process that holds `leader.pid` gave. -/
+private def leaderRefusal (leader : ProcessIdentity) (boot : String) (start : Except UInt32 UInt64) :
+    Option SessionKillError :=
+  if leader.boot = boot then
+    match start with
+    | .ok s => if s = leader.startAbstime then none else some .otherLeader
+    | .error e => if e = 3 then none else some (.leaderUnreadable e)
+  else some .otherBoot
 
-The errno when listing or watching fails (some members may be killed by then),
-or EINVAL (22) for `sid` 0 or 1 (launchd's), above 2^31-1, or the caller's own
-session, which it would end. -/
-def killSession (sid : UInt32) (rounds : UInt32 := 100) : IO (Except UInt32 SessionKill) := do
-  return (← killSessionRaw sid rounds).map fun (killed, refused, left) =>
-    { killed := killed.toNat, refused := refused.map fun (r : UInt64) => (r.toUInt32, (r >>> 32).toUInt32), left }
+/-- The session goes on to be ended exactly when the identity is of this boot and
+the process holding its pid is the leader, or the read said ESRCH (3, no process
+holds it). That what the kernel said still holds afterwards is not claimed. -/
+private theorem leaderRefusal_none (leader : ProcessIdentity) (boot : String) (start : Except UInt32 UInt64) :
+    leaderRefusal leader boot start = none ↔
+      leader.boot = boot ∧ (start = .ok leader.startAbstime ∨ start = .error 3) := by
+  unfold leaderRefusal
+  by_cases h : leader.boot = boot
+  · cases start <;> simp [h]
+  · simp [h]
+
+/-- Ends every process of the session `leader` leads or led, its id `leader.pid`,
+as macOS has no `pkill -s`.
+
+First, once, it checks the leader: the identity must be of this boot, and the
+process that holds `leader.pid` must be `leader` (alive, or exited and not reaped)
+or there must be none; a leader that is gone leaves its session to the members
+that remain, which are ended. Otherwise nothing is signalled
+(`SessionKillError`). A session whose leader this process may not read (another
+effective user's) is therefore not ended at all, this user's members included.
+
+Then, in rounds, at most `rounds` of them: each lists the members
+(`sessionMembers`), watches each one's exit (kqueue `NOTE_EXIT`), reads its
+session again and sends it SIGKILL, then blocks until every process it killed has
+exited, so the next round sees what they forked before they died. It ends when a
+round finds no member left to kill. A process SIGKILL cannot end at once (one in
+an uninterruptible wait in the kernel) keeps the call blocked until it exits: a
+caller that needs a deadline calls this on a thread of its own. Members that exit
+meanwhile, zombies and an exited leader are no trouble: the session's processes
+are found by their session id.
+
+What the check does not cover. While any process of the session is left, a zombie
+too, its id is no new process's pid (`sessionMembers`). So these need the session
+to have emptied, and the pid space to go round to its number and a new session to
+be made with it:
+
+- after the check, before a round: that session's processes are ended;
+- between two rounds: the same;
+- before the check, when that later session's leader is gone too: it cannot be
+  told from the session of a gone `leader`, and its processes are ended.
+
+A caller whose own child leads the session, and who leaves it unreaped until this
+returns, is exposed to none of the three.
+
+Not atomic either: a member that exits and whose pid another process takes between
+the second `getsid` and the `kill` gets the signal instead, as macOS signals by
+pid only; that needs the whole pid space to wrap around in that window.
+
+`.errno` 22 (EINVAL) for a session id 0 or 1 (launchd's), above 2^31-1, or the
+caller's own session, which it would end (said once the leader check passed). -/
+def killSession (leader : ProcessIdentity) (rounds : UInt32 := 100) : IO (Except SessionKillError SessionKill) := do
+  let sid := leader.pid
+  if sid ≤ 1 || sid > 0x7fffffff then return .error (.errno 22)
+  match ← bootSessionRaw with
+  | .error e => return .error (.errno e)
+  | .ok boot =>
+    if let some why := leaderRefusal leader boot (← startAbstimeRaw sid) then return .error why
+    match ← killSessionRaw sid rounds with
+    | .error e => return .error (.errno e)
+    | .ok (killed, refused, left) =>
+      return .ok { killed := killed.toNat, refused := refused.map fun (r : UInt64) => (r.toUInt32, (r >>> 32).toUInt32), left }
 
 /-- A process's audit token, the kernel's name for one run of one program in one
 process: of its fields, macOS compares the pid and the pid version, which a fork

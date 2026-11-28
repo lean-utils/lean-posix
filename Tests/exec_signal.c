@@ -12,7 +12,9 @@
  * first `read` of it is preceded by a read of one byte, as by a second reader
  * that came between the caller's look at the pipe and its `read`; a second
  * `read` of it, which could wait for ever for that byte, ends the process with
- * status 3.
+ * status 3. With LEAN_POSIX_TEST_REFUSE_KILL set to a pid, `kill` of it fails
+ * with EPERM and sends nothing, as for a process that is not the caller's
+ * (`tests refused-kill`).
  */
 #include <errno.h>
 #include <sched.h>
@@ -69,6 +71,18 @@ static ssize_t robbed_read(int fd, void *buf, size_t n) {
     done = !(r < 0 && errno == EINTR); /* the caller retries that one */
     return r;
 }
+
+static int refused_kill(pid_t pid, int sig) {
+    const char *s = getenv("LEAN_POSIX_TEST_REFUSE_KILL");
+    if (!s || pid != atoi(s)) return kill(pid, sig);
+    errno = EPERM;
+    return -1;
+}
+
+__attribute__((used, section("__DATA,__interpose"))) static const struct {
+    int (*replacement)(pid_t, int);
+    int (*replacee)(pid_t, int);
+} interposed_kill = {refused_kill, kill};
 
 __attribute__((used, section("__DATA,__interpose"))) static const struct {
     int (*replacement)(const char *, char *const[], char *const[]);

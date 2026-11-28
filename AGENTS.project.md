@@ -77,20 +77,25 @@ Modules, each under `Posix/`, all in `namespace Posix`:
   `path --resume`), `killNow` (SIGKILL to a process or group), `kill` (any signal, the errno), `alarm`,
   `defaultSignals`, `defaultPipe`, `processStart` (`proc_pidinfo` start time;
   its raw encoding `processStartRaw` private),
+  `ProcessIdentity` and `processIdentity` (boot UUID, pid and start in
+  absolute time), `SpawnRecord`, its `parse` and `sessionLeader?` (the lines a
+  `record` spawn writes, both formats),
   `sessionMembers` and `killSession` (a session's processes, ended by
-  SIGKILL in rounds that wait for their exits on a kqueue; `SessionKill`),
+  SIGKILL in rounds that wait for their exits on a kqueue, after a check of the
+  leader's identity, decided by `leaderRefusal` with a theorem; `SessionKill`,
+  `SessionKillError`; `docs/decisions/0006-process-identity.md`),
   audit tokens (`AuditToken`, private bytes; `selfAuditToken`,
   `processAuditToken`, `signalAuditToken`, never a signal by pid;
   `docs/decisions/0005-audit-token.md`),
   `peakRss`. Its C is `c/process.c`, with `struct proc_bsdinfo`,
-  `struct rusage`, `struct kevent`, `audit_token_t` and the constants from the SDK's headers,
+  `struct rusage`, `struct rusage_info_v0`, `struct kevent`, `audit_token_t` and the constants from the SDK's headers,
   but `execResume`'s, which is in `c/term.c`: it holds the ending signals over
   the `execv` for the successor that takes the terminal
   (`docs/decisions/0004-hand-over-signals.md`).
 - `Spawn.lean` (imports `Fd`): `trySpawn`/`spawn` (`posix_spawn` along
   `candidates`, the PATH lookup; optionally `POSIX_SPAWN_SETSID`; with `ctty`,
-  through the helper below, as with `record` (the child's pid, session and
-  start written by the helper before the exec); with `keep`, the child gets the descriptors named
+  through the helper below, as with `record` (the child's identity and
+  session written by the helper before the exec); with `keep`, the child gets the descriptors named
   and no other, by `POSIX_SPAWN_CLOEXEC_DEFAULT`; with `cwd`, it starts in that
   directory, opened by the parent first, a failure the stage `chdir`; `SpawnFailure`, `inherit`, `devNull`,
   `cttyHelperName`), `pipe`, `waitpid`, `waitOutcome` (`ExitOutcome`: an exit
@@ -105,7 +110,7 @@ Modules, each under `Posix/`, all in `namespace Posix`:
   `record` descriptor, the `execve`s, and a failure reported on a
   close-on-exec result pipe, in a versioned protocol stated in its header and
   spoken by `c/spawn.c` (`docs/decisions/0001-ctty-helper.md`,
-  `docs/decisions/0002-spawn-record.md`). Not linked
+  `docs/decisions/0002-spawn-record.md`, `0006-process-identity.md`). Not linked
   into anything; Lake writes it to the root package's `.lake/build/bin`, and
   `trySpawn` looks for it next to `IO.appPath`.
 - `Lock.lean`: `lockFile`/`unlock`, `lockHanded` (a lock handed across
@@ -155,7 +160,8 @@ module imports another; nothing here imports a consumer. The tests import
   checked, and the rest is caught only by `lake test` on that OS.
 - Privileged or process-wide effects: `exec`/`execResume` replace the
   process; `killNow` and `kill` signal any pid or group the caller names, and
-  `killSession` every process of a session it names but the caller's own;
+  `killSession` every process of the session whose leader's identity it is given,
+  but the caller's own;
   `signalAuditToken` the process its token names, which any pid the caller may
   look up gives (`processAuditToken`);
   `catchSignals` catches the signals it is given process-wide with a no-op handler; `termCtl`
@@ -207,7 +213,7 @@ Other users, if any, are not known here.
   runs on a controlling terminal (`tests term-job`, `tests --resume`; one job
   has `Tests/exec_signal.c`, the Lake target `lean-posix-exec-signal`, inserted
   to send a signal inside its `execve`, as `tests drain-steal` has it to take a
-  byte before a drain's `read`); the exit status is the number of
+  byte before a drain's `read` and `tests refused-kill` to refuse a `kill`); the exit status is the number of
   failures, at most 255. Some tests run system programs (for
   example `stat(1)`) to compare results.
 - `lake exe spawnstress ROUNDS SPAWNS THREADS [KIND,...]`

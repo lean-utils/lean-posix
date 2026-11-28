@@ -250,9 +250,9 @@ def cttyHelper (t : T) (dir : System.FilePath) : IO Unit := do
   t.check "a ctty spawn whose exec fails says so, with its errno" failed s!"{repr r}"
   close s; close m
   let helper := ((← IO.appPath).parent.getD ".") / cttyHelperName
-  let out ← IO.Process.output { cmd := helper.toString, args := #["--lean-posix-ctty-v1", "3", "0", "0", "0", "0"] }
+  let out ← IO.Process.output { cmd := helper.toString, args := #["--lean-posix-ctty-v2", "3", "0", "0", "0", "0"] }
   t.check "the helper refuses another protocol version, with exit status 127"
-    (out.exitCode == 127 && contains out.stderr "protocol --lean-posix-ctty-v2") s!"{out.exitCode} {out.stderr.quote}"
+    (out.exitCode == 127 && contains out.stderr "protocol --lean-posix-ctty-v3") s!"{out.exitCode} {out.stderr.quote}"
   let alone ← cttySpawnFrom (dir / "alone")
   t.check "without the helper next to the program, a ctty spawn fails at ctty helper with ENOENT"
     (alone == "ctty helper 2\n") alone.quote
@@ -366,12 +366,11 @@ def kept (t : T) (dir : System.FilePath) : IO Unit := do
   t.check "a kept descriptor 0, 1 or 2 is refused before anything starts" refused
   close pr; close pw
 
-/-- The line `PID SID START` a `record` spawn wrote to `path`, as numbers. -/
-def recordAt (path : System.FilePath) : IO (List Nat) := do
-  let l ← IO.FS.readFile path
-  return if l.endsWith "\n" then ((l.dropEnd 1).toString.splitOn " ").filterMap String.toNat? else []
+/-- The record a `record` spawn wrote to `path`. -/
+def recordAt (path : System.FilePath) : IO (Option SpawnRecord) := do
+  return SpawnRecord.parse (← IO.FS.readFile path)
 
-/-- `record`: the child's pid, session and start are in the file before its
+/-- `record`: the child's identity and session are in the file before its
 program runs, and the file's lock is free once the caller let go of its own
 while the program still runs; with `ctty` too; a record that cannot be written
 runs no program; an exec that fails after it leaves the line; what it refuses. -/
@@ -381,16 +380,18 @@ def records (t : T) (dir : System.FilePath) : IO Unit := do
   let (ir, iw) ← Posix.pipe
   let pid ← spawn #["cat"] #[] ir devNull (setsid := true) (record := some fd)
   close ir
-  let start ← processStart pid
+  let who ← processIdentity pid
   unlock fd
   match ← lockFile path false with
   | .error e => t.check "record: the lock is free once the caller let go, while the program runs" false s!"errno {e}"
   | .ok again =>
     t.check "record: the lock is free once the caller let go, while the program runs" true
     let line ← recordAt path
-    t.check "the record is the child's pid, its session and its start"
-      (match start with | .ok st => line == [pid.toNat, pid.toNat, st] | .error _ => false)
-      s!"{line} pid {pid} start {repr start}"
+    t.check "the record is the child's identity and its session, the child its leader"
+      (match who with
+        | .ok w => w.pid == pid && line == some (.identity w pid) && line.bind (·.sessionLeader?) == some w
+        | .error _ => false)
+      s!"{repr line} pid {pid} identity {repr who}"
     unlock again
   close iw
   let end_ ← waitOutcome pid
@@ -402,7 +403,9 @@ def records (t : T) (dir : System.FilePath) : IO Unit := do
   unlock fd
   let line ← recordAt path
   t.check "without setsid the record's session is not the child's own"
-    (match line with | [p, s, _] => p == pid.toNat && s != p | _ => false) s!"{line} pid {pid}"
+    (match line with
+      | some r@(.identity p s) => p.pid == pid && s != pid && r.sessionLeader? == none
+      | _ => false) s!"{repr line} pid {pid}"
   discard <| waitpid pid
   -- With ctty, through the same helper.
   let path := dir / "record-ctty"
@@ -415,7 +418,8 @@ def records (t : T) (dir : System.FilePath) : IO Unit := do
   | .error f => t.check "a ctty spawn with record runs" false s!"{repr f}"
   | .ok pid =>
     let line ← recordAt path
-    t.check "a ctty spawn with record: the child leads its session" (line.take 2 == [pid.toNat, pid.toNat]) s!"{line} pid {pid}"
+    t.check "a ctty spawn with record: the child leads its session"
+      ((line.bind (·.sessionLeader?)).map (·.pid) == some pid) s!"{repr line} pid {pid}"
     discard <| waitpid pid
   -- A descriptor the record cannot be written to: no program runs.
   IO.FS.writeFile (dir / "record-ro") ""
@@ -431,9 +435,11 @@ def records (t : T) (dir : System.FilePath) : IO Unit := do
   let r ← trySpawn #[(dir / "missing").toString] (record := some fd)
   unlock fd
   let line ← recordAt path
-  let gone ← match line with | p :: _ => processStart p.toUInt32 | [] => pure (.ok 0)
+  let gone ← match line with
+    | some (.identity p _) => pure (some (← processIdentity p.pid))
+    | _ => pure none
   t.check "an exec that fails after the record fails at exec and leaves the line of a process gone"
-    (r == .error { stage := "exec", errno := 2 } && line.length == 3 && gone matches .error 3) s!"{repr r} {line}"
+    (r == .error { stage := "exec", errno := 2 } && gone == some (.error 3)) s!"{repr r} {repr line} {repr gone}"
   -- What record refuses.
   let r ← trySpawn #["true"] (record := some 999)
   t.check "a record descriptor that is not open fails at dup2 with EBADF" (r == .error { stage := "dup2", errno := 9 }) s!"{repr r}"
@@ -981,6 +987,203 @@ partial def readAll (fd : UInt32) (acc : ByteArray := .empty) : IO ByteArray := 
   let b ← read fd 4096
   if b.size == 0 then close fd; return acc else readAll fd (acc ++ b)
 
+/-- The identity of `pid`; on an errno the check `name` fails with it and none comes back. -/
+def T.identity (t : T) (name : String) (pid : UInt32) : IO (Option ProcessIdentity) := do
+  match ← processIdentity pid with
+  | .ok i => t.check name true; return some i
+  | .error e => t.check name false s!"errno {e}"; return none
+
+/-- Takes the identity of `pid` over and over, at least once, until `r` holds a
+byte: how many times it was `want`, and what ended it otherwise, another result
+or the child's exit, which `kq` watches (an exited child keeps its identity). -/
+partial def identityWhileExec (kq pid r : UInt32) (want : ProcessIdentity) (same : Nat) :
+    IO (Nat × Option String) := do
+  let got ← processIdentity pid
+  unless got == .ok want do return (same, some s!"{repr got}")
+  if (← drainNow r).size > 0 then return (same + 1, none)
+  match ← kqWait kq true with
+  | .ok { exited := #[], .. } => identityWhileExec kq pid r want (same + 1)
+  | ev => return (same + 1, some s!"the poll for the child's exit gave {repr ev}")
+
+/-- Process identities: a fork's child has its own and the parent keeps its; an
+exec keeps it; an exited process not yet reaped still has it; a reaped one is
+ESRCH. Each step waits for what a child says on a pipe or for its exit. -/
+def identities (t : T) : IO Unit := do
+  let me ← IO.Process.getPID
+  if let some mine ← t.identity "processIdentity of this process" me then
+    t.check "it has this pid, a boot UUID and the same value again"
+      (mine.pid == me && mine.boot.length == 36 && (← processIdentity me) == .ok mine) s!"{repr mine}"
+  -- A fork: the shell's background job, which reads the shell's stdin.
+  let (ir, iw) ← Posix.pipe
+  let (or_, ow) ← Posix.pipe
+  let pid ← spawn #["/bin/sh", "-c", "echo ready; read go; exec 3<&0; /bin/cat <&3 & echo $!; wait"] #[] ir ow
+  close ir; close ow
+  t.check "the forking shell is ready" ((← linesOf or_ 1) == "ready\n")
+  if let some before ← t.identity "processIdentity before a fork" pid then
+    discard <| writeAll iw (bytes "go\n")
+    let child := ((← linesOf or_ 1).trimAscii.toString.toNat?.getD 0).toUInt32
+    t.check "the forked cat answers" (← echoed iw or_ "forked\n")
+    if let some forked ← t.identity "processIdentity of the forked child" child then
+      t.check "a fork's child has an identity of its own, in the same boot"
+        (forked.startAbstime != before.startAbstime && forked.pid == child && forked.boot == before.boot)
+        s!"{repr before} {repr forked}"
+    let after ← processIdentity pid
+    t.check "and the parent keeps its own" (after == .ok before) s!"{repr after}"
+  close iw; close or_
+  discard <| waitpid pid
+  -- An exec, the exit and the reap.
+  let (ir, iw) ← Posix.pipe
+  let (or_, ow) ← Posix.pipe
+  let pid ← spawn #["/bin/sh", "-c", "echo ready; read go; exec /bin/cat"] #[] ir ow
+  close ir; close ow
+  t.check "the shell is ready to exec" ((← linesOf or_ 1) == "ready\n")
+  if let some before ← t.identity "processIdentity before an exec" pid then
+    discard <| writeAll iw (bytes "go\n")
+    t.check "the child exec'd cat" (← echoed iw or_ "one\n")
+    let after ← processIdentity pid
+    t.check "an exec keeps the identity" (after == .ok before) s!"{repr before} {repr after}"
+    close iw
+    discard <| (← watchExits #[pid]).wait
+    let zombie ← processIdentity pid
+    t.check "an exited process not yet reaped keeps it" (zombie == .ok before) s!"{repr zombie}"
+    discard <| waitpid pid
+    let reaped ← processIdentity pid
+    t.check "processIdentity of a reaped process is ESRCH" (reaped == .error 3) s!"{repr reaped}"
+  else
+    close iw
+    discard <| waitpid pid
+  close or_
+  -- While a child execs 200 times: every read gives the same identity.
+  let (ir, iw) ← Posix.pipe
+  let (r, w) ← Posix.pipe
+  let pid ← spawn #[(← IO.appPath).toString, "exec-loop-start", "200"] #[] ir w
+  close ir; close w
+  t.check "the exec loop is ready for identities" ((← linesOf r 1) == "ready\n")
+  if let some want ← t.identity "processIdentity before the exec loop" pid then
+    let kq ← kqOpen
+    let watched ← watchExit kq pid
+    t.check "the exec loop's exit is watched" (watched == 0) s!"errno {watched}"
+    -- Without the watch, the loop could not tell that the child died.
+    if watched == 0 then
+      discard <| writeAll iw (bytes "go\n")
+      let (same, other) ← identityWhileExec kq pid r want 0
+      t.check "processIdentity of a child that execs again and again is always the same" other.isNone
+        s!"{same} times, then {other}"
+    close kq
+  close iw
+  let end_ ← waitOutcome pid
+  t.check "that exec loop ran to its end" (end_ == .exited 0) s!"{repr end_}"
+  close r
+  let zero ← processIdentity 0
+  let big ← processIdentity 0x80000000
+  t.check "processIdentity of pid 0 or above 2^31-1 is EINVAL" (zero == .error 22 && big == .error 22)
+  if (← kill 1 0) == 1 then
+    let r ← processIdentity 1
+    t.check "processIdentity of launchd, root's, is EPERM" (r == .error 1) s!"{repr r}"
+  else t.check "skipped: this process may signal launchd (identity)" true
+
+/-- `SpawnRecord.parse`: the two formats, and what is no record. -/
+def spawnRecords (t : T) : IO Unit := do
+  let boot := "01234567-89AB-CDEF-0123-456789abcdef"
+  let id : ProcessIdentity := { boot, pid := 7, startAbstime := 18446744073709551615 }
+  let new := SpawnRecord.parse s!"lpr3 7 7 {boot} 18446744073709551615\n"
+  t.check "parse reads an identity record" (new == some (.identity id 7) && new.bind (·.sessionLeader?) == some id)
+    s!"{repr new}"
+  let old := SpawnRecord.parse "7 7 1700000000000000\n"
+  t.check "parse reads a record of protocol version 2 as one with a start time, which gives no identity"
+    (old == some (.startTime 7 7 1700000000000000) && old.bind (·.sessionLeader?) == none) s!"{repr old}"
+  for line in ["", "\n", "7 7 1", s!"lpr3 7 7 {boot} 1", s!"lpr3 7 7 {boot} 1\n\n", s!"lpr3 7 7 {boot} 1\n7 7 1\n",
+      "7 7\n", "7 7 1 1\n", "7  7 1\n", "07 7 1\n", "7 7 1_000\n", "7 7 -1\n", "0 7 1\n", "7 0 1\n", "2147483648 7 1\n",
+      "7 2147483648 1\n", "7 7 18446744073709551616\n", s!"lpr4 7 7 {boot} 1\n", s!"lpr3 7 7 {boot}\n",
+      s!"lpr3 7 7 {boot} 18446744073709551616\n", s!"lpr3 7 7 {boot.dropEnd 1} 1\n",
+      "lpr3 7 7 0123456789AB-CDEF-0123-456789abcdef- 1\n", "lpr3 7 7 g1234567-89AB-CDEF-0123-456789abcdef 1\n"] do
+    let got := SpawnRecord.parse line
+    t.check s!"parse refuses {line.quote}" got.isNone s!"{repr got}"
+
+/-- A session whose leader, a shell, has a member that is not it: a `cat` on the
+shell's stdin and stdout, which answers while it lives. With `wait` the leader
+waits for it and then becomes a `cat` itself, so a member ended first does not
+end it; else it exits. The leader, the member, and the pipes to write to
+and read from. -/
+def sessionWithMember (wait : Bool) : IO (UInt32 × UInt32 × UInt32 × UInt32) := do
+  let (ir, iw) ← Posix.pipe
+  let (or_, ow) ← Posix.pipe
+  let leader ← spawn #["/bin/sh", "-c", s!"exec 3<&0; /bin/cat <&3 & echo $!{if wait then "; wait; exec /bin/cat <&3" else ""}"]
+    #[] ir ow (setsid := true)
+  close ir; close ow
+  let member := ((← linesOf or_ 1).trimAscii.toString.toNat?.getD 0).toUInt32
+  return (leader, member, iw, or_)
+
+/-- What `killSession` refuses by its leader's identity, and what it then ends: a
+record of protocol version 2 gives it none; another boot's, and a wrong start,
+are refused while a member answers; the right one ends the session; a leader
+that is gone leaves its members to be ended; a member whose `kill` is refused is
+reported. -/
+def sessionLeaders (t : T) : IO Unit := do
+  let (leader, member, iw, or_) ← sessionWithMember true
+  if let some right ← t.identity "processIdentity of a session's leader" leader then
+    t.check "the member answers" (← echoed iw or_ "alive\n")
+    let start ← processStart leader
+    let old := start.toOption.bind fun s => SpawnRecord.parse s!"{leader} {leader} {s}\n"
+    t.check "a record of the old format of a live leader gives killSession nothing to end it by"
+      (old matches some (.startTime ..) && old.bind (·.sessionLeader?) == none) s!"{repr old}"
+    let boot := if right.boot.startsWith "0" then "1" ++ right.boot.drop 1 else "0" ++ right.boot.drop 1
+    let stale := SpawnRecord.parse s!"lpr3 {leader} {leader} {boot} {right.startAbstime}\n"
+    match stale.bind (·.sessionLeader?) with
+    | none => t.check "a record of another boot parses" false s!"{repr stale}"
+    | some who =>
+      let k ← killSession who
+      t.check "killSession refuses a record of another boot" (k == .error .otherBoot) s!"{repr k}"
+    t.check "and the member still answers" (← echoed iw or_ "boot\n")
+    let k ← killSession { right with startAbstime := right.startAbstime + 1 }
+    t.check "killSession refuses a leader identity whose pid another process holds"
+      (k == .error .otherLeader) s!"{repr k}"
+    t.check "and the member still answers after that" (← echoed iw or_ "leader\n")
+    let k ← killSession right
+    t.check "killSession with the right identity ends the leader and the member"
+      (k == .ok { killed := 2, refused := #[], left := #[] }) s!"{repr k}"
+    -- Its stdin still open, so nothing but the kill ends it.
+    let w ← watchExits #[leader, member]
+    t.check "and both have exited" (w.gone == #[leader, member]) s!"{w.gone} {w.watching}"
+  close iw
+  let end_ ← waitOutcome leader
+  t.check "that leader died of SIGKILL" (end_ == .signaled 9) s!"{repr end_}"
+  t.check "and every holder of its pipe's write end is gone" ((← readAll or_).size == 0)
+  -- A leader gone, reaped: no process holds its pid, and its member is ended.
+  let (leader, member', iw, or_) ← sessionWithMember false
+  let who ← t.identity "processIdentity of a leader about to exit" leader
+  let end_ ← waitOutcome leader
+  t.check "that leader exited and is reaped" (end_ == .exited 0) s!"{repr end_}"
+  t.check "its member answers without it" (member' != member && (← echoed iw or_ "orphan\n"))
+  if let some who := who then
+    let k ← killSession who
+    t.check "killSession ends the members of a leader that is gone"
+      (k == .ok { killed := 1, refused := #[], left := #[] }) s!"{repr k}"
+    let w ← watchExits #[member']
+    t.check "and that member has exited, its stdin still open" (w.gone == #[member']) s!"{w.gone} {w.watching}"
+  close iw
+  t.check "and every holder of that pipe's write end is gone" ((← readAll or_).size == 0)
+  -- A member whose kill is refused, in a process with `kill` interposed.
+  let (ir, iw) ← Posix.pipe
+  let (or_, ow) ← Posix.pipe
+  let pid ← spawn #["/bin/cat"] #[] ir ow (setsid := true)
+  close ir; close ow
+  if let some who ← t.identity "processIdentity of a leader to be refused" pid then
+    let self ← IO.appPath
+    let lib := (self.parent.getD ".") / "lean-posix-exec-signal.dylib"
+    let out ← IO.Process.output
+      { cmd := self.toString, args := #["refused-kill", toString pid, who.boot, toString who.startAbstime],
+        env := #[("DYLD_INSERT_LIBRARIES", some lib.toString), ("LEAN_POSIX_TEST_REFUSE_KILL", some (toString pid))] }
+    let want : Except SessionKillError SessionKill := .ok { killed := 0, refused := #[(pid, 1)], left := #[] }
+    t.check "killSession reports a member whose kill is refused with EPERM, and does not count it"
+      (out.exitCode == 0 && out.stdout == s!"{reprStr want}\n") s!"{out.exitCode} {out.stdout.quote} {out.stderr.quote}"
+    t.check "and that member answers" (← echoed iw or_ "refused\n")
+    let k ← killSession who
+    t.check "killSession without the refusal ends it"
+      (k == .ok { killed := 1, refused := #[], left := #[] }) s!"{repr k}"
+  close iw; close or_
+  discard <| waitpid pid
+
 /-- `killSession`: a session whose processes fork and exit while it is ended; a
 session whose leader has exited, its member in a process group of its own; a
 session of root's, every member refused; the sessions it refuses to name. Each
@@ -994,11 +1197,13 @@ def sessions (t : T) : IO Unit := do
   let leader ← spawn #["/bin/sh", "-c", loop] (stdout := w) (setsid := true)
   close w
   let said ← linesOf r 1
+  let some forking ← t.identity "processIdentity of the forking leader" leader
+    | killNow (0 - leader.toInt32); discard <| waitpid leader; close r
   let before ← sessionMembers leader
   t.check "sessionMembers lists a forking session's processes"
     (said == "started\n" && match before with | .ok m => m.contains leader && m.size ≥ 2 | .error _ => false)
     s!"{said.quote} {repr before}"
-  let k ← killSession leader
+  let k ← killSession forking
   t.check "killSession ends a session whose processes fork and exit meanwhile"
     (match k with | .ok k => k.killed ≥ 2 && k.refused.isEmpty && k.left.isEmpty | .error _ => false) s!"{repr k}"
   let after ← sessionMembers leader
@@ -1011,13 +1216,17 @@ def sessions (t : T) : IO Unit := do
   let (r, w) ← Posix.pipe
   let leader ← spawn #["/bin/sh", "-c", "set -m; /bin/sleep 100 & echo $!"] (stdout := w) (setsid := true)
   close w
+  let identity ← t.identity "processIdentity of the leader that exits" leader
   let line ← linesOf r 1
   let job := (line.trimAscii.toString.toNat?.getD 0).toUInt32
+  let some exiting := identity
+    | if job > 1 && job ≤ 0x7fffffff then killNow job.toInt32
+      discard <| waitpid leader; close r
   discard <| (← watchExits #[leader]).wait
   let members ← sessionMembers leader
   t.check "an exited leader not yet reaped is no member; its job in a group of its own is"
     (members == .ok #[job]) s!"{repr members} job {job}"
-  let k ← killSession leader
+  let k ← killSession exiting
   t.check "killSession ends the session of an exited leader"
     (k == .ok { killed := 1, refused := #[], left := #[] }) s!"{repr k}"
   let gone ← processStart job
@@ -1025,8 +1234,9 @@ def sessions (t : T) : IO Unit := do
   let end_ ← waitOutcome leader
   t.check "the leader had exited by itself" (end_ == .exited 0) s!"{repr end_}"
   close r
+  let .ok me ← processIdentity (← IO.Process.getPID) | t.check "processIdentity of the tests" false
   -- A session of root's: notifyd, which launchd starts in a session of its own,
-  -- leads one. Only when notifyd leads it and this process may signal none of its
+  -- leads one, which this user may not read. Only when notifyd leads it and this process may signal none of its
   -- members (so not as root) is it asked to end it. A session gains members only
   -- by a member's fork (setsid makes a new one, setpgid stays in the caller's), and
   -- notifyd starts no programs, so the members checked are the ones killSession
@@ -1046,12 +1256,14 @@ def sessions (t : T) : IO Unit := do
     if mine then
       t.check "skipped: a member of notifyd's session may be signalled by this process" true s!"{repr members}"
     else
-      let k ← killSession sid
-      let want := members.toOption.getD #[] |>.map (·, (1 : UInt32))
-      t.check "killSession of root's session refuses every member with EPERM, and kills none"
-        (k == .ok { killed := 0, refused := want, left := #[] } && !want.isEmpty) s!"{repr k}"
+      -- No identity of it is to be had; one of this boot with its pid stands for it.
+      let k ← killSession { me with pid := sid, startAbstime := 0 }
+      let still ← sessionMembers sid
+      t.check "killSession of a session whose leader this user may not read fails with EPERM, and kills none"
+        (k == .error (.leaderUnreadable 1) && still == members) s!"{repr k} {repr still}"
   t.check "killSession refuses session 0 and launchd's"
-    ((← killSession 0) == .error 22 && (← killSession 1) == .error 22)
+    ((← killSession { me with pid := 0 }) == .error (.errno 22)
+      && (← killSession { me with pid := 1 }) == .error (.errno 22))
   let (r, w) ← Posix.pipe
   let pid ← spawn #[(← IO.appPath).toString, "own-session"] (stdout := w) (setsid := true)
   close w
@@ -1752,9 +1964,15 @@ def main (args : List String) : IO UInt32 := do
     return 0
   | ["own-session"] =>
     -- Started with `setsid`: the session's id is this process's pid.
-    match ← killSession (← IO.Process.getPID) with
-    | .error e => IO.println s!"{e}"
-    | .ok k => IO.println s!"ran {repr k}"
+    let .ok me ← processIdentity (← IO.Process.getPID) | return 1
+    match ← killSession me with
+    | .error (.errno e) => IO.println s!"{e}"
+    | r => IO.println s!"ran {repr r}"
+    return 0
+  | ["refused-kill", pid, boot, start] =>
+    let who : ProcessIdentity :=
+      { boot, pid := (pid.toNat?.getD 0).toUInt32, startAbstime := (start.toNat?.getD 0).toUInt64 }
+    IO.println (reprStr (← killSession who))
     return 0
   | ["winch"] =>
     let kq ← kqOpen
@@ -1948,6 +2166,9 @@ def main (args : List String) : IO UInt32 := do
     kq t dir
     exits t
     sessions t
+    sessionLeaders t
+    identities t
+    spawnRecords t
     kqView t dir
     starts t
     processes t

@@ -93,13 +93,13 @@ static int add_fchdir(posix_spawn_file_actions_t *fa, int fd) {
 #endif
 }
 
-/* The ctty helper's protocol, version 2, which helper/ctty.c speaks too: its
+/* The ctty helper's protocol, version 3, which helper/ctty.c speaks too: its
    first argument is the marker, and the first 8 bytes it writes to the result
    pipe are the greeting. A helper of another version refuses the marker and
    writes no greeting. `lake test` spawns through the helper, so a mismatch
    between the two copies fails it. */
-#define CTTY_MARKER "--lean-posix-ctty-v2"
-#define CTTY_GREETING "lpctty2\n"
+#define CTTY_MARKER "--lean-posix-ctty-v3"
+#define CTTY_GREETING "lpctty3\n"
 
 static uint64_t failed(int stage, int err) {
     return (1ULL << 63) | ((uint64_t)(stage & 0xff) << 32) | (uint32_t)err;

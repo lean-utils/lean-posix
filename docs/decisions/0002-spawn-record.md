@@ -4,6 +4,9 @@ Status: settled with the models on 2026-11-14 in item qgxw6v, as the item
 asked (consult rounds 20261114-191425-be0f and 20261114-191739-3362, sol and
 argon, both accepting option B as written below).
 
+The line's format and the helper's protocol version changed on 2026-11-28
+(`0006-process-identity.md`); the rest stands.
+
 ## Context
 
 rr2's item mjqrkj needs every child rr2 spawns (the agent, an audit round, a

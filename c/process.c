@@ -1,7 +1,7 @@
 /*
  * The process bindings of Posix/Process.lean, whose doc comments are the
- * contract: `struct proc_bsdinfo`, `struct rusage`, `audit_token_t` and every
- * constant come from the SDK's headers.
+ * contract: `struct proc_bsdinfo`, `struct rusage`, `struct rusage_info_v0`,
+ * `audit_token_t` and every constant come from the SDK's headers.
  */
 #include <errno.h>
 #include <libproc.h>
@@ -14,6 +14,7 @@
 #include <sys/event.h>
 #include <sys/proc_info.h>
 #include <sys/resource.h>
+#include <sys/sysctl.h>
 #include <unistd.h>
 
 #include <lean/lean.h>
@@ -65,6 +66,18 @@ LEAN_EXPORT lean_obj_res lean_posix_process_start_raw(uint32_t pid) {
         r = (1ull << 63) | (uint64_t)(e != 0 ? e : EIO);
     }
     return lean_io_result_mk_ok(lean_box_uint64(r));
+}
+
+static lean_object *except_error(uint32_t e) {
+    lean_object *r = lean_alloc_ctor(0, 1, 0);
+    lean_ctor_set(r, 0, lean_box_uint32(e));
+    return r;
+}
+
+static lean_object *except_ok(lean_object *v) {
+    lean_object *r = lean_alloc_ctor(1, 1, 0);
+    lean_ctor_set(r, 0, v);
+    return r;
 }
 
 LEAN_EXPORT lean_obj_res lean_posix_peak_rss(void) {
@@ -130,18 +143,6 @@ static int members(pid_t sid, const pid_t *skip, size_t nskip, pid_t **out) {
     return k;
 }
 
-static lean_object *except_error(uint32_t e) {
-    lean_object *r = lean_alloc_ctor(0, 1, 0);
-    lean_ctor_set(r, 0, lean_box_uint32(e));
-    return r;
-}
-
-static lean_object *except_ok(lean_object *v) {
-    lean_object *r = lean_alloc_ctor(1, 1, 0);
-    lean_ctor_set(r, 0, v);
-    return r;
-}
-
 static lean_object *pid_array(const pid_t *p, size_t n) {
     lean_object *a = lean_alloc_array(n, n);
     for (size_t i = 0; i < n; i++) lean_array_set_core(a, i, lean_box_uint32((uint32_t)p[i]));
@@ -162,6 +163,30 @@ LEAN_EXPORT lean_obj_res lean_posix_session_members(uint32_t sid) {
     lean_object *a = pid_array(m, (size_t)n);
     free(m);
     return lean_io_result_mk_ok(except_ok(a));
+}
+
+/* `Except UInt32 String`: the boot session's UUID, or the errno. */
+LEAN_EXPORT lean_obj_res lean_posix_boot_session_raw(void) {
+    char uuid[64];
+    size_t n = sizeof uuid - 1;
+    if (sysctlbyname("kern.bootsessionuuid", uuid, &n, NULL, 0) != 0)
+        return lean_io_result_mk_ok(except_error((uint32_t)errno));
+    uuid[n] = '\0';
+    /* Anything but a UUID's 36 characters would make a record nothing reads. */
+    if (strlen(uuid) != 36) return lean_io_result_mk_ok(except_error(EIO));
+    return lean_io_result_mk_ok(except_ok(lean_mk_string(uuid)));
+}
+
+/* `Except UInt32 UInt64`: when `pid` started, in the kernel's absolute time
+   units (`ri_proc_start_abstime`), a zombie's too, or the errno. `pid` is 1 to
+   2^31-1, which the caller makes sure of. */
+LEAN_EXPORT lean_obj_res lean_posix_start_abstime_raw(uint32_t pid) {
+    struct rusage_info_v0 info;
+    if (proc_pid_rusage((int)pid, RUSAGE_INFO_V0, (rusage_info_t *)&info) != 0) {
+        int e = errno;
+        return lean_io_result_mk_ok(except_error((uint32_t)(e != 0 ? e : EIO)));
+    }
+    return lean_io_result_mk_ok(except_ok(lean_box_uint64(info.ri_proc_start_abstime)));
 }
 
 /* In libproc from macOS 14.2, declared there without an availability

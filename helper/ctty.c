@@ -6,19 +6,21 @@
  * Lake builds it as the target `lean-posix-ctty`; the library looks for it next
  * to `IO.appPath`.
  *
- * Protocol version 2, which c/spawn.c speaks too:
+ * Protocol version 3, which c/spawn.c speaks too:
  *
- *     lean-posix-ctty --lean-posix-ctty-v2 FD SETSID CTTY RECORD N PATH... ARG...
+ *     lean-posix-ctty --lean-posix-ctty-v3 FD SETSID CTTY RECORD N PATH... ARG...
  *
  * spawned with the child's stdin, stdout and stderr already in place and the
  * child's environment. FD is the write end of the result pipe, inherited; SETSID
  * and CTTY are 1 or 0; RECORD is 0 or an inherited descriptor above 2; then N
  * paths to try in order and the program's arguments. The helper makes FD
- * close-on-exec and writes the greeting `lpctty2\n` to it; then it calls setsid
+ * close-on-exec and writes the greeting `lpctty3\n` to it; then it calls setsid
  * (if SETSID is 1) and ioctl(0, TIOCSCTTY) (if CTTY is 1); with RECORD, it
- * writes the line `PID SID START\n` (decimal: its pid, which the program keeps,
- * its session, and its start in microseconds since the epoch from proc_pidinfo,
- * as `Posix.processStart` gives it) to RECORD, fsyncs it and closes it, so the
+ * writes the line `lpr3 PID SID BOOT ABSTIME\n` (its pid, which the program
+ * keeps, and its session, in decimal; the boot session's UUID,
+ * `kern.bootsessionuuid`; and its start, `ri_proc_start_abstime` of
+ * proc_pid_rusage, in decimal: the identity `Posix.processIdentity` gives, which
+ * `Posix.SpawnRecord.parse` reads) to RECORD, fsyncs it and closes it, so the
  * program never holds it; then it execve's each path in turn, as `trySpawn`
  * without ctty tries them. On a failure it writes a record of two native ints,
  * the stage (0 the exec, 3 setsid, 7 TIOCSCTTY, 9 the identity record) and the
@@ -37,11 +39,12 @@
 #include <stdio.h>
 #include <string.h>
 #include <sys/ioctl.h>
-#include <sys/proc_info.h>
+#include <sys/resource.h>
+#include <sys/sysctl.h>
 #include <unistd.h>
 
-#define CTTY_MARKER "--lean-posix-ctty-v2"
-#define CTTY_GREETING "lpctty2\n"
+#define CTTY_MARKER "--lean-posix-ctty-v3"
+#define CTTY_GREETING "lpctty3\n"
 
 extern char **environ;
 
@@ -69,19 +72,26 @@ static int write_all(int fd, const void *buf, size_t n) {
 
 static int flag(const char *s) { return strcmp(s, "0") == 0 || strcmp(s, "1") == 0; }
 
-/* Writes this process's `PID SID START\n` to `fd`, fsyncs and closes it: 0, or
+/* Writes this process's `lpr3 PID SID BOOT ABSTIME\n` to `fd`, fsyncs and closes it: 0, or
    the errno of what failed (`fd` closed in any case). */
 static int publish(int fd) {
-    struct proc_bsdinfo info;
-    char line[80];
+    struct rusage_info_v0 info;
+    char boot[64], line[160];
+    size_t n = sizeof boot - 1;
     pid_t pid = getpid(), sid = getsid(0);
     int e = 0;
     if (sid < 0) e = errno;
-    else if ((errno = 0), proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, (int)sizeof info) != (int)sizeof info)
+    else if (sysctlbyname("kern.bootsessionuuid", boot, &n, NULL, 0) != 0
+             || proc_pid_rusage(pid, RUSAGE_INFO_V0, (rusage_info_t *)&info) != 0)
         e = errno != 0 ? errno : EIO;
     if (e == 0) {
-        int k = snprintf(line, sizeof line, "%d %d %llu\n", (int)pid, (int)sid,
-                         (unsigned long long)info.pbi_start_tvsec * 1000000ull + info.pbi_start_tvusec);
+        boot[n] = '\0';
+        /* Anything but a UUID's 36 characters would make a record nothing reads. */
+        if (strlen(boot) != 36) e = EIO;
+    }
+    if (e == 0) {
+        int k = snprintf(line, sizeof line, "lpr3 %d %d %s %llu\n", (int)pid, (int)sid, boot,
+                         (unsigned long long)info.ri_proc_start_abstime);
         int r;
         if (write_all(fd, line, (size_t)k) < 0) e = errno;
         else {

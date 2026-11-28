@@ -33,7 +33,7 @@ header), which does `setsid`, `ioctl(TIOCSCTTY)` and the `execve`s, and reports
 a failure through a pipe whose write end closes on exec
 (`docs/decisions/0001-ctty-helper.md`). A spawn with `record` goes through it
 too: no code of the caller's runs in a `posix_spawn` child before its exec, so
-the helper writes the child's identity (pid, session, start time) to the
+the helper writes the child's identity (pid, session, boot and start) to the
 descriptor given, durably, before it executes the program
 (`docs/decisions/0002-spawn-record.md`). The helper is looked for next to
 `IO.appPath`: a program that spawns with `ctty` or `record` installs it there.
@@ -201,10 +201,12 @@ not below 2^31.
 
 With `record := some fd`, the child publishes its own identity before its
 program runs: it is started through the helper, which, once the session is made
-(`setsid`) and the terminal taken (`ctty`), writes the line `PID SID START\n`
-(decimal: the child's pid, which the program keeps; its session, the pid itself
-with `setsid`; and its start, in microseconds since the epoch, as
-`processStart` gives it) to `fd` at its offset, `fsync`s it and closes its copy,
+(`setsid`) and the terminal taken (`ctty`), writes the line
+`lpr3 PID SID BOOT ABSTIME\n` (the child's pid, which the program keeps; its
+session, the pid itself with `setsid`; and the boot and start of its
+`ProcessIdentity`, as `processIdentity` gives them; `SpawnRecord.parse` reads
+the line) to `fd` at its offset (the caller gives a file that holds nothing
+there, `SpawnRecord.parse`), `fsync`s it and closes its copy,
 and only then executes the program, which never holds `fd`. When that fails,
 the program does not run and the spawn fails at `record` with the errno. A
 failed exec after it leaves the line of a process that ran nothing. `fd` is the
