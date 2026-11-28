@@ -15,11 +15,11 @@ dszbfy lean-posix: `enter` and `reenter` report success when writing the screen 
 bzwy6h lean-posix: the reads allocate the whole requested size before knowing a byte can be read
 oxhcpy lakefile: with no MACOSX_DEPLOYMENT_TARGET, the host's macOS version is in no trace of the C objects
 urs4gu lean-posix: test that the spawn's /dev/null and result pipe write end stay above 2
+atkubz lean-posix: test the record barrier with the helper held before it publishes
 
 ## Proposed
 
 pms2lm lean-posix: a ctty spawn near ARG_MAX fails at the helper where the program alone would start
-atkubz lean-posix: test the record barrier with the helper held before it publishes
 pye4nf lean-posix: push main and the pin/<sha12> tag of wd54aa to origin after its integration
 eqihuw lean-posix: an ending signal handled on another thread during a terminal change can leave the terminal raw
 42f4wb lean-posix: a signal the program once ignored or caught can end it at a later reenter
