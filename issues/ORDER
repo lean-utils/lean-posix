@@ -21,7 +21,6 @@ alityj lean-posix: record the owner's accepted limits in DECISIONS.md and state 
 
 ## Proposed
 
-w67hpa lean-posix: a successor started in the background with a pending signal dies leaving the full screen entered
 skeuqi lean-posix: a signal another thread is handling when execResume's execv ends that thread is lost
 rmn3f2 lean-posix: let a successor read or set the handed mouse mode without clearing the screen
 on3gu4 lean-posix: processAuditToken could say EPERM of a live child of the same user that execs
