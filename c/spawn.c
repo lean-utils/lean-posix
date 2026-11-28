@@ -322,14 +322,20 @@ LEAN_EXPORT lean_obj_res lean_posix_spawn(b_lean_obj_arg paths, b_lean_obj_arg a
             if (r != 0) res = failed(STAGE_DUP2, r);
         }
         /* Under POSIX_SPAWN_CLOEXEC_DEFAULT only what the actions name stays
-           open: the 0, 1 and 2 the child inherits as they are (one the parent
-           has closed stays closed), and `keep`, close-on-exec cleared in the
-           child only. */
-        for (int i = 0; i < 3 && only && !res; i++)
-            if (fds[i] == -1 && fcntl(i, F_GETFD) >= 0) {
+           open: the 0, 1 and 2 the child inherits as they are, and `keep`,
+           close-on-exec cleared in the child only. A 0, 1 or 2 the parent has
+           closed, or whose descriptor is close-on-exec, is not named, so it is
+           closed in the child: a close-on-exec one is no stream of the child's
+           but something that took the number: a pipe end, or a kqueue, which
+           posix_spawn refuses to inherit (EBADF). */
+        for (int i = 0; i < 3 && only && !res; i++) {
+            if (fds[i] != -1) continue;
+            int fl = fcntl(i, F_GETFD);
+            if (fl >= 0 && !(fl & FD_CLOEXEC)) {
                 r = posix_spawn_file_actions_addinherit_np(&fa, i);
                 if (r != 0) res = failed(STAGE_DUP2, r);
             }
+        }
         for (size_t i = 0; i < nk && !res; i++) {
             r = posix_spawn_file_actions_addinherit_np(&fa, (int)lean_unbox_uint32(lean_array_get_core(keep, i)));
             if (r != 0) res = failed(STAGE_DUP2, r);

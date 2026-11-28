@@ -1,6 +1,5 @@
 ## Next, in order
 
-xk4ozb lean-posix: `keep` fails with EBADF when the caller was started with its 0 closed
 ushjt5 lean-posix: openPty starts the slave's termios from the pty's own attributes
 rrorao lean-posix: lakefile rebuilds the C when the deployment target changes, and say where a dependency's ctty helper lands
 7jmon7 lean-posix: retire c/abi.c and the inline-expression rules now that Posix/ has no extern c inline
@@ -45,5 +44,7 @@ dszbfy lean-posix: `enter` and `reenter` report success when writing the screen 
 swib6l lean-posix: installHandlers leaves the terminal unrestored when abort or a fault meets an ignored signal
 gcygzj lean-posix: reenter can end the process for a signal sent while installHandlers left it ignored
 4huuwf lean-posix: a signal set to ignored on another thread during installHandlers can get the handler
+urs4gu lean-posix: test that the spawn's /dev/null and result pipe write end stay above 2
+sqd2aa lean-posix: `keep` still fails with EBADF for an inherited 0, 1 or 2 that is close-on-fork or a kqueue
 
 ## Needs a decision

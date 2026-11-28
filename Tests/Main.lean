@@ -385,6 +385,18 @@ def kept (t : T) (dir : System.FilePath) : IO Unit := do
   let refused ← (do discard <| trySpawn #["true"] (keep := some #[2]); pure false) <|> pure true
   t.check "a kept descriptor 0, 1 or 2 is refused before anything starts" refused
   close pr; close pw
+  -- The caller's own 0, 1 or 2 closed and the number taken by a close-on-exec
+  -- descriptor: with `keep`, an inherited stream so taken stays closed in the
+  -- child, while one that is not close-on-exec and an explicit one are passed on.
+  for (case, want, what) in
+      [("inherit", 7, "inherited streams that are not close-on-exec are passed on"),
+       ("kqueue", 6, "a kqueue at the caller's 0 is not passed on as stdin"),
+       ("pipes", 0, "close-on-exec pipe ends at the caller's 0, 1 and 2 are not passed on"),
+       ("explicit", 3, "explicit streams are given while the caller's 0, 1 and 2 are close-on-exec"),
+       ("record", 6, "through the helper, a kqueue at the caller's 0 is not passed on as stdin")] do
+    let out ← IO.Process.output
+      { cmd := (← IO.appPath).toString, args := #["kept-std", case, (dir / s!"kept-std-{case}").toString] }
+    t.check s!"keep: {what}" (out.exitCode == want) s!"exit {out.exitCode}, wanted {want}"
 
 /-- The record a `record` spawn wrote to `path`. -/
 def recordAt (path : System.FilePath) : IO (Option SpawnRecord) := do
@@ -470,8 +482,9 @@ def records (t : T) (dir : System.FilePath) : IO Unit := do
     let refused ← (do discard act; pure false) <|> pure true
     t.check s!"a record descriptor that is {name} is refused before anything starts" refused
   close pr; close pw
-  -- With the caller's 0 closed, the result pipe takes no number the child's own
-  -- 0 would show, with `keep` (which inherits an open 0).
+  -- With the caller's 0 closed, the child's 0 stays closed through the helper
+  -- with `keep`: the result pipe takes no such number, and a close-on-exec
+  -- descriptor there would not be passed on.
   let out ← IO.Process.output
     { cmd := (← IO.appPath).toString, args := #["record-closed-stdin", (dir / "record-closed").toString] }
   t.check "record with the caller's 0 closed and keep: the child's 0 stays closed"
@@ -2242,8 +2255,7 @@ def main (args : List String) : IO UInt32 := do
     -- Its 0 closed here, just before the spawns (one closed by whoever starts
     -- this program is taken by the runtime as it starts): the spawn's
     -- descriptor of `dir` takes no number the child's own 0 would show, with
-    -- `keep` (which inherits an open 0) too. The child is a shell, which opens
-    -- nothing at 0 as it starts.
+    -- `keep` too. The child is a shell, which opens nothing at 0 as it starts.
     close 0
     let pid ← spawn #["/bin/sh", "-c", "if (: 9<&0) 2>/dev/null; then echo 0 open; else echo 0 closed; fi"]
       (keep := some #[]) (cwd := some dir)
@@ -2262,6 +2274,48 @@ def main (args : List String) : IO UInt32 := do
     let code ← waitpid pid
     unlock fd
     return code
+  | ["kept-std", case, path] =>
+    -- Exits with the bits (1, 2, 4) of the 0, 1 and 2 open in a child spawned
+    -- with `keep`; 99 when the descriptors did not take the numbers meant, 100
+    -- plus the errno of a spawn that failed. The child is a shell, which looks
+    -- without opening anything at them. `explicit` exits 98 unless the child's 0
+    -- is a character device (`/dev/null`) and what it writes to its 1 arrives on
+    -- the pipe given as `stdout`. `record` spawns through the helper, `path` the
+    -- record's file, opened while 0 is still taken (99 when it cannot be), and
+    -- exits 97 when no record is in it.
+    let mut out := inherit
+    let mut in_ := inherit
+    let mut record := none
+    let mut marker := none
+    if case == "record" then
+      let .ok fd ← lockFile path false | return 99
+      record := some fd
+    if case == "kqueue" || case == "record" then
+      close 0
+      if (← kqOpen) != 0 then return 99
+    else if case != "inherit" then
+      close 0; close 1; close 2
+      let (a, b) ← Posix.pipe
+      let (c, d) ← Posix.pipe
+      if a != 0 || b != 1 || c != 2 then return 99
+      if case == "explicit" then
+        in_ := devNull
+        out := d
+        marker := some (c, d)
+    let say := if marker.isSome then "[ -c /dev/fd/0 ] && printf m; " else ""
+    match ← trySpawn #["/bin/sh", "-c",
+        say ++ "r=0; [ -e /dev/fd/0 ] && r=$((r+1)); [ -e /dev/fd/1 ] && r=$((r+2)); [ -e /dev/fd/2 ] && r=$((r+4)); exit $r"]
+        #[] in_ out (keep := some #[]) (record := record) with
+    | .ok pid =>
+      let code ← waitpid pid
+      if let some (r, w) := marker then
+        -- Closed first: with nothing written the read finds the pipe's end.
+        close w
+        if text (← read r 8) != "m" then return 98
+      if record.isSome then
+        if (SpawnRecord.parse (← IO.FS.readFile path)).isNone then return 97
+      return code
+    | .error f => return 100 + f.errno
   | ["open-fds", limit] =>
     -- An ioctl on each number, which opens nothing: EBADF (9) when it is closed.
     let open_ ← (List.range (limit.toNat?.getD 0)).filterM fun fd => do

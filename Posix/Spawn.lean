@@ -60,7 +60,9 @@ unless the spawn names the ones it keeps (`keep`): then the child has its 0, 1
 and 2 and those only (`POSIX_SPAWN_CLOEXEC_DEFAULT`,
 `posix_spawn_file_actions_addinherit_np`), each kept one at its own number and
 open across the child's exec, while the parent's stays as it is, close-on-exec
-included, so no copy is made and none is left behind on a failure.
+included, so no copy is made and none is left behind on a failure. An inherited
+0, 1 or 2 that is close-on-exec in the parent is closed in the child
+(`trySpawn`).
 
 With `cwd`, the child starts in that directory. The parent opens it first
 (`O_SEARCH`) and the spawn changes the child's directory by that descriptor
@@ -122,7 +124,8 @@ sure of (`trySpawn` throws otherwise). With `keep` some descriptors, each above
 2 and below 2^31, which the caller makes sure of as for the three streams
 (`trySpawn` throws otherwise), and open (one that is not is refused at `dup2`
 like a source), the child has
-its 0, 1 and 2 and those only; `none` leaves it every descriptor the parent has
+its 0, 1 and 2 (an `inherit` one that is close-on-exec in the parent closed) and
+those only; `none` leaves it every descriptor the parent has
 without close-on-exec. With `cwd`, the child (or the helper) starts in that
 directory, opened by the parent first. -/
 private def spawnRaw (paths argv env : @& Array String) (stdin stdout stderr : UInt32) (setsid ctty : Bool)
@@ -196,9 +199,12 @@ started. Throws, starting nothing, when a descriptor is 0, 1 or 2, which
 the child's own setup would overwrite.
 
 With `keep := some fds`, the child gets its 0, 1 and 2 (`stdin`, `stdout` and
-`stderr` as given; one given as `inherit` that the parent has closed stays
-closed) and the descriptors `fds` at their own numbers, open across its exec,
-and no other: none of the parent's, whether close-on-exec or not, and with
+`stderr` as given; one given as `inherit` that the parent has closed, or whose
+number holds a close-on-exec descriptor in the parent, is closed in the child:
+such a descriptor, a pipe end or a kqueue opened after the stream was closed,
+is not the caller's stream, and a caller whose stream is close-on-exec gives it
+to the child by clearing that flag) and the descriptors `fds` at their own
+numbers, open across its exec, and no other: none of the parent's, whether close-on-exec or not, and with
 `ctty` none of the helper's. The parent's descriptors stay as they are, `fds`
 close-on-exec ones included: nothing is copied, so nothing is left open on a
 failure. Each of `fds` must be open, else the spawn fails at `dup2` with EBADF
