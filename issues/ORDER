@@ -1,6 +1,7 @@
 ## Next, in order
 
 wd54aa lean-posix: reclaim the full screen after a stop: report SIGCONT, a re-entry op, a read that cannot block in canonical mode, and a background-safe ending handler
+3pbobp lean-posix: keep the terminal restorable across a hand-over to a new build: signals blocked over execv, taken by a constructor, SA_ONSTACK
 ilovqt Licence: Apache License 2.0, as Lean itself
 u7ijrz lean-posix: signal a process by its audit token, so a kill cannot reach a process that took a reused pid (probe first)
 
