@@ -38,14 +38,20 @@ LEAN_EXPORT lean_obj_res lean_posix_exec(b_lean_obj_arg argv, b_lean_obj_arg wha
     return lean_io_result_mk_ok(lean_box(0));
 }
 
+/* `kill(2)`: 0 or the errno. 0 (the caller's group), -1 (every process the
+   caller may signal) and INT32_MIN (no group's negation) are EINVAL and never
+   reach the kernel. */
+static uint32_t send_signal(int32_t pid, int sig) {
+    if (pid == 0 || pid == -1 || pid == INT32_MIN) return EINVAL;
+    return kill((pid_t)pid, sig) == 0 ? 0 : (uint32_t)errno;
+}
+
 LEAN_EXPORT lean_obj_res lean_posix_kill_now(int32_t pid) {
-    kill((pid_t)pid, SIGKILL);
-    return lean_io_result_mk_ok(lean_box(0));
+    return lean_io_result_mk_ok(lean_box_uint32(send_signal(pid, SIGKILL)));
 }
 
 LEAN_EXPORT lean_obj_res lean_posix_kill(int32_t pid, uint32_t sig) {
-    uint32_t r = kill((pid_t)pid, (int)sig) == 0 ? 0 : (uint32_t)errno;
-    return lean_io_result_mk_ok(lean_box_uint32(r));
+    return lean_io_result_mk_ok(lean_box_uint32(send_signal(pid, (int)sig)));
 }
 
 LEAN_EXPORT lean_obj_res lean_posix_alarm(uint32_t seconds) {

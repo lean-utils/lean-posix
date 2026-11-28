@@ -76,7 +76,8 @@ Modules, each under `Posix/`, all in `namespace Posix`:
   `c/pty.c`, with `struct termios`, `struct winsize` and the constants from
   the SDK's headers.
 - `Process.lean`: `exec` (`execvp` in place), `execResume` (`execv` of
-  `path --resume`), `killNow` (SIGKILL to a process or group), `kill` (any signal, the errno), `alarm`,
+  `path --resume`), `killNow` (SIGKILL to a process or group, the errno), `kill` (any signal, the errno;
+  both refuse 0, -1 and -2^31), `alarm`,
   `defaultSignals`, `defaultPipe`, `processStart` (`proc_pidinfo` start time;
   its raw encoding `processStartRaw` private),
   `ProcessIdentity` and `processIdentity` (boot UUID, pid and start in
@@ -101,7 +102,8 @@ Modules, each under `Posix/`, all in `namespace Posix`:
   session written by the helper before the exec); with `keep`, the child gets the descriptors named
   and no other, by `POSIX_SPAWN_CLOEXEC_DEFAULT`; with `cwd`, it starts in that
   directory, opened by the parent first, a failure the stage `chdir`; `SpawnFailure`, `inherit`, `devNull`,
-  `cttyHelperName`), `pipe`, `waitpid`, `waitOutcome` (`ExitOutcome`: an exit
+  `cttyHelperName`), `pipe`, `waitpid`, `waitOutcome` (both refuse a pid that is
+  no positive `pid_t`; `ExitOutcome`: an exit
   code or a signal, decoded by `ExitOutcome.ofStatus` with theorems),
   `writeAll`. The raw encoding (`spawnRaw`) is private. One
   process-wide lock (`spawnLock`) serializes `pipe` and spawn. Its C is
@@ -163,7 +165,8 @@ module imports another; nothing here imports a consumer. The tests import
   `Diag/SpawnStress.lean` write their declarations, and in the tests some
   constants and layouts, by hand, unchecked.
 - Privileged or process-wide effects: `exec`/`execResume` replace the
-  process; `killNow` and `kill` signal any pid or group the caller names, and
+  process; `killNow` and `kill` signal any pid or group the caller names (not the
+  caller's group as 0, nor every process as -1), and
   `killSession` every process of the session whose leader's identity it is given,
   but the caller's own;
   `signalAuditToken` the process its token names, which any pid the caller may

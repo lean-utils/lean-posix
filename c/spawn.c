@@ -42,7 +42,14 @@ LEAN_EXPORT lean_obj_res lean_posix_pipe_raw(void) {
     return lean_io_result_mk_ok(lean_box_uint64(r));
 }
 
+/* Whether `pid` names one process to wait for: a positive `pid_t`. To
+   `waitpid(2)` 0 and a negative one mean any child, of a group or of all. */
+static int one_process(uint32_t pid) {
+    return pid > 0 && pid <= INT32_MAX;
+}
+
 LEAN_EXPORT lean_obj_res lean_posix_waitpid(uint32_t pid) {
+    if (!one_process(pid)) return lean_io_result_mk_error(lean_decode_io_error(EINVAL, NULL));
     int s = 0, r;
     do r = waitpid((pid_t)pid, &s, 0);
     while (r < 0 && errno == EINTR);
@@ -56,6 +63,7 @@ LEAN_EXPORT lean_obj_res lean_posix_waitpid(uint32_t pid) {
 /* The raw status of the child's end: a stop or continue report (low 7 bits
    _WSTOPPED) is passed by and the wait goes on. */
 LEAN_EXPORT lean_obj_res lean_posix_wait_status(uint32_t pid) {
+    if (!one_process(pid)) return lean_io_result_mk_error(lean_decode_io_error(EINVAL, NULL));
     int s = 0, r;
     do r = waitpid((pid_t)pid, &s, 0);
     while ((r < 0 && errno == EINTR) || (r >= 0 && (WIFSTOPPED(s) || WIFCONTINUED(s))));

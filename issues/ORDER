@@ -1,6 +1,5 @@
 ## Next, in order
 
-cdpga6 lean-posix: killNow, kill and the waits refuse a pid number that means a group or every process by accident
 tuw6vt lean-posix: Posix.exec with an empty argv passes NULL to execvp
 nmze72 lean-posix: dupPrivate and dup2 report failure, and dupPrivate's copy is close-on-exec from the start
 fqhwlg lean-posix: watchSession, ExitWatch and processStart report their real failures

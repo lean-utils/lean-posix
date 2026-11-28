@@ -28,7 +28,11 @@
  * it a second time, and says "listed twice" on stderr when it did. Whatever the
  * fault, a `kill` of it that sends a signal ends this process with status 4, and
  * a wait of `killSession`'s (a `kevent` for 64 events with no end) while no
- * signal of it was sent, which would never return, with status 5.
+ * signal of it was sent, which would never return, with status 5. With
+ * LEAN_POSIX_TEST_GUARD_PIDS set (`tests refused-pids`), a `kill` of 0, -1 or
+ * INT32_MIN ends this process with status 7 before it reaches the kernel, so a
+ * library that does not refuse them signals nothing, and `kill(INT32_MAX, 0)`,
+ * a pid no process has, answers 0: how the tests see that the guard is there.
  */
 #include <errno.h>
 #include <libproc.h>
@@ -36,6 +40,7 @@
 #include <sched.h>
 #include <signal.h>
 #include <stdatomic.h>
+#include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/event.h>
@@ -103,6 +108,10 @@ static pid_t faulted(const char *fault) {
 }
 
 static int watched_kill(pid_t pid, int sig) {
+    if (getenv("LEAN_POSIX_TEST_GUARD_PIDS")) {
+        if (pid == 0 || pid == -1 || pid == INT32_MIN) _exit(7);
+        if (pid == INT32_MAX && sig == 0) return 0;
+    }
     const char *p = getenv("LEAN_POSIX_TEST_KILL_PID");
     if (p && pid == atoi(p) && sig != 0) _exit(4);
     return kill(pid, sig);

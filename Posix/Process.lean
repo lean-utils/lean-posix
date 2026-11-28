@@ -53,15 +53,20 @@ signals' actions during the call: putting them back would undo it. The C is
 @[extern "lean_posix_exec_resume"]
 opaque execResume (path : @& String) (successorTakes : Bool := false) : IO UInt32
 
-/-- SIGKILL to `pid`; `pid` negative is a process group. -/
+/-- SIGKILL to the process `pid`, or, `pid` below -1, to the process group `-pid`:
+`kill`'s result and refusals with `sig` 9. 0 when it was sent, or the errno. -/
 @[extern "lean_posix_kill_now"]
-opaque killNow (pid : Int32) : IO Unit
+opaque killNow (pid : Int32) : IO UInt32
 
-/-- Sends signal `sig` to `pid` (`pid` below -1 is the process group `-pid`, 0 the
-caller's group, -1 every process the caller may signal, as macOS's `kill(2)` says;
-`sig` 0 only checks that the process can be signalled): 0 when it was sent,
+/-- Sends signal `sig` to the process `pid`, or, `pid` below -1, to the process
+group `-pid` (`sig` 0 only checks that it can be signalled): 0 when it was sent,
 or the errno: ESRCH (3) when no process has that pid; EPERM (1) when it is not the
-caller's to signal; EINVAL (22) for no such signal. A child that exited and is not
+caller's to signal; EINVAL (22) for no such signal, and for `pid` 0, -1 and
+-2^31, which are refused with nothing signalled. To macOS's `kill(2)` 0 is the
+caller's group and -1 every process the caller may signal, which a number gone
+wrong (a sentinel 0xFFFFFFFF as an `Int32` is -1) would name by accident; there
+is no call here that signals either. Every other negative number is taken as a
+group, one from a wrong conversion too. A child that exited and is not
 reaped yet still has its pid: the signal is "sent" (0) and does nothing (measured on
 macOS 27), so ESRCH means the pid is free, and may already be another process's. -/
 @[extern "lean_posix_kill"]

@@ -775,7 +775,7 @@ def waiter : IO (UInt32 × IO.Process.Child { stdin := .piped, stdout := .null }
   return (child.pid, child)
 
 def exits (t : T) : IO Unit := do
-  let end_ (pid : UInt32) := killNow pid.toInt32
+  let end_ (pid : UInt32) : IO Unit := discard <| killNow pid.toInt32
   -- Live processes, watched, then ended: the wait returns once both have exited.
   let (a, ca) ← waiter
   let (b, cb) ← waiter
@@ -851,7 +851,7 @@ def kqView (t : T) (dir : System.FilePath) : IO Unit := do
   -- A process's exit, watched on the same kqueue: its pid, no descriptor.
   let (a, ca) ← waiter
   t.check "watchExit on kqWait's kqueue" ((← watchExit k a) == 0)
-  killNow a.toInt32
+  discard <| killNow a.toInt32
   let r ← kqWait k false
   t.check "kqWait: a watched process exited" (r == .ok { exited := #[a] }) s!"{repr r}"
   discard ca.wait
@@ -884,7 +884,7 @@ def starts (t : T) : IO Unit := do
   t.check "a child started after this process" (match mine, first with
     | .ok m, .ok f => m ≤ f
     | _, _ => false) s!"{repr mine} {repr first}"
-  killNow a.toInt32
+  discard <| killNow a.toInt32
   -- Its exit, not reaped: a zombie, which has no start any more.
   let w ← watchExits #[a]
   discard w.wait
@@ -1032,9 +1032,55 @@ def auditTokens (t : T) : IO Unit := do
   t.check "the exec loop ran to its end" (end_ == .exited 0) s!"{repr end_}"
   close r
 
+/-- Whether `wait` throws EINVAL. -/
+def throwsEINVAL (wait : IO α) : IO Bool := do
+  try
+    discard wait
+    return false
+  catch
+    | .invalidArgument _ 22 _ => return true
+    | _ => return false
+
+/-- The pid numbers `kill`, `killNow` and the waits refuse, and a group, which
+the first two still signal. -/
+def pidNumbers (t : T) : IO Unit := do
+  -- In a child behind the guard of `Tests/exec_signal.c`: a library that passed
+  -- one of these on would signal this user's processes.
+  let guard := ((← IO.appPath).parent.getD ".") / "lean-posix-exec-signal.dylib"
+  let out ← IO.Process.output
+    { cmd := (← IO.appPath).toString, args := #["refused-pids"],
+      env := #[("DYLD_INSERT_LIBRARIES", some guard.toString), ("LEAN_POSIX_TEST_GUARD_PIDS", some "1")] }
+  t.check "kill, with signal 0 and 9, and killNow refuse 0, -1 and -2^31 with EINVAL, signalling nothing"
+    (out.exitCode == 0 && out.stdout == "0 22 22 22\n-1 22 22 22\n-2147483648 22 22 22\n")
+    s!"{out.exitCode} {out.stdout.quote} {out.stderr.quote}"
+  let (ir, iw) ← Posix.pipe
+  let pid ← spawn #["cat"] #[] ir (setsid := true)
+  close ir
+  let group := -pid.toInt32
+  let there ← kill group 0
+  let sent ← killNow group
+  close iw
+  let end_ ← waitOutcome pid
+  t.check "another negative number is a group: kill finds it and killNow ends it"
+    (there == 0 && sent == 0 && end_ == .signaled 9) s!"{there} {sent} {repr end_}"
+  -- A pid no process has: not the reaped one's, which another may have taken.
+  let gone ← killNow 0x7fffffff
+  t.check "killNow of a pid no process has is ESRCH" (gone == 3) s!"errno {gone}"
+  -- An exited child not yet reaped, which a wait for any child would reap.
+  let pid ← spawn #["/bin/sh", "-c", "exit 5"]
+  discard <| (← watchExits #[pid]).wait
+  for n in ([0, 0x80000000, 0x80000001, 0xffffffff] : List UInt32) do
+    let a ← throwsEINVAL (waitpid n)
+    let b ← throwsEINVAL (waitOutcome n)
+    t.check s!"waitpid and waitOutcome of {n} throw EINVAL" (a && b) s!"{a} {b}"
+  let status ← try some <$> waitpid pid catch _ => pure none
+  t.check "and reap nothing: the exited child is still there to wait for" (status == some 5) s!"{status}"
+
 def processes (t : T) : IO Unit := do
   let child ← IO.Process.spawn { cmd := "sleep", args := #["60"] }
-  killNow child.pid.toInt32
+  let sent ← killNow child.pid.toInt32
+  -- Unsent, the wait would last as long as the sleep.
+  t.check "killNow of a process is sent" (sent == 0) s!"errno {sent}"
   let code ← child.wait
   t.check "killNow kills the process" (code != 0) s!"exit {code}"
   t.check "execResume of no file gives ENOENT" ((← execResume "/nonexistent/lean-posix") == 2)
@@ -1287,7 +1333,7 @@ def setuidMember (t : T) : IO Unit := do
   match ← t.identity "processIdentity of the leader of a setuid member" leader, members with
   | some who, #[top] =>
     -- Whatever fails below, nothing is left to wait for.
-    let cleanUp : IO Unit := do killNow top.toInt32; killNow leader.toInt32
+    let cleanUp : IO Unit := do discard <| killNow top.toInt32; discard <| killNow leader.toInt32
     t.check "the setuid member runs" (first.size > 0)
     if (← processAuditToken top) matches .ok _ then
       t.check "skipped: this process may take a setuid program's token" true
@@ -1305,8 +1351,8 @@ def setuidMember (t : T) : IO Unit := do
       if k != .ok { killed := 1, refused := #[(top, 1)], left := #[] } then cleanUp
   | _, _ =>
     t.check "a session with a leader and one setuid member" false s!"members {members}"
-    for p in members do killNow p.toInt32
-    killNow leader.toInt32
+    for p in members do discard <| killNow p.toInt32
+    discard <| killNow leader.toInt32
   discard <| waitpid leader
   close r
 
@@ -1324,7 +1370,7 @@ def sessions (t : T) : IO Unit := do
   close w
   let said ← linesOf r 1
   let some forking ← t.identity "processIdentity of the forking leader" leader
-    | killNow (0 - leader.toInt32); discard <| waitpid leader; close r
+    | discard <| killNow (0 - leader.toInt32); discard <| waitpid leader; close r
   let before ← sessionMembers leader
   t.check "sessionMembers lists a forking session's processes"
     (said == "started\n" && match before with | .ok m => m.contains leader && m.size ≥ 2 | .error _ => false)
@@ -1346,7 +1392,7 @@ def sessions (t : T) : IO Unit := do
   let line ← linesOf r 1
   let job := (line.trimAscii.toString.toNat?.getD 0).toUInt32
   let some exiting := identity
-    | if job > 1 && job ≤ 0x7fffffff then killNow job.toInt32
+    | if job > 1 && job ≤ 0x7fffffff then discard <| killNow job.toInt32
       discard <| waitpid leader; close r
   discard <| (← watchExits #[leader]).wait
   let members ← sessionMembers leader
@@ -2170,6 +2216,12 @@ def main (args : List String) : IO UInt32 := do
     discard <| writeAll w (bytes "abc")
     IO.println (text (← drainNow 200))
     return 0
+  | ["refused-pids"] =>
+    -- Nothing is refused or signalled before the guard has answered.
+    unless (← kill 0x7fffffff 0) == 0 do IO.println "unguarded"; return 1
+    for pid in ([0, -1, -2147483648] : List Int32) do
+      IO.println s!"{pid} {← kill pid 0} {← kill pid 9} {← killNow pid}"
+    return 0
   | ["path-eacces"] =>
     match ← trySpawn #["lean-posix-echo"] with
     | .ok pid => return (← waitpid pid)
@@ -2470,6 +2522,7 @@ def main (args : List String) : IO UInt32 := do
     kqView t dir
     starts t
     processes t
+    pidNumbers t
     auditTokens t
     signals t
     spawns t dir

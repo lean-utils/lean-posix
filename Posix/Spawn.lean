@@ -290,7 +290,10 @@ def pipe : IO (UInt32 × UInt32) := do
   return (r.toUInt32, (r >>> 32).toUInt32)
 
 /-- Waits for the child `pid` to exit and reaps it, past any EINTR: its exit status,
-or 128 plus the signal that ended it, as Lean's `Child.wait` gives them. Throws when
+or 128 plus the signal that ended it, as Lean's `Child.wait` gives them. Throws
+EINVAL, waiting for and reaping nothing, when `pid` is 0 or above 2^31-1: as a
+`pid_t` those name no one process, and `waitpid(2)` takes 0 and the negative ones
+as any child of a group or of all (-2^31 it refuses itself). Throws also when
 `pid` is no child of this process to wait for, which a child is not once something
 else has reaped it, or when SIGCHLD is ignored or has SA_NOCLDWAIT: the program
 must see to it that neither is so (`trySpawn`). Not for a child of Lean's
@@ -335,9 +338,10 @@ theorem ExitOutcome.ofStatus_signaled (sig : UInt8) (core : Bool) (h0 : sig ≠ 
 private opaque waitStatus (pid : UInt32) : IO UInt32
 
 /-- Waits for the child `pid` to exit and reaps it, past any EINTR: whether it
-exited, with its code, or a signal ended it, with the signal. Throws when `pid`
-is no child of this process to wait for, with `waitpid`'s conditions on SIGCHLD and
-on other reapers. `waitpid` gives the same end as one
+exited, with its code, or a signal ended it, with the signal. Throws EINVAL,
+waiting for and reaping nothing, for the numbers `waitpid` refuses. Throws also
+when `pid` is no child of this process to wait for, with `waitpid`'s conditions on
+SIGCHLD and on other reapers. `waitpid` gives the same end as one
 number. A stop is reported without WUNTRACED only for a traced child; this wait
 passes such a report by and resumes nothing, so it is not for a child this
 process traces (one that called PT_TRACE_ME), which would stay stopped and the
