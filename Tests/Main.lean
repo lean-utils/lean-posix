@@ -821,6 +821,143 @@ def starts (t : T) : IO Unit := do
   let reaped ← processStart a
   t.check "processStart of a reaped process is ESRCH" (reaped matches .error 3) s!"{repr reaped}"
 
+/-- The errno of an `Except`, or none for a success. -/
+def errnoOf : Except UInt32 α → Option UInt32
+  | .ok _ => none
+  | .error e => some e
+
+/-- The token of `pid`; on an errno the check `name` fails with it and none comes back. -/
+def T.token (t : T) (name : String) (pid : UInt32) : IO (Option AuditToken) := do
+  match ← processAuditToken pid with
+  | .ok k => t.check name true; return some k
+  | .error e => t.check name false s!"errno {e}"; return none
+
+/-- `line` written to `w` and read back from `r`: a `cat` between them runs. -/
+def echoed (w r : UInt32) (line : String) : IO Bool := do
+  discard <| writeAll w (bytes line)
+  return (← linesOf r 1) == line
+
+/-- Takes the token of `pid` over and over until `r` holds a byte, which `tests
+exec-loop` writes when its last exec is done, living on until its stdin ends: how
+many were taken, how many lookups said EAGAIN (they met an exec; the next one is
+made at once), and the first other errno, which ends it, as the ESRCH of a child
+that died does. -/
+partial def tokensWhileExec (pid r : UInt32) (taken again : Nat) : IO (Nat × Nat × Option UInt32) := do
+  if (← drainNow r).size > 0 then return (taken, again, none)
+  match ← processAuditToken pid with
+  | .ok _ => tokensWhileExec pid r (taken + 1) again
+  | .error 35 => tokensWhileExec pid r taken (again + 1)
+  | .error e => return (taken, again, some e)
+
+/-- Audit tokens: a signal by token reaches the program it was taken from, and
+gives ESRCH once that program has exec'd, exited or been reaped; the lookup's
+errnos; a token taken at a spawn's return, through the helper too; tokens taken
+while a child execs again and again. SIGWINCH (28), which a program ignores
+unless it catches it, tries a token without harm; each step waits for what a
+child says on a pipe or for its exit. -/
+def auditTokens (t : T) : IO Unit := do
+  let sent (r : Except UInt32 Unit) : Bool := r matches .ok _
+  match ← selfAuditToken with
+  | .error e => t.check "selfAuditToken" false s!"errno {e}"
+  | .ok me =>
+    let r ← signalAuditToken me 28
+    t.check "a signal by this process's own token is sent" (sent r) s!"{repr (errnoOf r)}"
+  -- A live child: refusals of signals, then its end by token, as a zombie and reaped.
+  let (ir, iw) ← Posix.pipe
+  let (or_, ow) ← Posix.pipe
+  let pid ← spawn #["cat"] #[] ir ow
+  close ir; close ow
+  if let some k ← t.token "processAuditToken of a live child" pid then
+    let r ← signalAuditToken k 28
+    t.check "a signal by a live child's token is sent" (sent r) s!"{repr (errnoOf r)}"
+    for sig in [(0 : UInt32), 32, 0x80000009] do
+      let r ← signalAuditToken k sig
+      t.check s!"signal {sig} by token is EINVAL" (errnoOf r == some 22) s!"{repr (errnoOf r)}"
+    t.check "and the child runs on" (← echoed iw or_ "on\n")
+    let r ← signalAuditToken k 9
+    t.check "SIGKILL by token is sent" (sent r) s!"{repr (errnoOf r)}"
+    -- The end of its input ends a child the signal missed.
+    close iw
+    discard <| (← watchExits #[pid]).wait
+    let r ← signalAuditToken k 9
+    t.check "the token of an exited child not yet reaped is ESRCH" (errnoOf r == some 3) s!"{repr (errnoOf r)}"
+    let z ← processAuditToken pid
+    t.check "processAuditToken of an exited child not yet reaped is ESRCH" (errnoOf z == some 3) s!"{repr (errnoOf z)}"
+    let end_ ← waitOutcome pid
+    t.check "the child died of the signal sent by token" (end_ == .signaled 9) s!"{repr end_}"
+    let r ← signalAuditToken k 9
+    t.check "the token of a reaped child is ESRCH" (errnoOf r == some 3) s!"{repr (errnoOf r)}"
+  else
+    close iw
+    discard <| waitpid pid
+  close or_
+  let r ← processAuditToken 0
+  let big ← processAuditToken 0x80000000
+  t.check "processAuditToken of pid 0 or above 2^31-1 is EINVAL" (errnoOf r == some 22 && errnoOf big == some 22)
+  if (← kill 1 0) == 1 then
+    let r ← processAuditToken 1
+    t.check "processAuditToken of launchd, root's, is EPERM" (errnoOf r == some 1) s!"{repr (errnoOf r)}"
+  else t.check "skipped: this process may signal launchd" true
+  -- Across an exec: the shell says it runs (macOS's `/bin/sh` execs the shell it
+  -- stands for first), is told to exec `cat`, and `cat` echoes.
+  let (ir, iw) ← Posix.pipe
+  let (or_, ow) ← Posix.pipe
+  let pid ← spawn #["/bin/sh", "-c", "echo ready; read go; exec /bin/cat"] #[] ir ow
+  close ir; close ow
+  t.check "the shell is ready" ((← linesOf or_ 1) == "ready\n")
+  if let some old ← t.token "processAuditToken before an exec" pid then
+    let r ← signalAuditToken old 28
+    t.check "the token works before the exec" (sent r) s!"{repr (errnoOf r)}"
+    discard <| writeAll iw (bytes "go\n")
+    t.check "the child exec'd cat" (← echoed iw or_ "one\n")
+    let r ← signalAuditToken old 9
+    t.check "the token taken before the exec is ESRCH" (errnoOf r == some 3) s!"{repr (errnoOf r)}"
+    t.check "and the process lives on" (← echoed iw or_ "two\n")
+    if let some new ← t.token "processAuditToken after the exec" pid then
+      let r ← signalAuditToken new 9
+      t.check "the token taken after the exec ends it" (sent r) s!"{repr (errnoOf r)}"
+  close iw; close or_
+  let end_ ← waitOutcome pid
+  t.check "that child died of SIGKILL" (end_ == .signaled 9) s!"{repr end_}"
+  -- Through the helper, which execs the program before `trySpawn` returns.
+  let dir ← IO.FS.createTempDir
+  let mut bad : Array String := #[]
+  for i in [0:50] do
+    let .ok fd ← lockFile (dir / s!"record-{i}") false | bad := bad.push "lock"
+    let (ir, iw) ← Posix.pipe
+    let (or_, ow) ← Posix.pipe
+    let pid ← spawn #["cat"] #[] ir ow (record := some fd)
+    close ir; close ow; unlock fd
+    let k ← processAuditToken pid
+    unless ← echoed iw or_ "x\n" do bad := bad.push s!"{i}: no echo"
+    match k with
+    | .error e => bad := bad.push s!"{i}: take errno {e}"
+    | .ok k =>
+      if let .error e ← signalAuditToken k 9 then bad := bad.push s!"{i}: signal errno {e}"
+    close iw; close or_
+    let end_ ← waitOutcome pid
+    unless end_ == .signaled 9 do bad := bad.push s!"{i}: ended {repr end_}"
+  IO.FS.removeDirAll dir
+  t.check "a token taken as a record spawn returns names the program, 50 times" bad.isEmpty s!"{bad}"
+  -- While a child execs 200 times: every lookup gives a token, or EAGAIN.
+  let (ir, iw) ← Posix.pipe
+  let (r, w) ← Posix.pipe
+  let pid ← spawn #[(← IO.appPath).toString, "exec-loop-start", "200"] #[] ir w
+  close ir; close w
+  t.check "the exec loop is ready" ((← linesOf r 1) == "ready\n")
+  discard <| writeAll iw (bytes "go\n")
+  let (taken, again, failed) ← tokensWhileExec pid r 0 0
+  t.check "processAuditToken of a child that execs again and again gives a token or EAGAIN"
+    failed.isNone s!"{taken} taken, {again} EAGAIN, then errno {repr failed}"
+  if failed.isNone then
+    if let some k ← t.token "processAuditToken of that child after its last exec" pid then
+      let r ← signalAuditToken k 28
+      t.check "and that token's signal is sent" (sent r) s!"{repr (errnoOf r)}"
+  close iw
+  let end_ ← waitOutcome pid
+  t.check "the exec loop ran to its end" (end_ == .exited 0) s!"{repr end_}"
+  close r
+
 def processes (t : T) : IO Unit := do
   let child ← IO.Process.spawn { cmd := "sleep", args := #["60"] }
   killNow child.pid.toInt32
@@ -1492,6 +1629,20 @@ def main (args : List String) : IO UInt32 := do
   match args with
   | ["exec-fails"] => exec #["/nonexistent/lean-posix"] "lean-posix exec"; return 0
   | ["exec"] => exec #["echo", "became"] "exec"; return 1
+  | ["exec-loop-start", n] =>
+    IO.println "ready"
+    (← IO.getStdout).flush
+    discard <| (← IO.getStdin).getLine
+    exec #[(← IO.appPath).toString, "exec-loop", n] "exec-loop-start"
+    return 1
+  | ["exec-loop", n] =>
+    match n.toNat? with
+    | some (k + 1) => exec #[(← IO.appPath).toString, "exec-loop", toString k] "exec-loop"; return 1
+    | _ =>
+      IO.println "end"
+      (← IO.getStdout).flush
+      discard <| (← IO.getStdin).getLine
+      return 0
   | ["default-pipe"] =>
     defaultPipe
     exec #["/bin/sh", "-c", "kill -s INT $$; kill -s PIPE $$; echo survived"] "default-pipe"; return 1
@@ -1743,6 +1894,7 @@ def main (args : List String) : IO UInt32 := do
     kqView t dir
     starts t
     processes t
+    auditTokens t
     signals t
     spawns t dir
     spawnCwd t dir

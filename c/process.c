@@ -1,14 +1,16 @@
 /*
  * The process bindings of Posix/Process.lean, whose doc comments are the
- * contract: `struct proc_bsdinfo`, `struct rusage` and every constant come
- * from the SDK's headers.
+ * contract: `struct proc_bsdinfo`, `struct rusage`, `audit_token_t` and every
+ * constant come from the SDK's headers.
  */
 #include <errno.h>
 #include <libproc.h>
+#include <mach/mach.h>
 #include <signal.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <sys/event.h>
 #include <sys/proc_info.h>
 #include <sys/resource.h>
@@ -160,6 +162,80 @@ LEAN_EXPORT lean_obj_res lean_posix_session_members(uint32_t sid) {
     lean_object *a = pid_array(m, (size_t)n);
     free(m);
     return lean_io_result_mk_ok(except_ok(a));
+}
+
+/* In libproc from macOS 14.2, declared there without an availability
+   attribute: weak, so that a program on an older macOS loads and
+   `signalAuditToken` says ENOSYS. */
+extern int proc_signal_with_audittoken(audit_token_t *, int) __attribute__((weak_import));
+
+/* The audit token of the task `task` names (a task's port or its name port). */
+static kern_return_t token_of(mach_port_t task, audit_token_t *t) {
+    mach_msg_type_number_t n = TASK_AUDIT_TOKEN_COUNT;
+    kern_return_t kr = task_info(task, TASK_AUDIT_TOKEN, (task_info_t)t, &n);
+    if (kr == KERN_SUCCESS && n != TASK_AUDIT_TOKEN_COUNT) kr = KERN_FAILURE;
+    return kr;
+}
+
+/* What `task_info` says of a name port that stopped being the pid's task's while
+   it was asked: seen of a child that execs (docs/decisions/0005-audit-token.md),
+   and KERN_TERMINATED, which says the same. */
+static int in_passing(kern_return_t kr) {
+    return kr == KERN_INVALID_ARGUMENT || kr == MACH_SEND_INVALID_DEST || kr == MIG_SERVER_DIED ||
+        kr == KERN_TERMINATED;
+}
+
+/* `Except UInt32 ByteArray`, the token's bytes. */
+static lean_object *token_ok(const audit_token_t *t) {
+    lean_object *a = lean_alloc_sarray(1, sizeof *t, sizeof *t);
+    memcpy(lean_sarray_cptr(a), t, sizeof *t);
+    return except_ok(a);
+}
+
+LEAN_EXPORT lean_obj_res lean_posix_self_audit_token(void) {
+    audit_token_t t;
+    if (token_of(mach_task_self(), &t) != KERN_SUCCESS) return lean_io_result_mk_ok(except_error(EIO));
+    return lean_io_result_mk_ok(token_ok(&t));
+}
+
+/* `processAuditToken`'s `Except UInt32 ByteArray`. A failure on a pid that
+   getsid still finds live is looked up a second time and then reported: EPERM
+   when the name port was refused both times, EAGAIN when it was refused once or
+   the port stopped being the task's or was never one (an exec or an exit under
+   way), EIO otherwise. */
+LEAN_EXPORT lean_obj_res lean_posix_process_audit_token(uint32_t pid) {
+    if (pid == 0 || pid > (uint32_t)INT32_MAX) return lean_io_result_mk_ok(except_error(EINVAL));
+    int e = 0, refused = 0;
+    for (int attempt = 0; attempt < 2; attempt++) {
+        mach_port_name_t port = MACH_PORT_NULL;
+        kern_return_t kr = task_name_for_pid(mach_task_self(), (int)pid, &port);
+        if (kr == KERN_SUCCESS) {
+            audit_token_t t;
+            kr = token_of(port, &t);
+            if (MACH_PORT_VALID(port)) mach_port_deallocate(mach_task_self(), port);
+            if (kr == KERN_SUCCESS) return lean_io_result_mk_ok(token_ok(&t));
+            e = in_passing(kr) ? EAGAIN : EIO;
+        } else if (kr == KERN_FAILURE) e = ++refused == 2 ? EPERM : EAGAIN;
+        else e = EIO;
+        if (getsid((pid_t)pid) < 0 && errno == ESRCH) {
+            e = ESRCH;
+            break;
+        }
+    }
+    return lean_io_result_mk_ok(except_error((uint32_t)e));
+}
+
+/* 0 when the signal was sent, or the errno, which the call itself returns. */
+LEAN_EXPORT lean_obj_res lean_posix_signal_audit_token(b_lean_obj_arg token, uint32_t sig) {
+    audit_token_t t;
+    int r;
+    if (&proc_signal_with_audittoken == NULL) r = ENOSYS;
+    else if (lean_sarray_size(token) != sizeof t || sig == 0 || sig >= NSIG) r = EINVAL;
+    else {
+        memcpy(&t, lean_sarray_cptr(token), sizeof t);
+        r = proc_signal_with_audittoken(&t, (int)sig);
+    }
+    return lean_io_result_mk_ok(lean_box_uint32((uint32_t)r));
 }
 
 /* Drops the watch of `pid` on `kq`; an exit it queued already stays queued,

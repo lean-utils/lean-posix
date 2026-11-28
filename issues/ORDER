@@ -1,6 +1,5 @@
 ## Next, in order
 
-u7ijrz lean-posix: signal a process by its audit token, so a kill cannot reach a process that took a reused pid (probe first)
 b4a5vv Add .rr2/check: run lake test on every merge candidate, so integration no longer records the check as undeclared
 d2vdz6 lean-posix: environment writes beside a spawn's read, a drain that a second reader blocks, and the stated SIGCHLD limit
 svjnfu lean-posix: a process identity that a clock step cannot repeat (boot, pid, start abstime), and the leader check in killSession
@@ -37,5 +36,8 @@ skeuqi lean-posix: a signal another thread is handling when execResume's execv e
 jr7cxd lean-posix: installHandlers unblocks signals a program blocked on purpose
 rmn3f2 lean-posix: let a successor read or set the handed mouse mode without clearing the screen
 cl4upm lean-posix: push main and the pin/<sha12> tag of 3pbobp to origin after its integration
+on3gu4 lean-posix: processAuditToken could say EPERM of a live child of the same user that execs
+h3zm2i lean-posix: an audit token kept across a restart of its holder, bound to the boot
+gow7ql lean-posix: an audit token kept for 2^32 forks and execs can match a later process
 
 ## Needs a decision

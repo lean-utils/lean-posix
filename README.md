@@ -16,7 +16,7 @@ their shells hold no C of their own.
 | --------------- | ----------------------------------------------------------------- |
 | `Posix.Fd`      | `dup`, `dup2`, `close`, `read`, `pread`, a pipe drained without waiting, the descriptor under a `Handle`, `isatty`, `strerror`, a file's times (`utimes`), a file's device, inode, size and bytes from an offset, on one descriptor (`fstat`, `pread`), a line appended after a check of the last byte, on one descriptor (`O_APPEND`, `fstat`, `pread`, `write`) |
 | `Posix.Pty`     | a raw pty (`openpty`), `login_tty`, the window size, read and set  |
-| `Posix.Process` | `execvp`, `execv` of a new build, `kill` of a process or group, the processes of a session and the end of all of them (`proc_listallpids`, `getsid`, SIGKILL in rounds until none is left), `alarm`, default signals before exec, a process's start time (`proc_pidinfo`), peak RSS |
+| `Posix.Process` | `execvp`, `execv` of a new build, `kill` of a process or group, the processes of a session and the end of all of them (`proc_listallpids`, `getsid`, SIGKILL in rounds until none is left), `alarm`, default signals before exec, a process's start time (`proc_pidinfo`), a process's audit token and a signal by it, which a process that took a reused pid does not get, its 32-bit pid version differing (`task_name_for_pid`, `proc_signal_with_audittoken`, macOS 14.2), peak RSS |
 | `Posix.Spawn`   | a spawn that says whether its exec failed (`posix_spawn` along PATH, no `fork`), in a session of its own, on a controlling terminal if asked (through the helper `lean-posix-ctty`), handing the child the descriptors named and no other if asked (`POSIX_SPAWN_CLOEXEC_DEFAULT`, `posix_spawn_file_actions_addinherit_np`), the child's pid, session and start written and synced to a descriptor before its program runs if asked (through the same helper), in a working directory of its own if asked (opened by the parent first, `O_SEARCH`, then `posix_spawn_file_actions_addfchdir`), `pipe`, `waitpid`, `waitOutcome` (an exit code kept apart from a signal), a write of every byte |
 | `Posix.Lock`    | exclusive `flock` on a file or a directory, such a lock handed to the next program this process executes (`fstat`, `stat`), `link` that fails on a taken name |
 | `Posix.Kqueue`  | kqueue: a process's exit with its output pipe and a directory; the exits of processes that need not be children; stdin, SIGWINCH, SIGCONT, files and exits of processes for a full-screen program, waited for with or without a timeout |
@@ -47,7 +47,9 @@ The deployment target is the compiler's default (none is set), or
 `MACOSX_DEPLOYMENT_TARGET`. The C picks between an API and its older `_np` name
 by it where macOS renamed one (`posix_spawn_file_actions_addfchdir`, macOS 26;
 `_np` from 10.15), and the SDK's availability attributes, every warning an
-error, fail the build for a target that has neither.
+error, fail the build for a target that has neither. One call has no such
+attribute, `proc_signal_with_audittoken` (macOS 14.2): it is linked weakly, and
+`signalAuditToken` says ENOSYS where it is missing (not tried on such a macOS).
 
 Building needs the macOS SDK, from Xcode or the Command Line Tools
 (`xcode-select --install`): Lake finds it with `xcrun --show-sdk-path` and
@@ -79,7 +81,7 @@ EPROTONOSUPPORT.
 runs each binding against the system: a file read by device, inode and offset as it is appended to, truncated in place and replaced by rename, a pty, locks, a lock handed across exec, links, kqueue events of a
 process, its pipe, a directory and files, the exits of processes watched
 while alive, after their exit and after their reaping, on their own kqueue and a full-screen
-program's, a full-screen program's wait that times out with nothing and one an event ends first, processes' start times, exec, kill, spawns that
+program's, a full-screen program's wait that times out with nothing and one an event ends first, processes' start times, exec, kill, audit tokens across a child's exec, exit and reaping, spawns that
 run and spawns whose exec or setup fails, each with its errno, spawns in a working directory given (directly and through the helper) and ones whose directory cannot be entered, and the terminal's full
 screen entered with and without mouse reports, left, and left on a signal, with mouse reports
 turned off and the pointer shape reset, stopped and continued, and handed to a new build with

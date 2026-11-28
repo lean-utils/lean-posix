@@ -1,11 +1,12 @@
 /-!
-# Processes: exec, killing a process, a group or a session, signals, start times, resources
+# Processes: exec, killing a process, a group or a session, signals, audit tokens, start times, resources
 
 Lean's `IO.Process` spawns and waits; it cannot become another program in the same
-process, kill a process group or a session, or put signals back to their defaults.
-The numbers are macOS's: ESRCH 3, EPERM 1, EINVAL 22. The C is `c/process.c`, which
-takes `struct proc_bsdinfo`, `struct rusage`, `struct kevent` and every constant
-from the SDK's headers; `execResume`'s is in `c/term.c`, beside the terminal
+process, kill a process group or a session, put signals back to their defaults, or
+signal a process by an identity a reused pid does not carry.
+The numbers are macOS's: EPERM 1, ESRCH 3, EIO 5, EINVAL 22, EAGAIN 35, ENOSYS 78.
+The C is `c/process.c`, which takes `struct proc_bsdinfo`, `struct rusage`,
+`struct kevent`, `audit_token_t` and every constant from the SDK's headers; `execResume`'s is in `c/term.c`, beside the terminal
 hand-over it protects.
 -/
 
@@ -144,6 +145,113 @@ session, which it would end. -/
 def killSession (sid : UInt32) (rounds : UInt32 := 100) : IO (Except UInt32 SessionKill) := do
   return (← killSessionRaw sid rounds).map fun (killed, refused, left) =>
     { killed := killed.toNat, refused := refused.map fun (r : UInt64) => (r.toUInt32, (r >>> 32).toUInt32), left }
+
+/-- A process's audit token, the kernel's name for one run of one program in one
+process: of its fields, macOS compares the pid and the pid version, which a fork
+gives anew and every exec changes (a counter of 32 bits for the whole system,
+from the boot on, that goes round after 2^32 of them: a token kept that long could
+match a later process with its pid). Only `selfAuditToken` and `processAuditToken`
+make one.
+
+What it is and is not:
+
+- An identity, not an authority: holding a token permits nothing, and a signal by
+  token is permitted as one by pid is.
+- One process: not its process group, not its session, not its children. Ending
+  a session by tokens would be no more atomic than `killSession` is: members fork
+  or leave between the listing and the signals, and a session id that was freed
+  and taken again names the wrong session.
+- Dead after the process execs: a signal by it is then ESRCH though the process
+  lives on. A program may exec at any time (a shell script's `exec`, `env`,
+  macOS's own `/bin/sh`), so take the token when the program meant is known to
+  run, and read ESRCH as "that run is gone", not as "the process has ended".
+- Of this boot: pid versions start again with the next one. A token has no
+  serialized form here; one that is kept across a reboot would need the boot's
+  identity (`kern.bootsessionuuid`) beside it.
+
+Who takes it. After `trySpawn` returns, the parent: the child runs the program
+spawned by then, with `ctty` or `record` too, whose record is written before that
+program's exec and so can carry no token. The library stores none. After a
+process execs again (`execResume`), the new program takes its own
+(`selfAuditToken`) and hands it to whoever holds the old one, or its parent takes
+it by pid once the new program has said it runs.
+
+By pid. Taking a token by pid is itself by pid, and may name a process that took
+the pid. Take the token, then check by pid that the process is the one meant (its
+`processStart`, which an exec keeps, and its session), then signal by that token.
+When the check passes, the signal reaches the process checked or none: a token
+taken from an earlier holder of the pid is dead, as that one was gone before the
+checked one had the pid. A child of this process that is not reaped keeps its pid and needs
+no check (with SIGCHLD not ignored, no SA_NOCLDWAIT, and no other wait that may
+reap it). For such a child, an ESRCH from `signalAuditToken` is followed by
+taking the token again and signalling by it, and an EAGAIN of that lookup by the
+lookup again, at once. That ends when a signal is sent, at any other errno of the
+lookup (ESRCH: the child has exited; EPERM; EIO) and at any errno of the signal but
+ESRCH; a caller that watches for the child's exit ends it on that too. -/
+structure AuditToken where
+  private mk ::
+  private raw : ByteArray
+
+@[extern "lean_posix_self_audit_token"]
+private opaque selfAuditTokenRaw : IO (Except UInt32 ByteArray)
+
+@[extern "lean_posix_process_audit_token"]
+private opaque processAuditTokenRaw (pid : UInt32) : IO (Except UInt32 ByteArray)
+
+@[extern "lean_posix_signal_audit_token"]
+private opaque signalAuditTokenRaw (token : @& ByteArray) (sig : UInt32) : IO UInt32
+
+/-- This process's audit token (`task_info`, `TASK_AUDIT_TOKEN`), good until it
+execs; a child it forks has another. EIO should macOS refuse it. -/
+def selfAuditToken : IO (Except UInt32 AuditToken) :=
+  return (← selfAuditTokenRaw).map AuditToken.mk
+
+/-- The audit token of the process that has pid `pid` during the call
+(`task_name_for_pid`, then `task_info`), for this process or one of the same
+effective and real user (root: any, by the source, not measured), no entitlement
+or signature needed beyond what runs the program. The errno otherwise:
+
+- ESRCH (3): the lookup failed and no live process had the pid when `getsid` was
+  asked after it; one that exited and is not reaped yet is not live, though it
+  still holds the pid.
+- EPERM (1): a live process whose token macOS refused this one both times: another
+  user's, such as a child that executed a setuid program (which leaves no way to
+  it by token), or, by the source, one a sandbox denies. macOS may refuse a
+  lookup that meets an exec in the same way; two such refusals in a row were not
+  seen in 15.8 million lookups of a child that did nothing but exec, and are not
+  ruled out.
+- EAGAIN (35): the process has the pid but gave no token: an exec was under way
+  (seen 4 times in 659 000 lookups of such a child), or, not seen, an exit.
+  Taken again once the exec is done, or never once the process has exited (ESRCH).
+- EINVAL (22): `pid` 0 or above 2^31-1. EIO (5): another failure of Mach's.
+
+A lookup that fails on a pid that has a live process is made once more before it
+is reported, for one that met the pid passing to its next owner. -/
+def processAuditToken (pid : UInt32) : IO (Except UInt32 AuditToken) :=
+  return (← processAuditTokenRaw pid).map AuditToken.mk
+
+/-- Sends signal `sig` to the process `token` names, and to no other with another
+pid or pid version (`AuditToken`: how far the version goes;
+`proc_signal_with_audittoken`); never by pid, whatever the failure. The errno when
+it was not sent:
+
+- ESRCH (3): no live process runs the program the token was taken from: it
+  exited (reaped or not), it execs or has exec'd (`AuditToken`: the process may
+  live on).
+- EPERM (1): the process is not this one's to signal.
+- EINVAL (22): `sig` 0 or no signal. There is no check by signal 0, unlike
+  `kill`'s.
+- ENOSYS (78): macOS before 14.2, which lacks the call.
+
+A signal sent is no word on its effect: wait for the exit to know of it. One sent
+while the process execs may reach the new program or be refused, but reaches no
+other process: the kernel looks the pid up, compares the pid version, and holds
+that process while it delivers. That is XNU's `psignal_by_audit_token` as read
+in xnu-12377.121.6; the source of macOS 27's kernel was not published, and there
+it is measured only (`docs/decisions/0005-audit-token.md`). -/
+def signalAuditToken (token : AuditToken) (sig : UInt32) : IO (Except UInt32 Unit) := do
+  let e ← signalAuditTokenRaw token.raw sig
+  return if e == 0 then .ok () else .error e
 
 /-- The process's peak resident set, in bytes, as macOS's `getrusage` gives it. -/
 @[extern "lean_posix_peak_rss"]

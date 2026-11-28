@@ -67,8 +67,11 @@ Modules, each under `Posix/`, all in `namespace Posix`:
   its raw encoding `processStartRaw` private),
   `sessionMembers` and `killSession` (a session's processes, ended by
   SIGKILL in rounds that wait for their exits on a kqueue; `SessionKill`),
+  audit tokens (`AuditToken`, private bytes; `selfAuditToken`,
+  `processAuditToken`, `signalAuditToken`, never a signal by pid;
+  `docs/decisions/0005-audit-token.md`),
   `peakRss`. Its C is `c/process.c`, with `struct proc_bsdinfo`,
-  `struct rusage`, `struct kevent` and the constants from the SDK's headers,
+  `struct rusage`, `struct kevent`, `audit_token_t` and the constants from the SDK's headers,
   but `execResume`'s, which is in `c/term.c`: it holds the ending signals over
   the `execv` for the successor that takes the terminal
   (`docs/decisions/0004-hand-over-signals.md`).
@@ -139,6 +142,8 @@ module imports another; nothing here imports a consumer. The tests import
 - Privileged or process-wide effects: `exec`/`execResume` replace the
   process; `killNow` and `kill` signal any pid or group the caller names, and
   `killSession` every process of a session it names but the caller's own;
+  `signalAuditToken` the process its token names, which any pid the caller may
+  look up gives (`processAuditToken`);
   `catchSignals` catches the signals it is given process-wide with a no-op handler; `termCtl`
   installs handlers for every catchable terminating signal, ignores SIGTSTP,
   changes stdin's termios and writes escape sequences to stdout;
