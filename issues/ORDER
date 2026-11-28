@@ -15,10 +15,10 @@ ushjt5 lean-posix: openPty starts the slave's termios from the pty's own attribu
 rrorao lean-posix: lakefile rebuilds the C when the deployment target changes, and say where a dependency's ctty helper lands
 7jmon7 lean-posix: retire c/abi.c and the inline-expression rules now that Posix/ has no extern c inline
 cdpga6 lean-posix: killNow, kill and the waits refuse a pid number that means a group or every process by accident
+tuw6vt lean-posix: Posix.exec with an empty argv passes NULL to execvp
 
 ## Proposed
 
-tuw6vt lean-posix: Posix.exec with an empty argv passes NULL to execvp
 pms2lm lean-posix: a ctty spawn near ARG_MAX fails at the helper where the program alone would start
 atkubz lean-posix: test the record barrier with the helper held before it publishes
 nmze72 lean-posix: dupPrivate and dup2 report failure, and dupPrivate's copy is close-on-exec from the start
