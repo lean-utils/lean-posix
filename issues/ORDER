@@ -1,6 +1,5 @@
 ## Next, in order
 
-hkwdnc lean-posix: installHandlers keeps a signal that is ignored ignored, so writeAll to a gone reader says EPIPE
 w6wlep lean-posix: the spawn result pipe's read end stays above 2, and pipe setup failures are checked
 xk4ozb lean-posix: `keep` fails with EBADF when the caller was started with its 0 closed
 ushjt5 lean-posix: openPty starts the slave's termios from the pty's own attributes
@@ -44,5 +43,8 @@ htczpn lean-posix: killSession's exit watch can hold another process than the on
 h7zhbo lean-posix: a background enter gives 1 after `fg` instead of entering
 jkzky7 lean-posix: `leave` drops the terminal as found when restoring it fails
 dszbfy lean-posix: `enter` and `reenter` report success when writing the screen fails
+swib6l lean-posix: installHandlers leaves the terminal unrestored when abort or a fault meets an ignored signal
+gcygzj lean-posix: reenter can end the process for a signal sent while installHandlers left it ignored
+4huuwf lean-posix: a signal set to ignored on another thread during installHandlers can get the handler
 
 ## Needs a decision

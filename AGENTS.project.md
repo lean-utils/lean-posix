@@ -166,7 +166,7 @@ module imports another; nothing here imports a consumer. The tests import
   `signalAuditToken` the process its token names, which any pid the caller may
   look up gives (`processAuditToken`);
   `catchSignals` catches the signals it is given process-wide with a no-op handler; `termCtl`
-  installs handlers for every catchable terminating signal, ignores SIGTSTP,
+  installs handlers for every catchable terminating signal not ignored, ignores SIGTSTP,
   changes stdin's termios and writes escape sequences to stdout;
   `defaultSignals`/`defaultPipe` change signal dispositions; `termCtl .reenter`
   stops the process group (SIGTTOU) in the background, and ends this process when

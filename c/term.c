@@ -2,9 +2,9 @@
  * The terminal at stdin and stdout for `Posix.termCtl` (Posix/Term.lean, whose
  * doc comment is the contract): the terminal as found and whether the full
  * screen is entered, in statics, so the state is process-global, the handler of
- * every signal that ends a process and can be caught, the hand-over of the
- * terminal to the next build (`Posix.execResume`, and the constructor that takes
- * it there), and the read of the terminal that never waits (`Posix.termRead`).
+ * every signal that ends a process, can be caught and is not ignored, the
+ * hand-over of the terminal to the next build (`Posix.execResume`, and the
+ * constructor that takes it there), and the read of the terminal that never waits (`Posix.termRead`).
  */
 #include <errno.h>
 #include <fcntl.h>
@@ -400,7 +400,13 @@ static void set_handlers(void) {
     a.sa_handler = handler;
     sigemptyset(&a.sa_mask);
     a.sa_flags = SA_RESETHAND | SA_NODEFER | SA_ONSTACK;
-    for (size_t i = 0; i < ENDINGS; i++) sigaction(ending[i], &a, NULL);
+    /* One found ignored stays ignored, for this process and, past an exec, for
+     * the next program. */
+    for (size_t i = 0; i < ENDINGS; i++) {
+        struct sigaction found;
+        if (sigaction(ending[i], NULL, &found) == 0 && found.sa_handler == SIG_IGN) continue;
+        sigaction(ending[i], &a, NULL);
+    }
     signal(SIGTSTP, SIG_IGN);
     watch_posted();
     struct kevent old[ENDINGS];

@@ -427,6 +427,7 @@ static void insert_library(const char *tests) {
  * (not for "cooked"), puts the hand-over in the environment as c/term.c writes it
  * (the pid and mouse mode zero for the "old" kind, another pid for "foreign", no
  * hex at all for "malformed"), blocks the signals (not for the "old" kind),
+ * ignores SIGHUP for "carry",
  * raises SIGTERM for the kinds that die of it, so that it is pending across the
  * exec, and executes `tests --resume`, which does what LEAN_POSIX_TEST_NEXT
  * says. */
@@ -453,6 +454,7 @@ static int predecessor(const char *kind, const char *tests) {
         sigset_t s = held();
         expect(sigprocmask(SIG_BLOCK, &s, NULL) == 0, "block");
     }
+    if (!strcmp(kind, "carry")) expect(signal(SIGHUP, SIG_IGN) != SIG_ERR, "ignore SIGHUP");
     if (dies) expect(raise(SIGTERM) == 0, "raise");
     char *argv[] = {(char *)tests, "--resume", NULL};
     execv(tests, argv);
@@ -599,6 +601,7 @@ static void handed_scenarios(const char *self, const char *scenario, const char 
         exits_restored();
     } else if (!strcmp(scenario, "handover-carry")) {
         hand_over_from(self, "carry", tests);
+        await_said("hup ign term caught\n");
         await_said("carry: gone true, took 0\n");
         await_said("wire: entries 1, pid own, mouse 02\n");
         exits_restored();

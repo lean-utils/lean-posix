@@ -3,7 +3,9 @@
 
 `termCtl` holds the terminal as found and the signal handlers in one place, so the
 terminal is put back however the program ends: on its own, on an error, and on
-every signal that ends a process and can be caught. A program can also hand the
+every signal that ends a process and can be caught, but one `installHandlers`
+found ignored, which stays ignored and puts nothing back, even where `abort` or a
+fault raises it (see `TermOp.installHandlers`). A program can also hand the
 terminal as found to the next build of itself that it executes in the same process
 (`Posix.execResume`), in the environment variable `LEAN_POSIX_TERMIOS`.
 
@@ -24,8 +26,9 @@ It always unsets `LEAN_POSIX_TERMIOS`. When the variable held a handed terminal
 that names this process's pid (or none, as an older build wrote it) and stdin is a
 terminal left raw (not in canonical mode) with this process in its foreground (or
 is not its controlling terminal), the constructor takes it as `takeHanded` does and
-installs the handlers as `installHandlers` does (SIGPIPE's aside in effect: Lean's
-start ignores SIGPIPE afterwards, until `installHandlers` is called). For a
+installs the handlers as `installHandlers` does, an ignored signal staying ignored
+(Lean's start then ignores SIGPIPE, in place of a handler of it installed here).
+For a
 variable that cannot be read, a terminal so left raw gets the system's default
 cooked mode flags, its control characters as they are, and the full screen left. In
 both cases, and when this process may not take the terminal (the hand-over is then
@@ -124,7 +127,20 @@ inductive TermMouse where
   sequence and synchronized output, as `reenter` does. Called in the background it
   is stopped by SIGTTOU like any change of the terminal's mode;
 - `installHandlers` installs a handler of every signal that ends a process and
-  can be caught, to run on an alternate signal stack, unblocks in the calling
+  can be caught, but one it finds ignored, which stays ignored, in this process
+  and, as an ignored signal survives exec, in those it later becomes or starts
+  with `spawn` or `trySpawn`: SIGPIPE, which Lean ignores (so `Posix.writeAll`
+  to a pipe with no reader still gives EPIPE), and SIGINT, SIGQUIT or SIGHUP
+  that a shell's `&` or `nohup` set to ignored. A signal put back to its default
+  before the call, as `Posix.defaultPipe` does SIGPIPE, gets the handler; one
+  put back after it has none, and ends the process with the terminal as it is.
+  With SIGABRT found ignored, `abort` still ends the process, and with a
+  fault's signal found ignored the fault is not handled (POSIX leaves what
+  follows undefined; on macOS 27 a bad memory access with SIGSEGV ignored had
+  not ended the process after 60 s): in neither is the terminal put back. No
+  other thread may change those signals' actions during the call: the call may
+  undo the change. The handler runs on an alternate signal stack.
+  `installHandlers` also unblocks in the calling
   thread the signals `Posix.execResume` blocks (whatever blocked them), and
   ignores SIGTSTP (so `kill -TSTP` cannot stop the program
   with the terminal raw); an ignored signal survives exec, so SIGTSTP stays

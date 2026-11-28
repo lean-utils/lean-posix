@@ -1754,6 +1754,13 @@ def term (t : T) : IO Unit := do
     | _ => false
   t.check "termCtl .installHandlers ignores SIGTSTP, leaves SIGCONT alone, and defaultSignals puts SIGTSTP back"
     (out.exitCode == 0 && ok) s!"{out.exitCode} {out.stdout.quote}"
+  -- The shell ignores SIGHUP (1), SIGINT (2) and SIGQUIT (3) before it becomes the
+  -- child, as `nohup` and `&` do; Lean's start ignores SIGPIPE (13) there.
+  let out ← IO.Process.output
+    { cmd := "/bin/sh", args := #["-c", "trap '' HUP INT QUIT; exec \"$0\" term-ignored", (← IO.appPath).toString] }
+  t.check "termCtl .installHandlers keeps an ignored signal ignored, so writeAll to a pipe with no reader gives EPIPE and a child spawned after ignores them too, while SIGPIPE put back to its default gets the handler"
+    (out.exitCode == 0 && out.stdout == "32 1 ign 2 ign 3 ign 13 ign 15 caught\nsurvived\n13 caught\n")
+    s!"{out.exitCode} {out.stdout.quote} {out.stderr.quote}"
 
 def sayRead : TermRead → String
   | .bytes b => s!"read {text b}"
@@ -1995,7 +2002,11 @@ def resumed : IO UInt32 := do
     return 5
   | "adopted" => takeAndPassOn "second" gone
   | "old" => takeAndPassOn "old" gone
-  | "carry" => takeAndPassOn "carry" gone
+  | "carry" =>
+    -- After the constructor: SIGHUP (1), ignored by the predecessor, and SIGTERM
+    -- (15), which shows that it installed the handlers.
+    report s!"hup {← disposition 1} term {← disposition 15}"
+    takeAndPassOn "carry" gone
   | "malformed" =>
     report s!"malformed: gone {gone}, took {← termCtl .takeHanded}"
     return 0
@@ -2028,7 +2039,7 @@ def termStops (t : T) : IO Unit := do
       ("handover-adopt", "the constructor takes the terminal, takeHanded succeeds again and again, enter never saves the raw mode, the mouse mode travels on, children start unblocked, and a second build takes it the same way"),
       ("handover-old", "an older build's hand-over is taken, its mouse mode unknown"),
       ("handover-foreign", "another process's hand-over is left to takeHanded, the mask too"),
-      ("handover-carry", "a successor hands the mouse mode it took on to the next build"),
+      ("handover-carry", "a signal ignored over the exec stays ignored by the constructor, and a successor hands the mouse mode it took on to the next build"),
       ("handover-malformed", "a hand-over that cannot be read leaves the screen and cooks the terminal left raw before main, and takeHanded finds none"),
       ("exec-old", "a next build with no constructor gets the hand-over in its environment: 256 hex digits, once, with this pid and the mouse mode, the terminal as found"),
       ("exec-failed", "a hand-over and a failed execResume leave the environment as it was, as a child gets it; the hand-over is dropped, children are unblocked and the handlers in place"),
@@ -2293,6 +2304,20 @@ def main (args : List String) : IO UInt32 := do
     IO.print s!"1001 18 {← disposition 18} 19 {← disposition 19} 15 {← disposition 15}\n"
     defaultSignals
     IO.print s!"defaultSignals 18 {← disposition 18} 19 {← disposition 19}\n"
+    return 0
+  | ["term-ignored"] =>
+    discard <| termCtl .installHandlers
+    let (r, w) ← Posix.pipe
+    close r
+    let e ← writeAll w (bytes "x")
+    close w
+    IO.print s!"{e} 1 {← disposition 1} 2 {← disposition 2} 3 {← disposition 3} 13 {← disposition 13} 15 {← disposition 15}\n"
+    (← IO.getStdout).flush
+    discard <| waitpid (← spawn #["/bin/sh", "-c",
+      "kill -s HUP $$; kill -s INT $$; kill -s QUIT $$; kill -s PIPE $$; echo survived"])
+    defaultPipe
+    discard <| termCtl .installHandlers
+    IO.println s!"13 {← disposition 13}"
     return 0
   | ["term-read-other"] =>
     -- A terminal at stdin that is not the controlling one.
