@@ -19,5 +19,6 @@ atkubz lean-posix: test the record barrier with the helper held before it publis
 tzxwsb lean-posix: watchSession's dir as an Option
 xk4ozb lean-posix: `keep` fails with EBADF when the caller was started with its 0 closed
 hilref lean-posix: recheck what the docs and issue 2kfkur say about IO.Process.spawn on nightly-2026-11-19
+cdpga6 lean-posix: killNow, kill and the waits refuse a pid number that means a group or every process by accident
 
 ## Needs a decision

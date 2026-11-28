@@ -1,0 +1,5 @@
+lean-posix: killNow, kill and the waits refuse a pid number that means a group or every process by accident
+
+Found in the audit of 2026-11-28 (round 20261128-162911-2f59: sol, fable). `killNow (pid : Int32)` passes any number to `kill(2)` and drops the errno (`c/process.c` `lean_posix_kill_now`): a `UInt32` sentinel 0xFFFFFFFF converted with `.toInt32` is -1 and sends SIGKILL to every process of the user; 0 kills the caller's own group. `waitpid` and `waitOutcome` cast `UInt32` to `pid_t` unchecked (`c/spawn.c`): 0xFFFFFFFF waits for any child and 0 for any child of the group, reaping a child another part of the program owns, whose pid is then free while its owner still signals it.
+Public contract change, so it needs the owner's choice: refuse the numbers in the existing functions (and `killNow` returns the errno), or add separate process, group and broadcast operations. Consumers that signal groups by a negative pid (rr2, lean-tui, tests) must keep working.
+Check: `lake test`, with a case per refused number that signals nothing.
