@@ -23,5 +23,6 @@ cdpga6 lean-posix: killNow, kill and the waits refuse a pid number that means a 
 nmze72 lean-posix: dupPrivate and dup2 report failure, and dupPrivate's copy is close-on-exec from the start
 w6wlep lean-posix: the spawn result pipe's read end stays above 2, and pipe setup failures are checked
 fqhwlg lean-posix: watchSession, ExitWatch and processStart report their real failures
+hnqfnr lean-posix: state or fix what the pid, session and spawn contracts do not keep
 
 ## Needs a decision
