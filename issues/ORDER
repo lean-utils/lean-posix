@@ -1,6 +1,5 @@
 ## Next, in order
 
-ldk3yp lean-posix: entering the full screen twice keeps the terminal as first found
 hkwdnc lean-posix: installHandlers keeps a signal that is ignored ignored, so writeAll to a gone reader says EPIPE
 w6wlep lean-posix: the spawn result pipe's read end stays above 2, and pipe setup failures are checked
 xk4ozb lean-posix: `keep` fails with EBADF when the caller was started with its 0 closed
@@ -42,5 +41,8 @@ gujez3 lean-posix: killSession spends rounds without waiting on a member that gi
 ybs2ri lean-posix: killSession leaves running a member whose audit token macOS refuses, such as a setuid program a kill by pid ended
 dl6pfd lean-posix: signalAuditToken can say EPERM for a signal that meets an exec, which its doc and AuditToken's retry recipe do not allow for
 htczpn lean-posix: killSession's exit watch can hold another process than the one signalled when a pid passes between the watch and the token
+h7zhbo lean-posix: a background enter gives 1 after `fg` instead of entering
+jkzky7 lean-posix: `leave` drops the terminal as found when restoring it fails
+dszbfy lean-posix: `enter` and `reenter` report success when writing the screen fails
 
 ## Needs a decision

@@ -413,6 +413,16 @@ static sigset_t held(void) {
     return s;
 }
 
+/* The jobs started from here on get `lean-posix-exec-signal.dylib` inserted,
+ * which is next to `tests`. */
+static void insert_library(const char *tests) {
+    char lib[1024];
+    const char *slash = strrchr(tests, '/');
+    expect(slash != NULL, "the tests' directory");
+    snprintf(lib, sizeof lib, "%.*s/lean-posix-exec-signal.dylib", (int)(slash - tests), tests);
+    expect(setenv("DYLD_INSERT_LIBRARIES", lib, 1) == 0, "setenv");
+}
+
 /* A build handing its terminal over, as `kind` says: it leaves the terminal raw
  * (not for "cooked"), puts the hand-over in the environment as c/term.c writes it
  * (the pid and mouse mode zero for the "old" kind, another pid for "foreign", no
@@ -502,6 +512,54 @@ static void exits_restored(void) {
     expect_shell_modes();
 }
 
+static void enter_twice(const char *tests) {
+    start(tests, "enter-twice", 0);
+    close(report[1]);
+    fg();
+    entered();
+    await_said("entered 0\n");
+    exits_restored();
+}
+
+/* All the job wrote is one entry and its leave: a failed `enter` wrote nothing. */
+static void expect_one_entry(void) {
+    static const char all[] = ENTER LEAVE;
+    expect(tty_n == sizeof all - 1 && !memcmp(tty, all, tty_n), "more or less than one entry and its leave written");
+}
+
+static void enter_refused(const char *tests) {
+    insert_library(tests);
+    start(tests, "enter-refused", 0);
+    close(report[1]);
+    fg();
+    await_said("first 1, held 1\n");
+    await_said("again 1, held 0\n");
+    exits_restored();
+    expect_one_entry();
+}
+
+static void enter_background(const char *tests) {
+    start(tests, "enter-background", 0);
+    close(report[1]);
+    fg();
+    await_said("ready\n");
+    stop();
+    take(0);
+    drain();
+    cont();
+    stopped_by(SIGTTOU);
+    expect(drain() == 0, "bytes written in the background");
+    expect_shell_modes();
+    fg();
+    await_said("entered 1\n");
+    await_said("again 0\n");
+    exits();
+    drain_keeping();
+    expect_one_entry();
+    /* As found by the entry that went through: the shell's. */
+    expect_shell_modes();
+}
+
 static void handed_scenarios(const char *self, const char *scenario, const char *tests) {
     if (!strcmp(scenario, "handover-term") || !strcmp(scenario, "handover-malformed-term")) {
         hand_over_from(self, scenario + strlen("handover-"), tests);
@@ -585,6 +643,9 @@ int main(int argc, char **argv) {
     make_report();
     if (!strcmp(argv[1], "foreground")) foreground(argv[2]);
     else if (!strcmp(argv[1], "background")) background(argv[2]);
+    else if (!strcmp(argv[1], "enter-twice")) enter_twice(argv[2]);
+    else if (!strcmp(argv[1], "enter-refused")) enter_refused(argv[2]);
+    else if (!strcmp(argv[1], "enter-background")) enter_background(argv[2]);
     else if (!strcmp(argv[1], "term-ttou")) terminated(argv[2], 1);
     else if (!strcmp(argv[1], "term-stop")) terminated(argv[2], 0);
     else if (!strcmp(argv[1], "term-running")) terminated_running(argv[2]);
@@ -617,11 +678,7 @@ int main(int argc, char **argv) {
         exits_restored();
     } else if (!strcmp(argv[1], "exec-pending") || !strcmp(argv[1], "exec-blocked") ||
                !strcmp(argv[1], "exec-handler")) {
-        char lib[1024];
-        const char *slash = strrchr(argv[2], '/');
-        expect(slash != NULL, "the tests' directory");
-        snprintf(lib, sizeof lib, "%.*s/lean-posix-exec-signal.dylib", (int)(slash - argv[2]), argv[2]);
-        expect(setenv("DYLD_INSERT_LIBRARIES", lib, 1) == 0, "setenv");
+        insert_library(argv[2]);
         start(argv[2], argv[1], 0);
         close(report[1]);
         fg();

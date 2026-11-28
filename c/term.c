@@ -189,18 +189,25 @@ static void write_enter(enum mouse mouse) {
     if (mouse == MOUSE_MOTION) (void)write(STDOUT_FILENO, motion_seq, sizeof motion_seq - 1);
 }
 
+/* While the screen is entered, `saved` is the terminal as first found (or as
+ * handed): the mode on it now is raw, so it is not read again. A failed change of
+ * mode leaves the screen as it was; `on` is then never set again, as a handler
+ * may have left the screen meanwhile. */
 static uint32_t enter_screen(enum mouse mouse) {
-    /* A screen taken from a predecessor keeps the modes it was handed. */
-    if (!(on && handed)) {
+    int again = on;
+    if (!again) {
         if (tcgetattr(STDIN_FILENO, &saved) != 0) return 1;
         handed = 0;
     }
     struct termios raw = saved;
     cfmakeraw(&raw);
-    /* Entered already: the reports of the mode before go off first. */
-    int again = on;
+    if (!again) on = 1; /* before the change, so that a signal during it puts `saved` back */
+    if (tcsetattr(STDIN_FILENO, TCSANOW, &raw) != 0) {
+        if (!again) on = 0;
+        return 1;
+    }
     on = 1;
-    tcsetattr(STDIN_FILENO, TCSANOW, &raw);
+    /* Entered already: the reports of the mode before go off first. */
     if (again) (void)write(STDOUT_FILENO, mouse_off_seq, sizeof mouse_off_seq - 1);
     write_enter(mouse);
     return 0;

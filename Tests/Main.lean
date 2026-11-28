@@ -1853,11 +1853,41 @@ def handJob (mode : String) : IO UInt32 := do
     reportChildMask
     discard <| termCtl .leave
     return 0
+  | "enter-refused" =>
+    -- The change to raw mode fails with EACCES (13, not the 1 `enter` gives;
+    -- `Tests/exec_signal.c`), before the screen is entered and again once it is.
+    if ← setEnv "LEAN_POSIX_TEST_REFUSE_RAW" "13" then return 2
+    let first ← termEnter
+    report s!"first {first}, held {← termCtl .handOver}"
+    if (← termEnter) != 0 then return 3
+    if ← setEnv "LEAN_POSIX_TEST_REFUSE_RAW" "13" then return 2
+    let again ← termEnter (motion := true)
+    report s!"again {again}, held {← termCtl .handOver}"
+    discard <| termCtl .dropHanded
+    discard <| termCtl .leave
+    return 0
+  | "enter-background" =>
+    discard <| termCtl .installHandlers
+    let kq ← kqOpen
+    kqSetup kq
+    report "ready"
+    -- Until the harness has continued this job in the background.
+    let .ok ev ← kqWait kq false | return 4
+    unless ev.continued do return 4
+    report s!"entered {← termEnter}"
+    -- The harness's `fg` has given this job the foreground by now.
+    report s!"again {← termEnter}"
+    discard <| termCtl .leave
+    return 0
   | _ =>
     discard <| termCtl .installHandlers
     if (← termEnter) != 0 then return 3
     report "ready"
     match mode with
+    | "enter-twice" =>
+      report s!"entered {← termEnter}"
+      discard <| termCtl .leave
+      return 0
     | "exec-failed" =>
       let before ← childEnv
       if (← termCtl .handOver) != 0 then return 4
@@ -1983,6 +2013,9 @@ def termStops (t : T) : IO Unit := do
   let self ← IO.appPath
   let some dir := self.parent | t.check "the tests have a directory" false
   for (scenario, name) in [
+      ("enter-twice", "entering the full screen twice, leave puts the terminal back as first found"),
+      ("enter-refused", "an enter whose change of mode fails gives 1 and writes nothing, the screen not entered, or kept with the terminal as found"),
+      ("enter-background", "enter in the background stops by SIGTTOU, having written nothing, gives 1 once continued, and goes through when called again in the foreground"),
       ("foreground", "continued in the foreground: SIGCONT is reported, a read in canonical mode does not wait, reenter makes the terminal raw and the queued key is read"),
       ("background", "continued in the background: reenter stops by SIGTTOU, ignored and blocked though it was, having written nothing, and goes through in the foreground"),
       ("term-ttou", "SIGTERM to a background job stopped by SIGTTOU ends it, the screen left, the shell's terminal mode kept"),

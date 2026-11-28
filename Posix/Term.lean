@@ -74,8 +74,17 @@ inductive TermMouse where
 /-- What `termCtl` does to the terminal at stdin and stdout:
 
 - `enter mouse` enters the full screen (the alternate screen, no cursor, no
-  autowrap, cleared) in raw mode, with the mouse reports `mouse` names; 1 when
-  stdin is no terminal;
+  autowrap, cleared) in raw mode, with the mouse reports `mouse` names. The
+  terminal as found is read when the screen is not entered; entered already, it
+  stays the one read then (or handed), so a later `leave` puts that back. 1 when
+  reading the terminal as found fails (stdin no terminal) or the change to raw
+  mode fails: `enter` then writes nothing, and the screen stays as it was, not
+  entered, or entered with the terminal as found kept (an ending signal handled
+  during the call leaves the screen as if it were entered). In a background
+  process group that is not orphaned, with SIGTTOU at its default and unblocked,
+  the kernel stops the group in that change, and on macOS the call fails (EINTR)
+  once the process is continued, so `enter` gives 1 even if the process is in the
+  foreground by then. A failed write of the screen is not reported;
 - `reenter mouse` takes the full screen again after the process was stopped: raw
   mode made from the terminal as found (the current mode is never read, as it may
   be the shell's), then the end of a partial escape sequence and of synchronized
@@ -218,7 +227,7 @@ def termCtl (op : TermOp) : IO UInt32 :=
 /-- Enters the full screen in raw mode, with SGR mouse reports when `mouse`
 (`TermMouse.buttons`) or without them (`TermMouse.off`), and with any-motion
 reports, the pointer moving with no button held, when `motion`
-(`TermMouse.anyMotion`, which implies `mouse`); 1 when stdin is no terminal.
+(`TermMouse.anyMotion`, which implies `mouse`); 1 as `TermOp.enter` says.
 Leave it with `termCtl .leave`. -/
 def termEnter (mouse : Bool := true) (motion : Bool := false) : IO UInt32 :=
   termCtl (.enter (if motion then .anyMotion else if mouse then .buttons else .off))

@@ -215,7 +215,8 @@ Other users, if any, are not known here.
   that the C harness `Tests/term_job.c` (the Lake target `lean-posix-term-job`)
   runs on a controlling terminal (`tests term-job`, `tests --resume`; one job
   has `Tests/exec_signal.c`, the Lake target `lean-posix-exec-signal`, inserted
-  to send a signal inside its `execve`, as `tests drain-steal` has it to take a
+  to send a signal inside its `execve`, and one to refuse a change to raw mode, as
+  `tests drain-steal` has it to take a
   byte before a drain's `read` and `tests kill-faults` to fail the calls `killSession` makes on a member); the exit status is the number of
   failures, at most 255. Some tests run system programs (for
   example `stat(1)`) to compare results.
