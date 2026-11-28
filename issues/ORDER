@@ -22,5 +22,3 @@ hnqfnr lean-posix: state or fix what the pid, session and spawn contracts do not
 ldk3yp lean-posix: entering the full screen twice keeps the terminal as first found
 
 ## Needs a decision
-
-tzxwsb lean-posix: watchSession's dir as an Option
