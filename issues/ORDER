@@ -3,6 +3,7 @@
 tt3qat lean-posix: lake test has no deadline, so a broken binding hangs it instead of failing it
 4uft6y lean-posix: nextEvent reports a failed wait as the process's exit
 nfixjs lean-posix: ExitWatch.wait can close a descriptor number reused since, and block on a consumed exit
+izq5r3 lean-posix: execResume with successorTakes passes on another process's hand-over, and the next build starts with its signals blocked
 
 ## Proposed
 
@@ -23,7 +24,6 @@ cl4upm lean-posix: push main and the pin/<sha12> tag of 3pbobp to origin after i
 on3gu4 lean-posix: processAuditToken could say EPERM of a live child of the same user that execs
 h3zm2i lean-posix: an audit token kept across a restart of its holder, bound to the boot
 gow7ql lean-posix: an audit token kept for 2^32 forks and execs can match a later process
-izq5r3 lean-posix: execResume with successorTakes passes on another process's hand-over, and the next build starts with its signals blocked
 zszqle lean-posix: takeHanded while the full screen is entered rewrites the saved terminal with the handlers able to read it
 mnbhzw lean-posix: trySpawn leaves the child the parent's ignored signals and mask, unlike Lean's spawn
 hrvtk6 lean-posix: killSession may report an execing member as refused and leave it running, after two EPERM in a row
