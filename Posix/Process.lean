@@ -386,9 +386,10 @@ What it is and is not:
   members fork or leave between the listing and the signals, and a session id that
   was freed and taken again names the wrong session.
 - Dead after the process execs: a signal by it is then ESRCH though the process
-  lives on. A program may exec at any time (a shell script's `exec`, `env`,
-  macOS's own `/bin/sh`), so take the token when the program meant is known to
-  run, and read ESRCH as "that run is gone", not as "the process has ended".
+  lives on (one that meets the exec may say EPERM: `signalAuditToken`). A program
+  may exec at any time (a shell script's `exec`, `env`, macOS's own `/bin/sh`),
+  so take the token when the program meant is known to run, and read ESRCH as
+  "that run is gone", not as "the process has ended".
 - Of this boot: pid versions start again with the next one. A token has no
   serialized form here; one that is kept across a reboot would need the boot's
   identity (`kern.bootsessionuuid`) beside it.
@@ -405,13 +406,18 @@ the pid. Take the token, then check by pid that the process is the one meant (it
 `processStart`, which an exec keeps, and its session), then signal by that token.
 When the check passes, the signal reaches the process checked or none: a token
 taken from an earlier holder of the pid is dead, as that one was gone before the
-checked one had the pid. A child of this process that is not reaped keeps its pid and needs
-no check (with SIGCHLD not ignored, no SA_NOCLDWAIT, and no other wait that may
-reap it). For such a child, an ESRCH from `signalAuditToken` is followed by
-taking the token again and signalling by it, and an EAGAIN of that lookup by the
-lookup again, at once. That ends when a signal is sent, at any other errno of the
-lookup (ESRCH: the child has exited; EPERM; EIO) and at any errno of the signal but
-ESRCH; a caller that watches for the child's exit ends it on that too. -/
+checked one had the pid. A child of this process that is not reaped keeps its pid
+and needs no check (with SIGCHLD not ignored, no SA_NOCLDWAIT, and no other wait
+that may reap it). For such a child, an ESRCH from `signalAuditToken` is followed
+by taking the token again and signalling by it, and an EAGAIN of that lookup by
+the lookup again, at once. An EPERM from the signal may be an exec's too
+(`signalAuditToken`): the same token is then sent once more, at once. This ends
+when a signal is sent, at any other errno of the lookup (ESRCH: the child has
+exited; EPERM; EIO), when that second send says EPERM too, and at any errno of the
+signal but ESRCH and EPERM; a caller that watches for the child's exit ends it on
+that too. A child that execs without a pause can keep it going. Two EPERM in a row
+from one token of an execing child were not seen and are not ruled out: the caller
+would then give up on a child it may signal. -/
 structure AuditToken where
   private mk ::
   private raw : ByteArray
@@ -462,7 +468,15 @@ it was not sent:
 - ESRCH (3): no live process runs the program the token was taken from: it
   exited (reaped or not), it execs or has exec'd (`AuditToken`: the process may
   live on).
-- EPERM (1): the process is not this one's to signal.
+- EPERM (1): the process is not this one's to signal; or it is, and macOS said so
+  all the same, so one EPERM does not tell which. The latter was seen on macOS
+  27.2 arm64, about once in 10 000 sends to a child of the caller that executed
+  itself again and again, the next lookup of its token succeeding; in 10 cases of
+  10 the same token, sent again at once, said ESRCH, so the send had likely met an
+  exec. The cause was read in no kernel source, and neither that a second send
+  says ESRCH nor that two EPERM do not come in a row is assured
+  (`docs/decisions/0007-kill-session-by-token.md`; `AuditToken` says what to do
+  for an unreaped child).
 - EINVAL (22): `sig` 0 or no signal. There is no check by signal 0, unlike
   `kill`'s.
 - ENOSYS (78): macOS before 14.2, which lacks the call.

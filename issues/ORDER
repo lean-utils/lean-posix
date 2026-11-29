@@ -1,6 +1,5 @@
 ## Next, in order
 
-dl6pfd lean-posix: signalAuditToken can say EPERM for a signal that meets an exec, which its doc and AuditToken's retry recipe do not allow for
 dszbfy lean-posix: `enter` and `reenter` report success when writing the screen fails
 bzwy6h lean-posix: the reads allocate the whole requested size before knowing a byte can be read
 oxhcpy lakefile: with no MACOSX_DEPLOYMENT_TARGET, the host's macOS version is in no trace of the C objects
@@ -25,5 +24,6 @@ adegyi lean-posix: a signal a Lean program blocks in main still ends it through 
 hvhja4 lean-posix: a `leave` whose restore fails has left the screen, which still counts as entered
 oobgwq lean-posix: the handled signal sent again before the handler restores the mode still ends the process with the terminal raw
 wp3yc4 lean-posix: no test reaches the kqueue that reenter makes when installHandlers could not
+rkrttl lean-posix: AuditToken's retry recipe can give up on, or never end for, a child that execs
 
 ## Needs a decision

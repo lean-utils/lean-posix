@@ -56,6 +56,14 @@ in a row:
 - `/usr/bin/top`, setuid root, started by this user: the lookup said EPERM,
   while `kill` by pid with SIGKILL succeeded.
 
+Since item dl6pfd (2026-11-29, round 20261129-000501-655d, the coordinator and
+the models) the doc comments of `signalAuditToken` and `AuditToken` say that the
+signal's EPERM may be an exec's, and `AuditToken`'s recipe for an unreaped child
+sends the same token once more, as `killSession` does, before it gives up. Not
+chosen: sending once more inside `signalAuditToken`. Not measured: whether a
+send that said EPERM delivered anything; the recipe and `killSession` take it as
+not sent, as the errno says.
+
 Not verified: other macOS versions, Intel and Rosetta, root, a sandboxed caller,
 the ENOSYS path.
 
