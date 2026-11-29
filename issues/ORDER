@@ -16,6 +16,7 @@ iugcvy lean-posix: take sets `on` after copying `saved` with no ordering the han
 zmues3 lean-posix: a hung child of `lake test` outlives the watchdog and can keep the run's output open
 7rddq3 lean-posix: no test that a signal leaves nextEvent's wait running
 wp3yc4 lean-posix: no test reaches the kqueue that reenter makes when installHandlers could not
+ymb4dn lean-posix: contracts that no test reaches
 alityj lean-posix: record the owner's accepted limits in DECISIONS.md and state each one where its caller reads it
 
 ## Proposed
@@ -29,7 +30,6 @@ oobgwq lean-posix: the handled signal sent again before the handler restores the
 rkrttl lean-posix: AuditToken's retry recipe can give up on, or never end for, a child that execs
 4bzo6s lean-posix: docs claim more than the code does (terminal restore on exit, a failed ctty spawn, the setsid stage, exec after defaultPipe)
 umtuc6 lean-posix: delete dead code and needless work the audit found
-ymb4dn lean-posix: contracts that no test reaches
 uyrzdg lean-posix: decide the low or unproven audit findings: fix, state or dismiss
 afewcg lean-posix: `leave` does not finish a short or interrupted write of what leaves the screen
 ktxga4 lean-posix: `enter` and `reenter` do not report a write of the screen that failed
