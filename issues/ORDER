@@ -44,5 +44,3 @@ xgprov consumers: rr2-view and lean-tui ignore a failed `termCtl .leave`, which 
 ct5jjq term: an ending path that does not end the process after a refused restore leaves a left screen counted as entered
 
 ## Needs a decision
-
-n4tare lean-posix: TermMouse.buttons promises drags it does not report
