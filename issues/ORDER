@@ -35,5 +35,3 @@ jylqfy lean-posix: a `leave` on another thread waits while a `termCtl` call is b
 ct5jjq term: an ending path that does not end the process after a refused restore leaves a left screen counted as entered
 
 ## Needs a decision
-
-4yvtjh lean-posix: a spawn given a closed descriptor number can hand its child another spawn's temporary descriptor
