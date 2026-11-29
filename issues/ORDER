@@ -25,6 +25,7 @@ uyrzdg lean-posix: decide the low or unproven audit findings: fix, state or dism
 4bzo6s lean-posix: docs claim more than the code does (terminal restore on exit, a failed ctty spawn, the setsid stage, exec after defaultPipe)
 alityj lean-posix: record the owner's accepted limits in DECISIONS.md and state each one where its caller reads it
 rs73lr lean-posix: a failed helper spawn may block while the kernel reaps the process's children
+w4g5u6 lean-posix: a SIGTSTP can stop the ctty helper and hang trySpawn in a caller that ignores it
 
 ## Proposed
 
@@ -37,4 +38,3 @@ ivzwrh lean-posix: killSession trusts the layout of a built audit token unchecke
 ## Needs a decision
 
 nuwbdp lean-posix: restart the rr2 queue, stopped at the owner's order after wiv7kl
-w4g5u6 lean-posix: a SIGTSTP can stop the ctty helper and hang trySpawn in a caller that ignores it
