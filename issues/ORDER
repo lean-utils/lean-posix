@@ -29,6 +29,7 @@ qgqox3 lean-posix: EINTR retries that still no test interrupts
 gdd42n lean-posix: delete the theorem TermOp.code_no_signal, which guards nothing
 qawcgf lean-posix: duplications the audit listed that are left
 rvi6iy lean-posix: other kqueues also set close-on-exec again, clearing close-on-fork
-ct5jjq term: an ending path that does not end the process after a refused restore leaves a left screen counted as entered
 
 ## Needs a decision
+
+ct5jjq term: an ending path that does not end the process after a refused restore leaves a left screen counted as entered
