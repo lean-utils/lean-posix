@@ -28,5 +28,3 @@ dttbs3 lean-posix: the test supervisor drops output when its caller accepts noth
 qgqox3 lean-posix: EINTR retries that still no test interrupts
 
 ## Needs a decision
-
-rvi6iy lean-posix: other kqueues also set close-on-exec again, clearing close-on-fork
