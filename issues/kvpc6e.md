@@ -3,6 +3,9 @@ lean-posix: a leased regular file may fail the non-blocking open of readAt and r
 Question: what becomes of this proposal?
 Options: drop it here, merged into uyrzdg | keep it as a proposal
 
+Was asked: what becomes of this proposal?
+Offered: drop it here, merged into uyrzdg | keep it as a proposal
+
 Was asked: how should the possible effect of a file lease on `readAt` and `readFileAt` be handled?
 Offered: establish what the open gives with a process that may take a lease, then decide | open a regular file again without O_NONBLOCK after EAGAIN | state in the doc comments that a leased file may give EAGAIN
 
