@@ -1,6 +1,5 @@
 ## Next, in order
 
-yn3kcg lean-posix: openEvents and watch block for ever on a FIFO without a writer
 bohdj3 lean-posix: reads and writes of 2 GiB or more fail or do nothing
 enshl2 lean-posix: the file reads trust a regular file's size, which a file system may understate
 nqhcol lean-posix: the mouse modes: reenter leaves the old reports on, and .buttons reports no drags
@@ -36,5 +35,8 @@ ztty7u lean-posix: decide the low findings of the publication audit: fix, state 
 
 kvpc6e lean-posix: a leased regular file may fail the non-blocking open of readAt and readFileAt
 irb5rh lean-posix: opening a caller's path to a terminal can make it the controlling terminal
+2mbwhv lean-posix: a watch of a FIFO is its reader and can swallow a writer's data
+77r67w lean-posix: a non-blocking open may fail openEvents and watch where it waited before
+bxe2zk lean-posix: openEvents and watch of a terminal can make it the controlling terminal
 
 ## Needs a decision

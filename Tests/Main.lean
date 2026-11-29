@@ -2596,6 +2596,54 @@ F_SETFL 4 on macOS): whether that failed. -/
 @[extern c inline "({ extern int fcntl(int, int, ...); int f = fcntl(#1, 3, 0); lean_io_result_mk_ok(lean_box(f < 0 || fcntl(#1, 4, #2 ? f | 4 : f & ~4) != 0)); })"]
 opaque setNonblock (fd : UInt32) (on : Bool) : IO Bool
 
+/-- `tests fifo-watch FIFO`: `openEvents` and `watch` of a FIFO without a writer,
+a writer whose only reader is `watch`'s descriptor, the events of its write, rename
+and deletion, none between them, a writer of `FIFO.events` whose only reader is
+`openEvents`' descriptor, and `openEvents` of a device that refuses a change of its
+flags. In a process of its own, whose watchdog ends it when an open waits. -/
+def fifoWatch (fifo : String) : IO UInt32 := do
+  watchdogSection "watching a FIFO without a writer"
+  startWatchdog 60 -- delay: test deadline: this child, whose opens wait for ever when they block
+  let .ok d ← openEvents fifo | return 2
+  IO.println s!"opened, nonblocking {← nonblocking d}"
+  let k ← newKq
+  let .ok w ← watch k fifo 0 | return 3
+  close d
+  IO.println s!"watched, nonblocking {← nonblocking w}"
+  -- A writer's open waits for a reader, and there is only `w`.
+  let writer ← IO.FS.Handle.mk fifo .write
+  -- Each step's one event is taken, and nothing is queued before the next.
+  let quiet : IO Bool := return (← kqWait k true) == .ok {}
+  let step (what : String) (act : IO Unit) : IO Unit := do
+    let before ← quiet
+    act
+    let r ← kqWait k false
+    IO.println s!"{what} {before} {r == .ok { changed := #[w] }} {← quiet}"
+  step "write" do writer.putStr "x"; writer.flush
+  step "rename" (IO.FS.rename fifo (fifo ++ ".moved"))
+  step "delete" (IO.FS.removeFile (fifo ++ ".moved"))
+  let .ok alone ← openEvents (fifo ++ ".events") | return 4
+  watchdogSection "a writer whose only reader is openEvents' descriptor"
+  let _second ← IO.FS.Handle.mk (fifo ++ ".events") .write
+  IO.println s!"a writer with openEvents' reader alone"
+  close alone
+  let .ok device ← openEvents "/dev/dtracehelper" | return 5
+  let before ← nonblocking device
+  -- The change `openEvents` made to take the flag off is one this device refuses.
+  IO.println s!"device, nonblocking {before}, change refused {← setNonblock device false}"
+  return 0
+
+/-- `openEvents` and `watch` wait for no writer (`tests fifo-watch`). -/
+def pathWatches (t : T) (dir : System.FilePath) : IO Unit := do
+  let fifo := (dir / "unwritten").toString
+  let made ← IO.Process.output { cmd := "/usr/bin/mkfifo", args := #[fifo, fifo ++ ".events"] }
+  t.check "two FIFOs to watch are made" (made.exitCode == 0) made.stderr
+  let out ← IO.Process.output { cmd := (← IO.appPath).toString, args := #["fifo-watch", fifo] }
+  t.check "openEvents and watch do not wait for a FIFO's writer and give blocking descriptors, each the FIFO's reader; a watch sees it written, renamed and deleted"
+    (out.exitCode == 0 && out.stdout ==
+      "opened, nonblocking 0\nwatched, nonblocking 0\nwrite true true true\nrename true true true\ndelete true true true\na writer with openEvents' reader alone\ndevice, nonblocking 0, change refused true\n")
+    s!"{out.exitCode} {out.stdout.quote} {out.stderr.quote}"
+
 def drains (t : T) : IO Unit := do
   let (r, w) ← Posix.pipe
   t.check "drainNow of an empty pipe with a writer gives nothing, without waiting" ((← drainNow r).size == 0)
@@ -3573,6 +3621,7 @@ def main (args : List String) : IO UInt32 := do
     return 0
   | ["once-hooks"] => onceHooks; return 0
   | ["fifo-read", fifo] => fifoRead fifo
+  | ["fifo-watch", fifo] => fifoWatch fifo
   | ["pread-eintr", file] => preadEintr file; return 0
   | ["unreaped-refused"] => unreapedRefused; return 0
   | ["once-gone"] => onceGone; return 0
@@ -4088,6 +4137,7 @@ def main (args : List String) : IO UInt32 := do
        ("identities", identities t),
        ("spawnRecords", spawnRecords t),
        ("kqView", kqView t dir),
+       ("pathWatches", pathWatches t dir),
        ("starts", starts t),
        ("processes", processes t),
        ("pidNumbers", pidNumbers t),

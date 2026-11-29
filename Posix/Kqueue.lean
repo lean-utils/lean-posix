@@ -36,7 +36,20 @@ private opaque openEventsRaw (path : @& String) : IO UInt32
 
 /-- A descriptor of `path` for its events only, which no child inherits, or the
 errno when it cannot be opened; EINVAL (22), nothing opened, for a `path` with a
-NUL byte. -/
+NUL byte.
+
+The open is non-blocking (O_NONBLOCK), so it does not wait for a FIFO's writer. The
+call then reads the descriptor's flags and, having them, asks to take that one off,
+ignoring the answer; a failed read leaves it on, and is no error either. On every
+file tried (macOS 27.2) the flag was off afterwards, on two devices that answered
+with an error too.
+
+A FIFO opens with a writer or without one, and until the descriptor is closed it is
+a reader of the FIFO: a writer's open does not wait for another reader (one already
+waiting goes on, a non-blocking one succeeds), and a write succeeds with nothing
+reading it. What is written stays in the FIFO's buffer, so a writer that fills it
+waits, or gets EAGAIN, and what nothing has read is lost at the last close of the
+FIFO. -/
 def openEvents (path : @& String) : IO (Except UInt32 UInt32) :=
   ofFdRaw <$> openEventsRaw path
 
@@ -165,7 +178,12 @@ private opaque watchRaw (kq : UInt32) (path : @& String) (tag : UInt32) : IO UIn
 writes, growth, deletion and renames, tagged with `tag` (0 or not: `kqWait` tells
 the two apart, `changed` and `tagged`); the descriptor, or the errno when it cannot be opened or watched
 (the descriptor is then closed); EINVAL (22), nothing opened or watched, for a
-`path` with a NUL byte. Closing the descriptor ends the watch. -/
+`path` with a NUL byte. Closing the descriptor ends the watch.
+
+It opens `path` as `openEvents` does, waiting for no FIFO's writer. A watch of a
+FIFO reports a write to it, a rename and its deletion, and not a writer's open
+(observed on macOS 27.2); its descriptor is a reader of the FIFO, with what
+`openEvents` says of that. -/
 def watch (kq : UInt32) (path : @& String) (tag : UInt32) : IO (Except UInt32 UInt32) :=
   ofFdRaw <$> watchRaw kq path tag
 

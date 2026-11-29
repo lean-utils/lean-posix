@@ -41,13 +41,23 @@ static int next(int kq, struct kevent *e) {
     return n;
 }
 
-/* A descriptor of `path` for its events, or -1 with errno. */
+/* A descriptor of `path` for its events, or -1 with errno. Without O_NONBLOCK the
+ * open of a FIFO waits for a writer (and open(2) names a dial-up line's carrier as
+ * another wait it does not make with it). The flag is for the open alone, so, when
+ * the descriptor's flags can be read, the call asks to take it off again, and does
+ * not look at the answer: the open has succeeded. Observed on macOS 27.2: two
+ * devices answered that change with an error (ENODEV, ENOTTY) and had the flag off
+ * all the same. */
 static int open_events(b_lean_obj_arg path) {
     if (has_nul(path)) {
         errno = EINVAL;
         return -1;
     }
-    return open(lean_string_cstr(path), O_EVTONLY | O_CLOEXEC);
+    int fd = open(lean_string_cstr(path), O_EVTONLY | O_NONBLOCK | O_CLOEXEC);
+    if (fd < 0) return -1;
+    int flags = fcntl(fd, F_GETFL);
+    if (flags >= 0) (void)fcntl(fd, F_SETFL, flags & ~O_NONBLOCK);
+    return fd;
 }
 
 /* `openEventsRaw`: the descriptor, or 0x80000000 or-ed with the errno. */
