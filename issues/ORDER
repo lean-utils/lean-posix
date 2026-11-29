@@ -21,6 +21,7 @@ giityd lean-posix: a signal repeated without pause overflows the handler's alter
 zeo3im lean-posix: all_pids' buffer size can overflow an int on its last tries
 4glxhw lean-posix: watchExit of a reused pid with the old exit unread says 0 and never reports the new process
 ho3nw5 lean-posix: no open item collects the contract breaks for the next publication
+dttbs3 lean-posix: the test supervisor drops output when its caller accepts nothing for a second
 
 ## Proposed
 
@@ -28,5 +29,3 @@ ho3nw5 lean-posix: no open item collects the contract breaks for the next public
 qgqox3 lean-posix: EINTR retries that still no test interrupts
 
 ## Needs a decision
-
-dttbs3 lean-posix: the test supervisor drops output when its caller accepts nothing for a second
