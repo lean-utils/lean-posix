@@ -1,6 +1,5 @@
 ## Next, in order
 
-c6yafn lean-posix: publish main with its breaking changes, after the consumers' adaptations are verified
 n77rdd lean-posix: test the exec acknowledgement's failed wait, refused watch of an exited helper and the helper's own watch report
 u3tzui lean-posix: readAt and readFileAt block for ever on a FIFO without a writer
 bohdj3 lean-posix: reads and writes of 2 GiB or more fail or do nothing
