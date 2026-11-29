@@ -1,6 +1,5 @@
 ## Next, in order
 
-bohdj3 lean-posix: reads and writes of 2 GiB or more fail or do nothing
 enshl2 lean-posix: the file reads trust a regular file's size, which a file system may understate
 nqhcol lean-posix: the mouse modes: reenter leaves the old reports on, and .buttons reports no drags
 fm6pjj lean-posix: waits accept pid 0, consume more exits than asked, and read a stop as an exit
@@ -38,5 +37,7 @@ irb5rh lean-posix: opening a caller's path to a terminal can make it the control
 2mbwhv lean-posix: a watch of a FIFO is its reader and can swallow a writer's data
 77r67w lean-posix: a non-blocking open may fail openEvents and watch where it waited before
 bxe2zk lean-posix: openEvents and watch of a terminal can make it the controlling terminal
+dokptu lean-posix: appendLine of 2 GiB or more writes nothing
+nkz4im lean-posix: rr2 takes one readFileAt result as a journal's whole tail
 
 ## Needs a decision

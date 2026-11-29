@@ -5,6 +5,7 @@
 #include <Availability.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <limits.h>
 #include <signal.h>
 #include <spawn.h>
 #include <stdint.h>
@@ -164,7 +165,9 @@ LEAN_EXPORT lean_obj_res lean_posix_write_all(uint32_t fd, b_lean_obj_arg bytes)
     size_t n = lean_sarray_size(bytes), got = 0;
     uint32_t e = 0;
     while (got < n) {
-        ssize_t r = write((int)fd, lean_sarray_cptr(bytes) + got, n - got);
+        /* macOS refuses a longer write with EINVAL. */
+        size_t most = n - got > INT_MAX ? INT_MAX : n - got;
+        ssize_t r = write((int)fd, lean_sarray_cptr(bytes) + got, most);
         if (r > 0) got += (size_t)r;
         else if (r < 0 && errno == EINTR) continue;
         else {

@@ -8,6 +8,7 @@
  */
 #include <errno.h>
 #include <fcntl.h>
+#include <limits.h>
 #include <pthread.h>
 #include <signal.h>
 #include <stdatomic.h>
@@ -656,6 +657,8 @@ LEAN_EXPORT lean_obj_res lean_posix_term_read(size_t n) {
         e = ttyname_r(STDIN_FILENO, name, sizeof name);
         path = name;
     }
+    /* macOS refuses a longer read with EINVAL. */
+    if (n > INT_MAX) n = INT_MAX;
     if (e == 0) {
         int fd = open(path, O_RDONLY | O_NONBLOCK | O_NOCTTY | O_CLOEXEC);
         if (fd < 0) e = errno;

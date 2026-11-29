@@ -422,8 +422,9 @@ for one this process traces. -/
 @[extern "lean_posix_wait_unreaped"]
 opaque waitUnreaped (pid : UInt32) : IO (Except UInt32 Unit)
 
-/-- Writes all of `bytes` to `fd`, past any EINTR and short write: 0, or the errno of
-the write that failed (EPIPE when the reader is gone, as Lean ignores SIGPIPE). -/
+/-- Writes all of `bytes` to `fd`, past any EINTR and short write, however many
+they are, in writes of at most 2^31-1 bytes (macOS refuses more at once): 0, or the
+errno of the write that failed (EPIPE when the reader is gone, as Lean ignores SIGPIPE). -/
 @[extern "lean_posix_write_all"]
 opaque writeAll (fd : UInt32) (bytes : @& ByteArray) : IO UInt32
 

@@ -334,8 +334,9 @@ terminal's owner can; else by its name), so the flags of descriptor 0, which the
 shell shares, stay as they are.
 In the background the kernel stops the process with SIGTTIN, as for any read of
 the terminal, until it is continued. `n` 0 reads nothing (`.nothing`). Once the
-terminal is open, all `n` bytes are allocated before the read, however few there
-are to read: an `n` there is no memory for ends the process. -/
+terminal is open, all `n` bytes, at most 2^31-1 (the one read asks for no more:
+macOS refuses it), are allocated before the read, however few there are to read:
+when there is no memory for them the process ends. -/
 def termRead (n : USize) : IO TermRead := do
   if n == 0 then return .nothing
   return TermRead.ofRaw (← termReadRaw n)

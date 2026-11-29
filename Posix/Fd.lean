@@ -36,9 +36,12 @@ opaque dupPrivate (fd : UInt32) : IO (Except UInt32 UInt32)
 opaque close (fd : UInt32) : IO Unit
 
 /-- At most `n` bytes, past any EINTR; none at the end of the input, or on an error
-(the one a closed terminal gives too). All `n` bytes are allocated before the
-read, however few there are to read: an `n` there is no memory for ends the
-process. -/
+(the one a closed terminal gives too). One `read`, which asks for at most 2^31-1
+bytes (macOS refuses more at once): a larger `n` gives no more than that, so a
+caller that wants all of what is there checks the length and reads again. All `n`
+bytes, at most 2^31-1, are allocated before the read, however few there are to
+read, and the array given back keeps that room: when there is no memory for them
+the process ends. -/
 @[extern "lean_posix_read"]
 opaque read (fd : UInt32) (n : USize) : IO ByteArray
 
@@ -56,10 +59,13 @@ Of a regular file it asks for, and allocates, no more than the file holds past
 look gives no more for it, and a file system whose file holds more than its size
 says gives no more than the size. Of a directory or a FIFO, and from an `offset`
 past the end of every file, it allocates no bytes. For anything else, such as a
-device, whose size bounds nothing, all `n` bytes are allocated before the read, as
-`read` says. A read of more than 2^31-1 bytes, which macOS refuses, gives none,
-with nothing allocated for it: of a device when `n` is more, of a regular file
-when both `n` and what it holds past `offset` are. -/
+device, whose size bounds nothing, all `n` bytes, at most 2^31-1, are allocated
+before the read, as `read` says.
+
+One `pread`, which asks for at most 2^31-1 bytes (macOS refuses more at once):
+when more are wanted and there, it gives no more than that, so a caller that takes
+the result for all `n` bytes, or all the file holds past `offset`, checks its
+length. -/
 @[extern "lean_posix_read_at"]
 opaque readAt (path : @& String) (offset : UInt64) (n : USize) : IO ByteArray
 
@@ -90,11 +96,11 @@ asked for or allocated, so one that grows in between gives no more for it, and o
 that shrinks may give fewer; a file system whose file holds more than its size
 says gives no more than the size. Of a directory or a FIFO, and from those offsets
 of 2^63-1 or above, no bytes are allocated; for anything else, such as a device,
-all `n` are, before the read, as `read` says. A read of more than 2^31-1 bytes,
-which macOS refuses, is EINVAL (22), with nothing allocated for it: of a device
-when `n` is more, of a regular file when both `n` and what it holds past `offset`
-are. Else
-the errno of the open, `fstat` or `pread`: `noSuchFile` when nothing is at `path`,
+all `n`, at most 2^31-1, are, before the read, as `read` says. One `pread`, which
+asks for at most 2^31-1 bytes (macOS refuses more at once): when more are wanted
+and there, `bytes` holds no more than that, so a caller that takes them for all
+`n` bytes, or all the file holds from `offset` to `size`, checks their length.
+Else the errno of the open, `fstat` or `pread`: `noSuchFile` when nothing is at `path`,
 EISDIR (21) for a directory, at any `offset`; ESPIPE (29) for a FIFO, with a
 writer or without one; ENXIO (6) from the `pread` of a terminal's device; EAGAIN
 (35) is what another device whose read would wait may give; or EINVAL (22),

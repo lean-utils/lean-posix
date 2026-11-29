@@ -173,6 +173,15 @@ def fds (t : T) (dir : System.FilePath) : IO Unit := do
   close high
   let r4 := text (← read high 2)
   t.check "read of a closed descriptor is empty" (r3 == "6" && r4 == "") s!"{r3.quote} {r4.quote}"
+  for n in [(0x80000000 : USize), 0 - 1] do
+    let (pr, pw) ← Posix.pipe
+    let wrote ← writeAll pw (bytes "abc")
+    -- Closed first: a read of an empty pipe then ends instead of waiting.
+    close pw
+    let got := text (← read pr n)
+    close pr
+    t.check s!"read of {n} bytes, more than macOS reads at once, gives what is there"
+      (wrote == 0 && got == "abc") s!"{wrote} {got.quote}"
   t.check "isatty of a file is false" (!(← isatty fd))
   -- The handle's last reference closes its descriptor: it is kept until here.
   discard h.isTty
@@ -234,7 +243,7 @@ def hugeReads (t : T) (dir : System.FilePath) : IO Unit := do
   let max : USize := 0 - 1
   let file := dir / "huge"
   IO.FS.writeFile file "0123456789"
-  for n in [huge, max] do
+  for n in [(0x80000000 : USize), huge, max] do
     let r := text (← readAt file.toString 2 n)
     t.check "readAt of a huge n reads what the file holds" (r == "23456789") r.quote
     for (what, path, offset) in [("past the end", file.toString, (20 : UInt64)),
@@ -270,6 +279,9 @@ def hugeReads (t : T) (dir : System.FilePath) : IO Unit := do
   let r ← readFileAt dir (0 - 1) huge
   t.check "readFileAt of a directory past every end is EISDIR"
     (match r with | .error e => e == 21 | .ok _ => false)
+  let r ← readFileAt "/dev/null" 0 huge
+  t.check "readFileAt of a huge n of an empty device is empty"
+    (match r with | .ok f => f.bytes.size == 0 | .error _ => false)
   let fifo := (dir / "fifo").toString
   let made ← IO.Process.output { cmd := "/usr/bin/mkfifo", args := #[fifo] }
   t.check "a FIFO is made" (made.exitCode == 0) made.stderr
@@ -286,10 +298,13 @@ def hugeReads (t : T) (dir : System.FilePath) : IO Unit := do
   let made ← IO.Process.output
     { cmd := "/bin/dd", args := #["if=/dev/null", s!"of={big}", "bs=1", s!"seek={size}"] }
   t.check "a file of more than 2^31 bytes is made" (made.exitCode == 0) made.stderr
-  t.check "readAt of more than macOS reads at once is empty" ((← readAt big 0 huge).size == 0)
+  -- The two reads below fill 2 GiB each, one after the other.
+  let atOnce := 2147483647
+  let got := (← readAt big 0 huge).size
+  t.check "readAt of more than macOS reads at once gives 2^31-1 bytes" (got == atOnce) s!"{got}"
   let r ← readFileAt big 0 huge
-  t.check "readFileAt of more than macOS reads at once is EINVAL"
-    (match r with | .error e => e == 22 | .ok _ => false)
+  t.check "so does readFileAt"
+    (match r with | .ok f => f.bytes.size == atOnce && f.size == size.toUInt64 | .error _ => false)
   let r ← readFileAt big (size - 3).toUInt64 huge
   t.check "the end of such a file is read with a huge n"
     (match r with | .ok f => f.bytes.data == #[0, 0, 0] && f.size == size.toUInt64 | .error _ => false)
@@ -3019,20 +3034,22 @@ def term (t : T) : IO Unit := do
   let out ← IO.Process.output { cmd := (← IO.appPath).toString, args := #["term-read-no-tty"] } (some "x")
   t.check "termRead of a stdin that is no terminal is ENOTTY, and of 0 bytes reads nothing"
     (out.exitCode == 0 && out.stdout == "failed 25 nothing\n") s!"{out.exitCode} {out.stdout.quote}"
-  let (m, s) ← t.pty
-  -- Its report comes on a pipe, whose end a child that dies early gives.
-  let (r, w) ← Posix.pipe
-  let pid ← spawn #[(← IO.appPath).toString, "term-read-other"] (stdin := s) (stdout := w)
-  close w
-  let ready := text (← read r 4096)
-  discard <| writeAll m "z".toUTF8
-  let code ← waitOutcome pid
-  let got := text (← read r 4096)
-  close r
-  close s
-  close m
-  t.check "termRead of a terminal that is not the controlling one reads what is there and never waits"
-    (ready == "ready" && code == .exited 0 && got == "nothing, read z, nothing.") s!"{ready} {repr code} {got.quote}"
+  -- The last two ask for more than macOS reads at once.
+  for n in [(16 : USize), 0x80000000, 0 - 1] do
+    let (m, s) ← t.pty
+    -- Its report comes on a pipe, whose end a child that dies early gives.
+    let (r, w) ← Posix.pipe
+    let pid ← spawn #[(← IO.appPath).toString, "term-read-other", toString n] (stdin := s) (stdout := w)
+    close w
+    let ready := text (← read r 4096)
+    discard <| writeAll m "z".toUTF8
+    let code ← waitOutcome pid
+    let got := text (← read r 4096)
+    close r
+    close s
+    close m
+    t.check s!"termRead of {n} bytes of a terminal that is not the controlling one reads what is there and never waits"
+      (ready == "ready" && code == .exited 0 && got == "nothing, read z, nothing.") s!"{ready} {repr code} {got.quote}"
   -- A pipe kept open as stdin, so that no input comes beside the signal.
   let (r, w) ← Posix.pipe
   let code ← waitOutcome (← spawn #[(← IO.appPath).toString, "continued"] (stdin := r))
@@ -4065,16 +4082,18 @@ def main (args : List String) : IO UInt32 := do
     discard <| termCtl .installHandlers
     IO.println s!"13 {← disposition 13}"
     return 0
-  | ["term-read-other"] =>
-    -- A terminal at stdin that is not the controlling one.
-    let a ← termRead 16
+  | ["term-read-other", size] =>
+    -- A terminal at stdin that is not the controlling one, read `size` bytes at a time.
+    let some size := size.toNat? | return 2
+    let n := size.toUSize
+    let a ← termRead n
     IO.print (if ← controlling () then "controlling" else "ready")
     (← IO.getStdout).flush
     let kq ← newKq
     setupKq kq
     discard <| kqWait kq false
-    let b ← termRead 16
-    let c ← termRead 16
+    let b ← termRead n
+    let c ← termRead n
     IO.print s!"{sayRead a}, {sayRead b}, {sayRead c}."
     (← IO.getStdout).flush
     return 0
