@@ -37,3 +37,5 @@ Accepted:
 Also state what the audit of 2026-11-29 found unclear under the accepted limit skeuqi: an `execResume` that passes no hand-over that takes skips `ending_by`, and the doc sentence reads otherwise (`c/term.c`).
 
 Decided by user 2026-11-29 (round 20261129-021553-b066): also accepted, so record it with the others (item adegyi): a signal a Lean program blocks in `main` still ends it through the first thread after `installHandlers`; point the `installHandlers` doc comment to `catchSignals`.
+
+Decided by coordinator 2026-11-29 (round 20261129-023859-f0fa), under the owner's delegation: record also what item afewcg leaves uncovered in the signal handler's write (EAGAIN of a non-blocking stdout, more than 8 interruptions).
