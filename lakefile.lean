@@ -111,7 +111,8 @@ target «lean-posix-term-job» pkg : System.FilePath := do
 /-- `lean-posix-exec-signal.dylib`, which the tests insert into some jobs, to
 send one a signal inside `execResume`, into the ctty helper to end it at its
 `execve`, into `tests spawn-record` and `tests spawn-orphan` to refuse a watch, hold
-the wait for an exec, or end or replace the caller there, into `tests drain-steal`, to read
+the wait for an exec, end or replace the caller there, or hold the helper as it
+publishes its record, into `tests drain-steal`, to read
 beside a drain, into `tests kill-faults`, to fail `killSession`'s calls, into
 `tests exec-no-memory`, to fail `exec`'s allocation, into `tests
 dup-spawn`, to start a child as soon as `dupPrivate`'s copy exists, into `tests

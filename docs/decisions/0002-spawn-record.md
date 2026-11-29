@@ -73,8 +73,11 @@ file's directory entry is the caller's to make durable.
   from the same pin (`docs/decisions/0001-ctty-helper.md`).
 - A record whose exec then fails names a process that ran nothing and is
   gone; the caller's reconciliation sees it gone.
-- Not tested here: the barrier against a caller killed in the middle of the
-  spawn, which needs a hook between the helper's start and its record. Its
-  two parts are: a kept `flock` is held by the child's copy until it closes
-  it (`kept` in `Tests/Main.lean`), and the helper closes its copy before the
-  program runs (`records`).
+- The barrier against a caller killed in the middle of the spawn is tested
+  (`recordBarrier` in `Tests/Main.lean`): the library the tests insert holds
+  the helper at `getsid`, its first call to publish, the caller is killed, and
+  another opener finds the lock held and the record empty; held again at
+  `fsync`, the line is written and the lock still held; once the helper goes on
+  the lock is had with the whole line there. The holds rely on `publish`
+  calling `getsid` before it writes and `fsync` after; the helper itself has no
+  test seam.

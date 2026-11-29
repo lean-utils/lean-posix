@@ -83,8 +83,13 @@
  * as it begins to wait, ends the caller with SIGKILL ("exit"), or has it execute
  * `/bin/cat` ("exec"), by SIGUSR2, which this library blocks as it is loaded, in
  * the helper and so in its program too. The holder closes its stdout, so that the
- * stream ends when the helper and the program are gone. A hook that cannot do its
- * part ends its process with status 9.
+ * stream ends when the helper and the program are gone. With
+ * LEAN_POSIX_TEST_HOLD_PUBLISH set (`tests spawn-orphan` again), the helper is
+ * held twice as it publishes its record: at its first `getsid`, the first call
+ * it makes for that, before it writes, and at its first `fsync`, after the line
+ * is written and before it closes the descriptor. Each time it says "held PID"
+ * or "written PID" on stdout, its own pid, and goes on once it has read a byte
+ * from stdin. A hook that cannot do its part ends its process with status 9.
  */
 #include <errno.h>
 #include <fcntl.h>
@@ -270,6 +275,31 @@ __attribute__((constructor)) static void block_for_lost_caller(void) {
     sigemptyset(&set);
     sigaddset(&set, SIGUSR2);
     pthread_sigmask(SIG_BLOCK, &set, NULL);
+}
+
+/* The helper's wait at one point of its publication, once (`*held`), when
+   LEAN_POSIX_TEST_HOLD_PUBLISH is set. */
+static void hold_publish(const char *said, int *held) {
+    if (!getenv("LEAN_POSIX_TEST_HOLD_PUBLISH") || !in_helper() || *held) return;
+    *held = 1;
+    if (dprintf(STDOUT_FILENO, "%s %d\n", said, (int)getpid()) < 0) _exit(9);
+    char c;
+    ssize_t r;
+    do r = read(STDIN_FILENO, &c, 1);
+    while (r < 0 && errno == EINTR);
+    if (r != 1) _exit(9);
+}
+
+static pid_t held_getsid(pid_t pid) {
+    static int held = 0; /* the helper is single-threaded */
+    hold_publish("held", &held);
+    return getsid(pid);
+}
+
+static int held_fsync(int fd) {
+    static int held = 0;
+    hold_publish("written", &held);
+    return fsync(fd);
 }
 
 static int held_posix_spawn(pid_t *pid, const char *path, const posix_spawn_file_actions_t *fa,
@@ -538,6 +568,16 @@ __attribute__((used, section("__DATA,__interpose"))) static const struct {
     int (*replacee)(pid_t *, const char *, const posix_spawn_file_actions_t *, const posix_spawnattr_t *,
         char *const[], char *const[]);
 } interposed_spawn = {held_posix_spawn, posix_spawn};
+
+__attribute__((used, section("__DATA,__interpose"))) static const struct {
+    pid_t (*replacement)(pid_t);
+    pid_t (*replacee)(pid_t);
+} interposed_getsid = {held_getsid, getsid};
+
+__attribute__((used, section("__DATA,__interpose"))) static const struct {
+    int (*replacement)(int);
+    int (*replacee)(int);
+} interposed_fsync = {held_fsync, fsync};
 
 __attribute__((used, section("__DATA,__interpose"))) static const struct {
     int (*replacement)(int *, u_int, void *, size_t *, void *, size_t);

@@ -695,6 +695,67 @@ def records (t : T) (dir : System.FilePath) : IO Unit := do
   t.check "record with the caller's 0 and 1 closed and an explicit stdout: the spawn runs, the record written"
     (out.exitCode == 0) s!"{out.exitCode} {out.stderr.quote}"
 
+/-- The record's lock keeps another opener out until the helper has written its
+line: the caller (`tests spawn-orphan`) is killed while the inserted library
+holds the helper before it publishes, so that the helper alone holds the lock
+`lockFile` then finds held, the record empty; held again once it has written, the
+line is there and the lock still held; let go on, the lock is had, the whole line
+there, and the program runs. That the program does not hold the lock is
+`records`'s to show. -/
+def recordBarrier (t : T) (dir : System.FilePath) : IO Unit := do
+  let self := (← IO.appPath).toString
+  let lib := ((← IO.appPath).parent.getD ".") / "lean-posix-exec-signal.dylib"
+  let path := dir / "record-barrier"
+  let (ir, iw) ← Posix.pipe
+  let (r, w) ← Posix.pipe
+  let caller ← spawn #[self, "spawn-orphan", path.toString]
+    #[s!"DYLD_INSERT_LIBRARIES={lib}", "LEAN_POSIX_TEST_HOLD_PUBLISH=1"] ir w
+  close ir; close w
+  let said ← linesOf r 1
+  let helper : Option UInt32 := match said.trimAscii.toString.splitOn " " with
+    | ["held", pid] => pid.toNat?.map Nat.toUInt32
+    | _ => none
+  let some helper := helper
+    | do
+      t.check "record barrier: the helper is held before it publishes" false said.quote
+      close iw; close r
+      discard <| waitOutcome caller
+  -- Taken while the helper is held: the program it becomes keeps this identity.
+  let who ← processIdentity helper
+  let killed ← kill caller.toInt32 9
+  let end_ ← waitOutcome caller
+  t.check "record barrier: the caller is killed while the helper is held before it publishes"
+    (killed == 0 && end_ == Posix.ExitOutcome.signaled 9) s!"{said.quote} kill {killed} {repr end_}"
+  let early ← lockFile path false
+  let empty ← IO.FS.readFile path
+  t.check "record barrier: with the caller gone and the line not written, another opener finds the lock held"
+    (early == .error lockHeld && empty == "") s!"{repr early} {empty.quote}"
+  if let .ok fd := early then unlock fd
+  let sent ← writeAll iw (bytes "g")
+  let written ← linesOf r 1
+  let held ← lockFile path false
+  let line ← recordAt path
+  t.check "record barrier: with the line written and the helper not gone on, another opener finds the lock held"
+    (sent == 0 && written == s!"written {helper}\n" && held == .error lockHeld && line.isSome)
+    s!"write {sent} {written.quote} {repr held} {repr line}"
+  if let .ok fd := held then unlock fd
+  let sent ← writeAll iw (bytes "g")
+  close iw
+  -- Waits for the helper to close its copy, the last one.
+  match ← lockFile path true with
+  | .error e => t.check "record barrier: the lock is had once the helper goes on" false s!"errno {e}"
+  | .ok fd =>
+    let line ← recordAt path
+    t.check "record barrier: the lock is had once the helper goes on, and the whole line is there then"
+      (sent == 0 && match who, line with
+        | .ok who, some (.identity p _) => who.pid == helper && p == who
+        | _, _ => false)
+      s!"write {sent} {repr line} helper {helper} identity {repr who}"
+    unlock fd
+  let rest ← linesOf r 1
+  t.check "record barrier: and the program ran" (rest == "ran\n") rest.quote
+  close r
+
 /-- Through the helper the spawn succeeds only on the kernel's word that the
 program was executed: a helper that ends at its exec, killed or of itself, after
 its greeting, fails the spawn, the record's line left; a program that has ended
@@ -2921,7 +2982,8 @@ def main (args : List String) : IO UInt32 := do
     | .error f => IO.println s!"{f.stage} {f.errno}"
     return 0
   | ["spawn-orphan", record] =>
-    -- The inserted library ends this process, or has it execute `cat`, inside the spawn.
+    -- The inserted library ends this process, or has it execute `cat`, inside the spawn,
+    -- or holds the helper there until the test has ended this process (`recordBarrier`).
     let .ok fd ← lockFile record false | return 2
     discard <| trySpawn #["/bin/echo", "ran"] (record := some fd)
     return 3
@@ -3358,6 +3420,7 @@ def main (args : List String) : IO UInt32 := do
        ("inherited", inherited t dir),
        ("kept", kept t dir),
        ("records", records t dir),
+       ("recordBarrier", recordBarrier t dir),
        ("execAcknowledged", execAcknowledged t dir),
        ("locks", locks t dir),
        ("kq", kq t dir),

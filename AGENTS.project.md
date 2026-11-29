@@ -246,7 +246,8 @@ Other users, if any, are not known here.
   helper at its `execve`, `tests spawn-record` to refuse the watch of the exec or the helper's watch of
   its caller, or to hold the caller's wait until the program has exited,
   `tests spawn-orphan` to end the caller, or have it execute another program,
-  before it lets the helper go on,
+  before it lets the helper go on, or to hold the helper as it publishes its
+  record,
   `tests watch-refused` to
   fail one of `watchSession`'s registrations and `tests short-pidinfo` to give
   `processStart` a short `proc_pidinfo` result); the exit status is the number of
