@@ -1,7 +1,6 @@
 lean-posix: the handled signal sent again before the handler restores the mode still ends the process with the terminal raw
 
-Question: should the terminal handler stay installed until the mode is put back (drop SA_RESETHAND), so that a second delivery restores instead of killing?
-Options: drop SA_RESETHAND; the handler already sets SIG_DFL itself before it raises | keep SA_RESETHAND and the documented limit
+Decided by user 2026-11-29 (round 20261129-021553-b066): drop `SA_RESETHAND` and move the handler's `signal(sig, SIG_DFL)` to between the restore and the write, so a resend before the restore restores again and a resend or SIGPIPE during the write ends the process with the mode back; test with an interposed `tcsetattr` that raises the signal on its first call, and keep the broken-pipe job ending by SIGPIPE. Not chosen: dropping the flag alone (recurses on a broken pipe); keeping the limit.
 
 Left by item 7rg2bc (docs/decisions/0012-restore-before-write.md), which put the
 restore before the write. Read from `c/term.c`, not reproduced: `set_handlers`
