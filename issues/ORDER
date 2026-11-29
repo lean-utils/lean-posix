@@ -31,10 +31,10 @@ ivzwrh lean-posix: killSession trusts the layout of a built audit token unchecke
 ## Proposed
 
 c6yafn lean-posix: publish main with its breaking changes, after the consumers' adaptations are verified
-ic7rsg lean-posix: setNonblocking is not ordered against another F_SETFL of the same open file
 loj44w lean-posix: trySpawn's doc comment says an inherited SIGCHLD ignore loses children
 htpm6s lean-posix: waitUnreaped does not handle a change of SIGCHLD's action during its wait
 
 ## Needs a decision
 
 nuwbdp lean-posix: restart the rr2 queue, stopped at the owner's order after wiv7kl
+ic7rsg lean-posix: setNonblocking is not ordered against another F_SETFL of the same open file
