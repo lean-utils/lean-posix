@@ -1,7 +1,6 @@
 lean-posix: an ExitWatch built by hand, or one whose kq the caller used, can still act on a reused descriptor number
 
-Question: should `ExitWatch` keep a public `kq` and a public constructor, with the remaining ways to misuse the descriptor only documented?
-Options: keep them documented | make the kqueue private with `waitAny`, `close` and a constructor for stand-ins, after rr2 adapts
+Decided by user 2026-11-29 (round 20261129-022712-14ad): hide the descriptor: `ExitWatch`'s constructor, `kq` and state become private, with `close`, a first-exit operation (`waitAny`) and a stand-in constructor for tests. First step, before any code: read how rr2 uses `w.kq` (`git grep` in ~/personal_projects/rr2, read only); if it waits on `w.kq` together with other events, or needs an operation these do not give, end without the change and report it. `close` must not close under a blocked wait. Add a file that must fail to compile for the hidden parts. Not chosen: keeping the public parts documented.
 
 What was seen, in item nfixjs (`Posix/Kqueue.lean`, `ExitWatch`'s doc comment; `docs/decisions/0009-exit-watch-taken.md`): the taken state stops a second close and a later `forget` for watches `watchExits` made. It does not cover:
 
