@@ -1510,7 +1510,7 @@ def locks (t : T) (dir : System.FilePath) : IO Unit := do
   | .error e => t.check "lockFile with no directory gives ENOENT" (e == 2) s!"errno {e}"
   | .ok _ => t.check "lockFile with no directory gives ENOENT" false
   handed t dir
-  discard <| t.fd "lockDir locks a directory" (← lockDir dir.toString)
+  unlock (← t.fd "lockDir locks a directory" (← lockDir dir.toString))
   let r ← lockDir (dir / "none").toString
   t.check "lockDir of no directory fails with ENOENT" (r == .error 2) s!"{repr r}"
   IO.FS.writeFile (dir / "plain") ""

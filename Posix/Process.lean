@@ -380,6 +380,8 @@ def killSession (leader : ProcessIdentity) (rounds : UInt32 := 100) : IO (Except
   match ← bootSessionRaw with
   | .error e => return .error (.errno e)
   | .ok boot =>
+    -- Before the read of the pid: another boot's record names no process here.
+    if leader.boot ≠ boot then return .error .otherBoot
     if let some why := leaderRefusal leader boot (← startAbstimeRaw sid) then return .error why
     match ← killSessionRaw sid rounds with
     | .error e => return .error (.errno e)

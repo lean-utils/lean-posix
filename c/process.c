@@ -22,6 +22,7 @@
 #include <lean/lean.h>
 
 #include "cstr.h"
+#include "object.h"
 #include "uniqid.h"
 
 /* The errnos Posix/Process.lean writes as numbers. */
@@ -95,18 +96,6 @@ LEAN_EXPORT lean_obj_res lean_posix_process_start_raw(uint32_t pid) {
         r = (1ull << 63) | (uint64_t)(e != 0 ? e : EIO);
     }
     return lean_io_result_mk_ok(lean_box_uint64(r));
-}
-
-static lean_object *except_error(uint32_t e) {
-    lean_object *r = lean_alloc_ctor(0, 1, 0);
-    lean_ctor_set(r, 0, lean_box_uint32(e));
-    return r;
-}
-
-static lean_object *except_ok(lean_object *v) {
-    lean_object *r = lean_alloc_ctor(1, 1, 0);
-    lean_ctor_set(r, 0, v);
-    return r;
 }
 
 LEAN_EXPORT lean_obj_res lean_posix_peak_rss(void) {
@@ -420,7 +409,7 @@ static int kill_round(pid_t sid, const pid_t *m, int n, struct refusal *refused,
         if (e == EPERM && built_token(m[i], &t)) e = 0;
         /* After the token: see above. */
         struct kevent c, r;
-        EV_SET(&c, (uintptr_t)m[i], EVFILT_PROC, EV_ADD | EV_RECEIPT, NOTE_EXIT, 0, NULL);
+        EV_SET(&c, (uintptr_t)m[i], EVFILT_PROC, EV_ADD | EV_RECEIPT, NOTE_EXIT, 0, (void *)(intptr_t)i);
         int got;
         do got = kevent(kq, &c, 1, &r, 1, NULL);
         while (got < 0 && errno == EINTR);
@@ -465,12 +454,12 @@ static int kill_round(pid_t sid, const pid_t *m, int n, struct refusal *refused,
         }
         for (int j = 0; j < got; j++) {
             if (e[j].filter != EVFILT_PROC || !(e[j].fflags & NOTE_EXIT)) continue;
-            for (int i = 0; i < n; i++)
-                if (awaited[i] && (uintptr_t)m[i] == e[j].ident) {
-                    awaited[i] = 0;
-                    waiting--;
-                    break;
-                }
+            /* The member's place in `m`, as its watch was given it. */
+            int i = (int)(intptr_t)e[j].udata;
+            if (awaited[i]) {
+                awaited[i] = 0;
+                waiting--;
+            }
         }
     }
     free(awaited);
@@ -522,13 +511,7 @@ LEAN_EXPORT lean_obj_res lean_posix_kill_session_raw(uint32_t sid, uint32_t roun
         for (size_t i = 0; i < nref; i++)
             lean_array_set_core(ref, i, lean_box_uint64((uint64_t)(uint32_t)refused[i].pid |
                                                          ((uint64_t)(uint32_t)refused[i].err << 32)));
-        lean_object *t = lean_alloc_ctor(0, 2, 0);
-        lean_ctor_set(t, 0, ref);
-        lean_ctor_set(t, 1, pid_array(m, (size_t)n));
-        lean_object *p = lean_alloc_ctor(0, 2, 0);
-        lean_ctor_set(p, 0, lean_box_uint32(killed));
-        lean_ctor_set(p, 1, t);
-        res = except_ok(p);
+        res = except_ok(pair(lean_box_uint32(killed), pair(ref, pid_array(m, (size_t)n))));
     }
     free(m);
     free(refused);

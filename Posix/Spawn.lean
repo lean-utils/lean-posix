@@ -1,4 +1,3 @@
-import Std.Tactic.BVDecide
 import Posix.Fd
 
 /-!
@@ -402,19 +401,40 @@ def ExitOutcome.ofStatus (s : UInt32) : ExitOutcome :=
 /-- Every exit code decodes to itself, as an exit. -/
 theorem ExitOutcome.ofStatus_exited (code : UInt8) :
     ExitOutcome.ofStatus (code.toUInt32 <<< 8) = .exited code := by
-  have h1 : code.toUInt32 <<< 8 &&& 0x7f = 0 := by bv_decide
-  have h2 : ((code.toUInt32 <<< 8 >>> 8) &&& 0xff).toUInt8 = code := by bv_decide
+  have hc := code.toNat_lt
+  have hs : (code.toUInt32 <<< 8).toNat = code.toNat * 256 := by
+    simp only [UInt32.toNat_shiftLeft, UInt8.toNat_toUInt32, Nat.shiftLeft_eq, UInt32.reduceToNat,
+      Nat.reducePow, Nat.reduceMod]
+    omega
+  have h1 : code.toUInt32 <<< 8 &&& 0x7f = 0 := by
+    apply UInt32.toNat_inj.mp
+    rw [UInt32.toNat_and, hs]
+    simp only [UInt32.reduceToNat]
+    rw [Nat.and_two_pow_sub_one_eq_mod _ 7]
+    omega
+  have h2 : ((code.toUInt32 <<< 8 >>> 8) &&& 0xff).toUInt8 = code := by
+    apply UInt8.toNat_inj.mp
+    rw [UInt32.toNat_toUInt8, UInt32.toNat_and, UInt32.toNat_shiftRight, hs]
+    simp only [UInt32.reduceToNat, Nat.reduceMod, Nat.shiftRight_eq_div_pow]
+    rw [Nat.and_two_pow_sub_one_eq_mod _ 8]
+    omega
   simp [ofStatus, h1, h2]
 
 /-- Every signal (1 to 0x7e) decodes to itself, as a signal, with or without
 the core-dump bit, so it is never taken for an exit code. -/
 theorem ExitOutcome.ofStatus_signaled (sig : UInt8) (core : Bool) (h0 : sig ≠ 0) (h : sig < 0x7f) :
     ExitOutcome.ofStatus (sig.toUInt32 ||| (if core then 0x80 else 0)) = .signaled sig := by
-  have h1 : ((sig.toUInt32 ||| (if core then 0x80 else 0)) &&& 0x7f == 0) = false := by
-    cases core <;> simp only [Bool.false_eq_true, ite_true, ite_false] <;> bv_decide
-  have h2 : ((sig.toUInt32 ||| (if core then 0x80 else 0)) &&& 0x7f).toUInt8 = sig := by
-    cases core <;> simp only [Bool.false_eq_true, ite_true, ite_false] <;> bv_decide
-  simp only [ofStatus, h1, h2, Bool.false_eq_true, ite_false]
+  have hs : sig.toNat < 127 := UInt8.lt_iff_toNat_lt.mp h
+  have low : (sig.toUInt32 ||| (if core then 0x80 else 0)) &&& 0x7f = sig.toUInt32 := by
+    apply UInt32.toNat_inj.mp
+    have bit : (if core then 0x80 else 0 : UInt32).toNat &&& 127 = 0 := by cases core <;> rfl
+    rw [UInt32.toNat_and, UInt32.toNat_or]
+    simp only [UInt32.reduceToNat, UInt8.toNat_toUInt32]
+    rw [Nat.and_or_distrib_right, bit, Nat.or_zero, Nat.and_two_pow_sub_one_eq_mod _ 7]
+    omega
+  have h1 : (sig.toUInt32 == 0) = false :=
+    beq_false_of_ne fun e => h0 (UInt8.toNat_inj.mp (by simpa using congrArg UInt32.toNat e))
+  simp [ofStatus, low, h1]
 
 @[extern "lean_posix_wait_status"]
 private opaque waitStatus (pid : UInt32) : IO UInt32

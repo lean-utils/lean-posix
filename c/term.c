@@ -178,7 +178,6 @@ static void watch_posted(void) {
     if (posted >= 0) return;
     posted = kqueue();
     if (posted < 0) return;
-    fcntl(posted, F_SETFD, FD_CLOEXEC);
     record_caught();
 }
 

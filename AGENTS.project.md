@@ -176,8 +176,7 @@ Modules, each under `Posix/`, all in `namespace Posix`:
   (`docs/decisions/0004-hand-over-signals.md`).
 
 Allowed dependency directions: `Spawn` and `Kqueue` may import `Fd`
-(`Spawn` also imports `Std.Tactic.BVDecide`, `Kqueue`
-`Std.Sync.Mutex`); no other
+(`Kqueue` also imports `Std.Sync.Mutex`); no other
 module imports another; nothing here imports a consumer. The tests import
 `Posix` only.
 

@@ -19,6 +19,7 @@
 #include <lean/lean.h>
 
 #include "cstr.h"
+#include "object.h"
 
 /* The errnos Posix/Fd.lean writes as numbers. */
 _Static_assert(ENOENT == 2, "ENOENT is 2");
@@ -36,19 +37,6 @@ _Static_assert(EFTYPE == 79, "EFTYPE is 79");
 
 /* `read_from` below takes `INT64_MAX` for the largest `off_t`. */
 _Static_assert(sizeof(off_t) == sizeof(int64_t) && (off_t)-1 < 0, "off_t is a signed 64-bit integer");
-
-/* `Except UInt32 α`: `.error` is constructor 0, `.ok` constructor 1. */
-static lean_object *except_error(uint32_t e) {
-    lean_object *r = lean_alloc_ctor(0, 1, 0);
-    lean_ctor_set(r, 0, lean_box_uint32(e));
-    return r;
-}
-
-static lean_object *except_ok(lean_object *v) {
-    lean_object *r = lean_alloc_ctor(1, 1, 0);
-    lean_ctor_set(r, 0, v);
-    return r;
-}
 
 LEAN_EXPORT lean_obj_res lean_posix_dup2(uint32_t from, uint32_t to) {
     return lean_io_result_mk_ok(dup2((int)from, (int)to) < 0 ? except_error((uint32_t)errno)
@@ -172,13 +160,6 @@ LEAN_EXPORT lean_obj_res lean_posix_read_at(b_lean_obj_arg path, uint64_t offset
     }
     if (b == NULL) b = lean_alloc_sarray(1, 0, 0);
     return lean_io_result_mk_ok(b);
-}
-
-static lean_object *pair(lean_object *a, lean_object *b) {
-    lean_object *p = lean_alloc_ctor(0, 2, 0);
-    lean_ctor_set(p, 0, a);
-    lean_ctor_set(p, 1, b);
-    return p;
 }
 
 /* `Except UInt32 (UInt32 × UInt64 × UInt64 × ByteArray)`. */
