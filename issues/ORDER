@@ -24,7 +24,8 @@ ho3nw5 lean-posix: no open item collects the contract breaks for the next public
 ## Proposed
 
 2xnejv lean-posix: tests do not pin every part of the spawn lock's scope
-dttbs3 lean-posix: the test supervisor drops output when its caller accepts nothing for a second
 qgqox3 lean-posix: EINTR retries that still no test interrupts
 
 ## Needs a decision
+
+dttbs3 lean-posix: the test supervisor drops output when its caller accepts nothing for a second
