@@ -17,3 +17,5 @@ Queue review of 2026-11-29 (round 20261129-013607-b62b, sol, hydrogen, fable), w
 Item ke4lq5's text: `git log --diff-filter=D -p -- issues/ke4lq5.md`.
 
 Also a break to adapt: item 3mtykk hides `ExitWatch`'s descriptor and constructor.
+
+Decided by user 2026-11-29: publish now, replacing the ruling of 2026-11-28 above: after `lake build`, `lake test` and a secret scan on the head, push `main` and tag `pin/<sha12>`, without waiting for the other queued breaking items; consumers stay on their old pins and their adaptations are not verified first. Not chosen: verify rr2 and lean-tui first | follow the earlier ruling | nothing for now.
