@@ -446,11 +446,6 @@ static void unblock_held(void) {
     pthread_sigmask(SIG_UNBLOCK, &s, NULL);
 }
 
-static void install(void) {
-    set_handlers();
-    unblock_held();
-}
-
 /* In the next build, before Lean's runtime starts and while this is the only
  * thread, so that every later one inherits the mask left here. The variable is
  * copied and always unset, so that no later reader or child sees it. A hand-over
@@ -600,7 +595,7 @@ LEAN_EXPORT lean_obj_res lean_posix_term_ctl(uint32_t op) {
         leave(1);
         handed = 0;
     }
-    else if (op == 1001) install();
+    else if (op == 1001) set_handlers();
     else if (op == 1002) r = take_handed();
     else if (op == 1003) r = hand_over();
     else if (op == 1004) drop_handover();

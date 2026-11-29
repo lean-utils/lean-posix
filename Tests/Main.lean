@@ -2276,6 +2276,10 @@ def term (t : T) : IO Unit := do
   t.check "termCtl .installHandlers keeps an ignored signal ignored, so writeAll to a pipe with no reader gives EPIPE and a child spawned after ignores them too, while SIGPIPE put back to its default gets the handler"
     (out.exitCode == 0 && out.stdout == "32 1 ign 2 ign 3 ign 13 ign 15 caught\nsurvived\n13 caught\n")
     s!"{out.exitCode} {out.stdout.quote} {out.stderr.quote}"
+  let out ← IO.Process.output { cmd := (← IO.appPath).toString, args := #["term-blocked"] }
+  t.check "termCtl .installHandlers changes no signal mask: the signals the program blocked stay blocked, the others unblocked"
+    (out.exitCode == 0 && out.stdout == "blocked true, same true, usr1 caught, term caught\n")
+    s!"{out.exitCode} {out.stdout.quote} {out.stderr.quote}"
 
 def sayRead : TermRead → String
   | .bytes b => s!"read {text b}"
@@ -3041,6 +3045,17 @@ def main (args : List String) : IO UInt32 := do
     IO.print s!"1001 18 {← disposition 18} 19 {← disposition 19} 15 {← disposition 15}\n"
     defaultSignals
     IO.print s!"defaultSignals 18 {← disposition 18} 19 {← disposition 19}\n"
+    return 0
+  | ["term-blocked"] =>
+    -- Every signal `execResume` blocks but SIGTERM (15), which stays as found.
+    let block : List UInt32 := [1, 2, 3, 13, 14, 24, 25, 26, 27, 30, 31]
+    for sig in block do
+      if ← blockSignal sig then return 2
+    let mask : IO (List Bool) := (List.range 31).mapM fun n => blocked (n + 1).toUInt32
+    let before ← mask
+    let all ← block.allM blocked
+    discard <| termCtl .installHandlers
+    IO.println s!"blocked {all}, same {(← mask) == before}, usr1 {← disposition 30}, term {← disposition 15}"
     return 0
   | ["term-ignored"] =>
     discard <| termCtl .installHandlers

@@ -141,8 +141,14 @@ inductive TermMouse where
   not ended the process after 60 s): in neither is the terminal put back. No
   other thread may change those signals' actions during the call: the call may
   undo the change. The handler runs on an alternate signal stack.
-  `installHandlers` also unblocks in the calling
-  thread the signals `Posix.execResume` blocks (whatever blocked them), and
+  `installHandlers` changes no signal mask: a signal blocked, by the program or
+  by the one that started it, stays blocked, and, unless ignored, gets the
+  handler all the same. A block the program makes covers the calling thread and
+  those it makes after: a signal sent to the process may be given to a thread
+  that does not block it, such as the process's first thread, which Lean leaves
+  waiting with the mask the program started with, and the handler then ends the
+  process. The signals `Posix.execResume` blocks over its `execv` are unblocked
+  by the next build's constructor, not here. It also
   ignores SIGTSTP (so `kill -TSTP` cannot stop the program
   with the terminal raw); an ignored signal survives exec, so SIGTSTP stays
   ignored in a program this one later becomes (`Posix.exec`, `execResume`) or

@@ -57,7 +57,7 @@ Round 20261128-170609-8add (design).
 5. What `installHandlers` unblocks.
    - Choice: the whole set, as the item says. Both models objected (a program
      that blocks one of them on purpose has it unblocked); proposed as its own
-     item.
+     item. Superseded by choice 10.
 6. SIGILL and SIGTRAP: the handler sets the default itself before it raises.
 
 From the diff reviews (rounds 20261128-171844-10d4 and 20261128-172754-6dce):
@@ -84,6 +84,14 @@ Item izq5r3 (2026-11-29):
    - Choice: the first, by the coordinator and the models (round
      20261129-000501-655d). It also stays held when the exec fails, the NUL path
      included, as without `successorTakes`.
+
+Item jr7cxd (2026-11-29):
+
+10. What `installHandlers` unblocks (supersedes choice 5).
+    - Options: nothing; only what the hand-over blocked; the whole held set.
+    - Choice: nothing, as the constructor already unblocks after a hand-over, by
+      the coordinator and the models (round 20261129-000501-655d). Undo: revert
+      the commit that adds this choice.
 
 ## Limits
 
