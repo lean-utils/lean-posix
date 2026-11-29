@@ -766,7 +766,10 @@ def recordBarrier (t : T) (dir : System.FilePath) : IO Unit := do
 program was executed: a helper that ends at its exec, killed or of itself, after
 its greeting, fails the spawn, the record's line left; a program that has ended
 before the caller looks still counts as run; a caller that cannot watch for the
-exec, or a helper that cannot watch its caller, fails the spawn and runs nothing;
+exec, or a helper that cannot watch its caller or get a kqueue, fails the spawn
+and runs nothing, as does a helper that has reported and exited before the caller
+watches, with its report; a wait for the exec that fails ends the child and fails
+the spawn, whether the program has run or the helper is still at its exec;
 and a helper whose caller exits or executes before letting it go on runs the
 program, though another process holds the pipe it waits on. -/
 def execAcknowledged (t : T) (dir : System.FilePath) : IO Unit := do
@@ -802,6 +805,26 @@ def execAcknowledged (t : T) (dir : System.FilePath) : IO Unit := do
       { cmd := self, args := #["spawn-record", (dir / s!"ack-record-{value}").toString, ran.toString],
         env := #[("DYLD_INSERT_LIBRARIES", some lib.toString), (name, some value)] }
     t.check what (out.exitCode == 0 && out.stdout == says && (← ran.pathExists) == runs)
+      s!"{out.exitCode} {out.stdout.quote} {out.stderr.quote}"
+  -- A failed wait, a watch too late and the helper's failed `kqueue`, each forced; stderr says it was.
+  for (name, env, says, probe, runs, what) in
+      [("wait-ended", [("LEAN_POSIX_TEST_REFUSE_WAIT", "ended")], "the result pipe 12\n",
+          "probe: exec wait refused, child exited\n", true,
+          "a wait for the exec that fails once the program has run fails the spawn at the result pipe with the errno"),
+       ("wait-stopped", [("LEAN_POSIX_TEST_DIE_AT_EXEC", "stop"), ("LEAN_POSIX_TEST_REFUSE_WAIT", "stopped")],
+          "the result pipe 12\n", "probe: exec wait refused, child stopped\n", false,
+          "a wait for the exec that fails with the helper stopped at its exec ends the helper and fails the spawn at the result pipe with the errno, the program not run"),
+       ("watch-late", [("LEAN_POSIX_TEST_REFUSE_FSYNC", "28"), ("LEAN_POSIX_TEST_EXIT_BEFORE_WATCH", "1")],
+          "record 28\n", "probe: exec watch, ESRCH\n", false,
+          "a helper that has reported and exited before the caller watches for its exec fails the spawn with its report, the program not run"),
+       ("helper-kqueue", [("LEAN_POSIX_TEST_REFUSE_KQUEUE", "24")], "the result pipe 24\n",
+          "probe: helper kqueue refused\n", false,
+          "a helper that gets no kqueue fails the spawn at the result pipe with the errno, the program not run")] do
+    let ran := dir / s!"ack-ran-{name}"
+    let out ← IO.Process.output
+      { cmd := self, args := #["spawn-record", (dir / s!"ack-record-{name}").toString, ran.toString],
+        env := (("DYLD_INSERT_LIBRARIES", lib.toString) :: env).toArray.map fun (k, v) => (k, some v) }
+    t.check what (out.exitCode == 0 && out.stdout == says && out.stderr == probe && (← ran.pathExists) == runs)
       s!"{out.exitCode} {out.stdout.quote} {out.stderr.quote}"
   -- The caller exits, or executes `cat`, with a process of its own holding the go pipe open.
   for (how, ended, what) in

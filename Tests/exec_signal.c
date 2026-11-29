@@ -87,11 +87,20 @@
  * second later, as of another process that took it. With
  * LEAN_POSIX_TEST_DIE_AT_EXEC set (given to the ctty helper by the spawn's
  * environment), the first `execve` does not happen: "kill" ends the process with
- * SIGKILL, "exit" with status 0. In the caller of a spawn through the helper
+ * SIGKILL, "exit" with status 0, and "stop" stops it with SIGSTOP, and ends it
+ * with status 9 if it is continued. In the helper too,
+ * LEAN_POSIX_TEST_REFUSE_FSYNC and LEAN_POSIX_TEST_REFUSE_KQUEUE, each set to an
+ * errno, fail every `fsync` and every `kqueue` with it, the second saying so on
+ * stderr. In the caller of a spawn through the helper
  * (`tests spawn-record`), LEAN_POSIX_TEST_REFUSE_WATCH set to "exec" refuses its
  * watch of the helper's exec, and set to "caller" the helper's watch of it; with
  * LEAN_POSIX_TEST_EXIT_BEFORE_WAIT set, the caller's wait for the exec begins
- * only once the child has exited. LEAN_POSIX_TEST_LOSE_CALLER (`tests
+ * only once the child has exited. With LEAN_POSIX_TEST_EXIT_BEFORE_WATCH set, the
+ * caller's watch of the exec is made only once the child has exited, and stderr
+ * says whether it was refused with ESRCH. With LEAN_POSIX_TEST_REFUSE_WAIT set,
+ * the caller's wait for the exec fails with ENOMEM, only once the child has
+ * stopped (set to "stopped") or has exited (set to "ended"), and stderr says
+ * which. LEAN_POSIX_TEST_LOSE_CALLER (`tests
  * spawn-orphan`), "exit" or "exec": before the caller's `posix_spawn` of the
  * helper, a child is forked that keeps every descriptor, the go pipe's among
  * them, its pid said on stdout as "holder PID"; the caller, once it watches for
@@ -149,6 +158,10 @@ static int signalled_execve(const char *path, char *const argv[], char *const en
     const char *die = getenv("LEAN_POSIX_TEST_DIE_AT_EXEC");
     if (die && strcmp(die, "kill") == 0) kill(getpid(), SIGKILL);
     if (die && strcmp(die, "exit") == 0) _exit(0);
+    if (die && strcmp(die, "stop") == 0) {
+        kill(getpid(), SIGSTOP);
+        _exit(9);
+    }
     const char *s = getenv("LEAN_POSIX_TEST_SIGNAL_IN_EXEC");
     if (!s) return execve(path, argv, env); /* this library's own calls are not interposed */
     int sig = atoi(s);
@@ -388,7 +401,34 @@ static pid_t held_getsid(pid_t pid) {
 static int held_fsync(int fd) {
     static int held = 0;
     hold_publish("written", &held);
+    const char *refuse = getenv("LEAN_POSIX_TEST_REFUSE_FSYNC");
+    if (refuse && in_helper()) {
+        errno = atoi(refuse);
+        return -1;
+    }
     return fsync(fd);
+}
+
+static int refused_kqueue(void) {
+    const char *refuse = getenv("LEAN_POSIX_TEST_REFUSE_KQUEUE");
+    if (refuse && in_helper()) {
+        say("probe: helper kqueue refused\n");
+        errno = atoi(refuse);
+        return -1;
+    }
+    return kqueue();
+}
+
+/* Waits for the child `pid`, leaving it unreaped, in a state `options` names,
+   which is to be `code`, unless that is 0. */
+static void await_child(pid_t pid, int options, int code) {
+    siginfo_t info;
+    int r;
+    do {
+        memset(&info, 0, sizeof info);
+        r = waitid(P_PID, (id_t)pid, &info, options | WNOWAIT);
+    } while (r < 0 && errno == EINTR);
+    if (r != 0 || (code != 0 && info.si_code != code)) _exit(9);
 }
 
 static int held_posix_spawn(pid_t *pid, const char *path, const posix_spawn_file_actions_t *fa,
@@ -486,15 +526,28 @@ static int watched_kevent(int kq, const struct kevent *changes, int nchanges, st
         lost = 1;
         if (getppid() != first_parent || kill(first_parent, strcmp(lose, "exec") == 0 ? SIGUSR2 : SIGKILL) != 0) _exit(9);
     }
-    if (getenv("LEAN_POSIX_TEST_EXIT_BEFORE_WAIT") && !in_helper() && nchanges == 0 && kq == exec_kq) {
-        siginfo_t info;
+    if (!in_helper() && nchanges == 0 && kq == exec_kq) {
         exec_kq = -1;
-        int waited;
-        do waited = waitid(P_PID, (id_t)exec_pid, &info, WEXITED | WNOWAIT);
-        while (waited < 0 && errno == EINTR);
-        if (waited != 0) _exit(9);
+        if (getenv("LEAN_POSIX_TEST_EXIT_BEFORE_WAIT")) await_child(exec_pid, WEXITED, 0);
+        const char *refuse = getenv("LEAN_POSIX_TEST_REFUSE_WAIT");
+        if (refuse) {
+            int stopped = strcmp(refuse, "stopped") == 0;
+            /* WEXITED too: a child that ended instead is no wait for ever. */
+            await_child(exec_pid, stopped ? WSTOPPED | WEXITED : WEXITED, stopped ? CLD_STOPPED : CLD_EXITED);
+            say(stopped ? "probe: exec wait refused, child stopped\n" : "probe: exec wait refused, child exited\n");
+            errno = ENOMEM;
+            return -1;
+        }
     }
+    int late = exec_watch && getenv("LEAN_POSIX_TEST_EXIT_BEFORE_WATCH") != NULL;
+    if (late) await_child((pid_t)changes->ident, WEXITED, CLD_EXITED);
     int r = kevent(kq, changes, nchanges, events, nevents, timeout);
+    if (late) {
+        int e = errno;
+        say(r == 1 && (events[0].flags & EV_ERROR) && events[0].data == ESRCH ? "probe: exec watch, ESRCH\n"
+                                                                             : "probe: exec watch, no ESRCH\n");
+        errno = e;
+    }
     if (exec_watch) {
         exec_kq = kq;
         exec_pid = (pid_t)changes->ident;
@@ -751,6 +804,11 @@ __attribute__((used, section("__DATA,__interpose"))) static const struct {
     int (*replacement)(int);
     int (*replacee)(int);
 } interposed_fsync = {held_fsync, fsync};
+
+__attribute__((used, section("__DATA,__interpose"))) static const struct {
+    int (*replacement)(void);
+    int (*replacee)(void);
+} interposed_kqueue = {refused_kqueue, kqueue};
 
 __attribute__((used, section("__DATA,__interpose"))) static const struct {
     int (*replacement)(int *, u_int, void *, size_t *, void *, size_t);

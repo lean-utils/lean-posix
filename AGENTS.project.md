@@ -261,9 +261,11 @@ Other users, if any, are not known here.
   waited for, `tests once-gone` to end one before its exit is watched,
   `tests kill-faults` to fail the calls `killSession` makes on a member,
   `tests exec-no-memory` to fail `exec`'s allocation, `tests dup-spawn` to
-  start a child as soon as `dupPrivate`'s copy exists, a helper spawn to end the
-  helper at its `execve`, `tests spawn-record` to refuse the watch of the exec or the helper's watch of
-  its caller, or to hold the caller's wait until the program has exited,
+  start a child as soon as `dupPrivate`'s copy exists, a helper spawn to end or
+  stop the helper at its `execve`, `tests spawn-record` to refuse the watch of the exec or the helper's watch of
+  its caller, to hold the caller's wait until the program has exited or its
+  watch until the helper has, to fail that wait, or to fail the helper's
+  `fsync` of its record or its `kqueue`,
   `tests spawn-orphan` to end the caller, or have it execute another program,
   before it lets the helper go on, or to hold the helper as it publishes its
   record,
