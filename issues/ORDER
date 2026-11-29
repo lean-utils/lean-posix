@@ -1,6 +1,5 @@
 ## Next, in order
 
-zmues3 lean-posix: a hung child of `lake test` outlives the watchdog and can keep the run's output open
 7rddq3 lean-posix: no test that a signal leaves nextEvent's wait running
 wp3yc4 lean-posix: no test reaches the kqueue that reenter makes when installHandlers could not
 ymb4dn lean-posix: contracts that no test reaches
@@ -41,5 +40,7 @@ e4mxto lean-posix: the PATH search reports other errnos than execvp in two cases
 s52j6g lean-posix: a posix_spawn that does not return still blocks every pipe and spawn of the process
 2fgbws lean-posix: catchSignals accepts fault signals, whose handler returns into the fault
 subfao lean-posix: `saved` can be written again while an ending handler on another thread still reads it
+idgwu7 lean-posix: a stop of Lake's whole process group still gets no verdict from `lake test`
+dttbs3 lean-posix: the test supervisor drops output when its caller accepts nothing for a second
 
 ## Needs a decision

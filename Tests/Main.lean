@@ -9,13 +9,22 @@ at most 255 (the kernel keeps eight bits of it, so 256 would read as 0). Most
 waits here end only when the binding under test works, so the whole run has a
 deadline (`deadlineSeconds`): past it a watchdog names the section that was
 running on stderr and ends the run with 255, which 255 failures give too, the
-temporary directory left behind. It only fails a run. It ends a run that is
-blocked, not one that is stopped (SIGSTOP, SIGTTOU: its thread stops too), and
-no child of the run: one that goes on keeps the stdout or stderr it inherited.
+temporary directory left behind. It only fails a run.
+
+The suite (`tests suite`) runs under a supervisor (`superviseRaw`), the process
+`lake test` starts: the suite's stdout and stderr are pipes the supervisor copies
+to its own, so a child of the suite that goes on holds those and not the
+caller's (its stdin is the caller's own), and a suite that the supervisor sees
+stopped is ended as failed. The suite stays in the supervisor's process group, so
+a stop of that whole group stops the supervisor too: no verdict comes until it is
+continued, and it may then end the run as failed, as after a Ctrl-Z. The
+supervisor ends no child of the suite; one that writes to a pipe of the run after
+the supervisor's end gets EPIPE or SIGPIPE.
 `tests term` and `tests term-signal` are the children the terminal tests start on
 a pty, and `tests term-job` the job that `Tests/term_job.c` stops and continues.
 The externs here on `struct sigaction` and `sigset_t`, a descriptor's flags, a
-stale `errno`, a child's stop and the watchdog are in `Tests/support.c`, with the SDK's headers.
+stale `errno`, a child's stop, the watchdog and the supervisor are in
+`Tests/support.c`, with the SDK's headers.
 -/
 
 open Posix
@@ -64,11 +73,110 @@ def startWatchdog (seconds : UInt32) : IO Unit := do
   let e ← watchdogStart seconds
   unless e == 0 do throw (IO.userError s!"watchdog errno {e}")
 
+/-- The supervisor: starts the program at `self` as `self child mode`, with this
+process's stdin and process group, two pipes as its stdout and stderr and no
+other descriptor of the caller's, copies what arrives on the pipes to this
+process's stdout and stderr (each in order; between the two the order is not
+kept), or, when this process's stdout is writable and has its stderr's device and
+inode, not 0 (`2>&1`), gives the child one pipe as both, which keeps the order.
+It waits for the child with `waitpid`. It ends this process: with the
+child's exit status; or with 255 and a line "FAIL supervisor: ..." on stderr
+when the child was ended by a signal, or was stopped, in which case it is sent
+SIGKILL first. No other process is signalled. After the child's end it copies
+what each pipe holds when its copying thread learns of that end and does not wait
+for the pipe's end, which a process the child left may put off for ever; once a
+whole second passes then in which the caller accepts no byte, the rest is lost
+(delay: external deadline: the caller reading the output).
+Returns only the errno of a supervisor that did not start. -/
+@[extern "lean_posix_test_supervise"]
+opaque superviseRaw (self mode : @& String) : IO UInt32
+
+/-- `superviseRaw` of these tests in `mode`; one that did not start throws. -/
+def supervise (mode : String) : IO UInt32 := do
+  let e ← superviseRaw (← IO.appPath).toString mode
+  throw (IO.userError s!"supervisor errno {e}")
+
+/-- In a program `superviseRaw` started: ends it with 255 once its supervisor is
+gone, as nothing else ends it then. 0, or the errno. -/
+@[extern "lean_posix_test_supervised"]
+opaque supervisedRaw : IO UInt32
+
+/-- `supervisedRaw`; a failure throws. -/
+def supervised : IO Unit := do
+  let e ← supervisedRaw
+  unless e == 0 do throw (IO.userError s!"supervised errno {e}")
+
+/-- What `tests floods` writes: 4 MiB, built only where it is used. -/
+def flood : Thunk String := Thunk.mk fun _ => "".pushn 'f' (4 * 1024 * 1024)
+
+/-- The supervisor over stand-ins for the suite (`tests supervise MODE`). -/
+def supervisorEnds (t : T) : IO Unit := do
+  let self := (← IO.appPath).toString
+  let says (name mode : String) (code : UInt32) (stdout stderr : String) : IO Unit := do
+    let out ← IO.Process.output { cmd := self, args := #["supervise", mode] }
+    t.check name (out.exitCode == code && out.stdout == stdout && out.stderr == stderr)
+      s!"{out.exitCode} {out.stdout.quote} {out.stderr.quote}"
+  says "the supervisor gives the run's exit status and what it wrote" "exits" 7
+    "ok   before the exit\n" "to stderr\n"
+  says "the supervisor ends a stopped run as failed" "stops" 255
+    "ok   before the stop\n" "FAIL supervisor: the run was stopped by signal 17\n"
+  says "the supervisor fails a run ended by a signal" "killed" 255
+    "ok   before the signal\n" "FAIL supervisor: the run was ended by signal 9\n"
+  -- Far more than a pipe holds.
+  let out ← IO.Process.output { cmd := self, args := #["supervise", "floods"] }
+  t.check "the supervisor copies all a run wrote before its end"
+    (out.exitCode == 0 && out.stdout == flood.get && out.stderr.isEmpty)
+    s!"{out.exitCode} {out.stdout.utf8ByteSize} of {flood.get.utf8ByteSize} {out.stderr.quote}"
+  let out ← IO.Process.output { cmd := "/bin/sh", args := #["-c", "exec \"$0\" supervise exits 2>&1", self] }
+  t.check "streams the caller merged keep their order"
+    (out.exitCode == 7 && out.stdout == "ok   before the exit\nto stderr\n" && out.stderr.isEmpty)
+    s!"{out.exitCode} {out.stdout.quote} {out.stderr.quote}"
+  let out ← IO.Process.output { cmd := "/bin/sh", args := #["-c", "exec \"$0\" supervise stops 2>&1", self] }
+  t.check "the verdict follows the merged streams"
+    (out.exitCode == 255
+      && out.stdout == "ok   before the stop\nFAIL supervisor: the run was stopped by signal 17\n"
+      && out.stderr.isEmpty)
+    s!"{out.exitCode} {out.stdout.quote} {out.stderr.quote}"
+  -- The supervisor killed: the run ends too. Its stdin is held until that is seen.
+  let child ← IO.Process.spawn
+    { cmd := self, args := #["supervise", "waits"], stdin := .piped, stdout := .piped }
+  let (hold, child) ← child.takeStdin
+  let line ← child.stdout.getLine
+  let name := "a run ends once its supervisor is gone"
+  match line.trimAscii.toString.toNat? with
+  | none => t.check name false s!"no pid: {line.quote}"
+  | some pid =>
+    let w ← watchExits #[pid.toUInt32]
+    child.kill
+    discard <| child.wait
+    -- Returns only once the run ends: a run that goes on is the watchdog's failure.
+    let e ← w.wait
+    t.check name (e == 0) s!"errno {e}"
+  hold.putStr ""
+
 /-- The watchdog ends a program blocked in a read that never returns (`tests
 watchdog`, a deadline of 1 s), with 255, naming the section, what was checked
-before it already written. -/
+before it already written. It runs under the supervisor (`tests supervise
+watchdog`), and a child of it that holds its stderr and goes on does not keep
+the output open: both streams are read to their end while that child lives, as
+it ends only with the stdin held here. -/
 def watchdogEnds (t : T) : IO Unit := do
-  let out ← IO.Process.output { cmd := (← IO.appPath).toString, args := #["watchdog"] }
+  let child ← IO.Process.spawn
+    { cmd := (← IO.appPath).toString, args := #["supervise", "watchdog"],
+      stdin := .piped, stdout := .piped, stderr := .piped }
+  let (hold, child) ← child.takeStdin
+  let errTask ← IO.asTask child.stderr.readToEnd Task.Priority.dedicated
+  let stdout ← child.stdout.readToEnd
+  let stderr ← IO.ofExcept errTask.get
+  -- The child's own line comes first: it holds the run's stderr.
+  let mark := "the child holds stderr\n"
+  let holds := stderr.startsWith mark
+  let stderr := (stderr.drop (if holds then mark.length else 0)).toString
+  let out : IO.Process.Output := { exitCode := ← child.wait, stdout, stderr }
+  -- A write to a pipe without a reader fails: success shows the child alive.
+  let alive ← try hold.putStr "x"; hold.flush; pure true catch _ => pure false
+  t.check "a child that outlives the run and holds its stderr does not keep the output open"
+    (holds && alive) s!"holds {holds} alive {alive}"
   t.check "past its deadline the watchdog ends a blocked run with 255 and names its section"
     (out.exitCode == 255 && out.stdout == "ok   before the wait\n"
       && out.stderr == "FAIL watchdog: the run passed its deadline of 1 s in section stuck\n")
@@ -4466,8 +4574,48 @@ def main (args : List String) : IO UInt32 := do
     let t : T := { bad := ← IO.mkRef 0 }
     -- Before the watchdog starts, so that its second is the read's alone.
     t.check "before the wait" true
+    -- A child that holds this stderr, says so there, and ends only with the stdin
+    -- it is given; waited for until it has said it.
+    let (said, say) ← Posix.pipe
+    discard <| spawn #["/bin/sh", "-c", "echo 'the child holds stderr' >&2; echo; exec /bin/cat >/dev/null"]
+      (stdout := say)
+    close say
+    discard <| read said 1
+    close said
     startWatchdog 1
     discard <| read r 1
+    return 0
+  | ["supervise", mode] => supervise mode
+  | ["child", mode] =>
+    supervised
+    main [mode]
+  -- Stand-ins for the suite, which `supervisorEnds` supervises.
+  | ["exits"] =>
+    IO.println "ok   before the exit"
+    (← IO.getStdout).flush
+    IO.eprintln "to stderr"
+    return 7
+  | ["stops"] =>
+    IO.println "ok   before the stop"
+    (← IO.getStdout).flush
+    discard <| kill (← IO.Process.getPID).toInt32 17
+    outlive
+    return 0
+  | ["killed"] =>
+    IO.println "ok   before the signal"
+    (← IO.getStdout).flush
+    discard <| kill (← IO.Process.getPID).toInt32 9
+    outlive
+    return 0
+  | ["floods"] =>
+    IO.print flood.get
+    return 0
+  | ["waits"] =>
+    IO.println s!"{← IO.Process.getPID}"
+    (← IO.getStdout).flush
+    -- Ends with its stdin too, so that a run whose supervisor's end goes unseen
+    -- does not stay behind the tests.
+    discard <| (← IO.getStdin).readToEnd
     return 0
   | ["term"] =>
     if (← termCtl (.enter .buttons)) != 0 then return 3
@@ -4612,7 +4760,7 @@ def main (args : List String) : IO UInt32 := do
     discard <| IO.Process.output { cmd := "kill", args := #["-TERM", toString (← IO.Process.getPID)] }
     outlive
     return 0
-  | _ =>
+  | ["suite"] =>
   watchdogSection "making the temporary directory"
   startWatchdog deadlineSeconds
   let t : T := { bad := ← IO.mkRef 0 }
@@ -4620,6 +4768,7 @@ def main (args : List String) : IO UInt32 := do
   try
     let sections : List (String × IO Unit) :=
       [("watchdogEnds", watchdogEnds t),
+       ("supervisorEnds", supervisorEnds t),
        ("fds", fds t dir),
        ("fileAt", fileAt t dir),
 ("hugeReads", hugeReads t dir),
@@ -4674,3 +4823,5 @@ def main (args : List String) : IO UInt32 := do
     watchdogSection "removing the temporary directory"
     IO.FS.removeDirAll dir
   return (min (← t.bad.get) 255).toUInt32
+  -- `lake test`, also with the argument `.rr2/check` gives.
+  | _ => supervise "suite"

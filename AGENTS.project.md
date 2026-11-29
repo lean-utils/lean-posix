@@ -7,7 +7,7 @@
   `@[extern "lean_posix_..."]`, which includes the SDK's headers
   (`DECISIONS.md`, "C files"). The tests' externs on `struct sigaction` and
   `sigset_t`, a descriptor's flags, a stale `errno`, a text held from libc's
-  `strerror` and the run's watchdog are in `Tests/support.c`, linked into
+  `strerror` and the run's watchdog and supervisor are in `Tests/support.c`, linked into
   `tests` only, its symbols `lean_posix_test_*`. In `c/`, exported symbols are
   `lean_posix_*` and everything else is `static`. Lake compiles `c/*.c` (the
   `leanposixc` extern_lib in `lakefile.lean`) with the toolchain's clang
@@ -283,8 +283,13 @@ Other users, if any, are not known here.
   traced child once a `waitpid` is given its stop); the exit status is the number of
   failures, at most 255. The run has a deadline (`deadlineSeconds`), past which
   a watchdog thread names the section that was running and ends it with 255
-  (most waits in the tests end only when the binding under test works; a
-  stopped run, and the run's children, it does not end). Some tests run system programs (for
+  (most waits in the tests end only when the binding under test works). The
+  suite (`tests suite`) runs under a supervisor, the process `lake test` starts,
+  which copies its output, so that a child of the run that goes on does not keep
+  the caller's output open, and ends a suite it sees stopped as failed; a stop of
+  the whole process group gives no verdict until it is continued, and the
+  supervisor ends no child of the suite
+  (`docs/decisions/0020-test-supervisor.md`). Some tests run system programs (for
   example `stat(1)`) to compare results. One (`hiddenParts`) runs `lean` on
   `Tests/MustFail/ExitWatchHidden.lean`, which must give an error on each line
   it marks and on no other.
