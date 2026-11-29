@@ -1,7 +1,10 @@
 lean-posix: the PATH search reports other errnos than execvp in two cases
 
-Question: should trySpawn give execvp's errno in both cases, where today it differs?
-Options: match execvp in both, changing what the public contract returns | keep both and the doc comment that states them
+Question: what becomes of this proposal?
+Options: drop it and keep the documented behaviour | keep it as a proposal
+
+Was asked: should trySpawn give execvp's errno in both cases, where today it differs?
+Offered: match execvp in both, changing what the public contract returns | keep both and the doc comment that states them
 
 Both are older than item bntbig, which documented them and left them.
 Checked at commit 9c0798b on macOS 27.2 arm64 with throwaway C probes.
