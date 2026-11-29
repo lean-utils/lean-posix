@@ -45,3 +45,34 @@ Full code audit of 2026-11-29 at commit 666245b (consult rounds 20261129-013607-
 - Models: sol S6, fable F8.
 
 Check: `lake test`.
+
+Decided by the coordinator and the models 2026-11-29 (round 20261129-141600-d7cf, on the owner's order to decide everything with the models): establish what the non-blocking opens give on a leased or dataless file, then state or dismiss it (kvpc6e, 77r67w); appendLine refuses more than INT_MAX bytes with EINVAL before opening anything (dokptu).
+
+## Merged from item kvpc6e: lean-posix: a leased regular file may fail the non-blocking open of readAt and readFileAt
+
+Was asked: how should the possible effect of a file lease on `readAt` and `readFileAt` be handled?
+Offered: establish what the open gives with a process that may take a lease, then decide | open a regular file again without O_NONBLOCK after EAGAIN | state in the doc comments that a leased file may give EAGAIN
+
+Item u3tzui added `O_NONBLOCK` to both opens (`c/fd.c` `open_to_read`), as its text asked. Diff review round 20261129-080607-315f (fable) raised that an open which has to break a file lease (`fcntl` `F_SETLEASE`) may return EWOULDBLOCK under `O_NONBLOCK` where it waited before; `readAt` would then give no bytes for a regular file, and `readFileAt` `.error 35`. This is NOT established.
+
+Checked on macOS 27.2: the SDK's `sys/fcntl.h` defines `F_SETLEASE` (106); a C probe as an ordinary user got EPERM (errno 1) for a read and a write lease on its own file, opened read-only and read-write, so the conflict could not be produced. No text about leases was found in `man 2 fcntl` or `man 2 open`. In XNU's published sources (main), the parts of `vfs_vnops.c`'s `vn_open_auth` read verbatim show no lease break; the function that breaks a lease was not found in the parts read.
+
+Check: the evidence for what such an open gives, then a test of the chosen behaviour where it can be produced; `lake test`.
+
+## Merged from item 77r67w: lean-posix: a non-blocking open may fail openEvents and watch where it waited before
+
+Was asked: how should a possible failure of the non-blocking open of `openEvents` and `watch` on a leased or dataless file be handled?
+Offered: establish it together with item kvpc6e, then decide | state in the doc comments that such a file may give EAGAIN
+
+Raised by diff review round 20261129-081531-101c (fable) of item yn3kcg, whose commit 4dd6f68 added `O_NONBLOCK` to `c/kqueue.c` `open_events`, as its text asked. NOT established: that an open which must break a file lease, or fetch a dataless (File Provider) file, returns EWOULDBLOCK under `O_NONBLOCK` where it waited before. Neither was produced or looked up in that item. Item kvpc6e records what was checked about leases for `readAt` and `readFileAt`.
+
+Check: the evidence for what such an open gives, then a test of the chosen behaviour where it can be produced; `lake test`.
+
+## Merged from item dokptu: lean-posix: appendLine of 2 GiB or more writes nothing
+
+Was asked: should appendLine write such bytes in pieces of at most 2^31-1?
+Offered: write in pieces and say that such an append is several writes | refuse it with a documented EINVAL before opening anything
+
+Seen in item bohdj3 (not among its audit findings): `c/fd.c`, `lean_posix_append_line`, passes all that is left (`left`, the bytes and the newline put before a cut line) to one `write`. macOS refuses a write of more than INT_MAX bytes with EINVAL (bohdj3's probe on commit 649e4fb: `writeAll` of 2^31+1 bytes to a file gave 22 with nothing written; `appendLine` itself was not probed, its path is by reading). So `appendLine` gives `.error 22` for such bytes, after it may have made the file, against its doc comment in `Posix/Fd.lean` ("past any EINTR and short write"). The doc comment also says the bytes go "as one buffer"; pieces are several appends, which another writer without the caller's lock can come between, as after any short write.
+
+Check: `lake test`.
