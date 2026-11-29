@@ -28,5 +28,6 @@ rkrttl lean-posix: AuditToken's retry recipe can give up on, or never end for, a
 wiv7kl lean-posix: a failed pid listing reads as an empty session, so killSession reports success with members alive
 u3tzui lean-posix: readAt and readFileAt block for ever on a FIFO without a writer
 bohdj3 lean-posix: reads and writes of 2 GiB or more fail or do nothing
+nqhcol lean-posix: the mouse modes: reenter leaves the old reports on, and .buttons reports no drags
 
 ## Needs a decision
