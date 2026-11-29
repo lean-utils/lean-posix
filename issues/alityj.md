@@ -41,3 +41,15 @@ Decided by user 2026-11-29 (round 20261129-021553-b066): also accepted, so recor
 Decided by coordinator 2026-11-29 (round 20261129-023859-f0fa), under the owner's delegation: record also what item afewcg leaves uncovered in the signal handler's write (EAGAIN of a non-blocking stdout, more than 8 interruptions).
 
 Decided by user 2026-11-29: also accept the limit of dropped item htpm6s, so record it with the others: a change of SIGCHLD's action during `waitUnreaped` breaks the precondition its doc comment states (it may then never return or leave the child unreaped).
+
+Decided by the coordinator and the models 2026-11-29 (round 20261129-141600-d7cf, on the owner's order to decide everything with the models): record the rewrite of saved under a running handler with the accepted limit eqihuw and state it in the doc comment (subfao).
+
+## Merged from item subfao: lean-posix: `saved` can be written again while an ending handler on another thread still reads it
+
+Was asked: what should be done about a handler reading `saved` while a later `enter` or `take` writes it?
+Offered: record it as part of the accepted limit eqihuw and state it in the doc comment | write each new terminal into a slot no handler can be reading, then publish the slot | drop it
+
+Raised by sol, hydrogen and fable in consult round 20261129-103858-49f1 (item iugcvy). Checked by reading `c/term.c`, not run.
+A handler on thread B passes `entered()` in `leave` and has not returned from `tcsetattr(..., &saved)`. Thread A then calls `leave` (clearing `on`) and `enter` (`tcgetattr(..., &saved)`), or `takeHanded` (`memcpy` into `saved`). B reads `saved` while A writes it, a data race that release and acquire on `on` do not prevent; B's later `set_entered(0)` can also clear what A just set (it matters only if B's `raise` returns). The bytes are normally the same, since A's `leave` has just restored `saved`; they can differ after a hand-over or when the terminal was changed from outside.
+The accepted limit eqihuw (an ending signal handled on another thread during a terminal change can leave the terminal raw) covers the order of the mode changes, not this rewrite of `saved`. Item xw3g5g serialises the calls of `lean_posix_term_ctl` only: no signal path takes its mutex. Item alityj states the accepted limits.
+Check: `lake test`.
