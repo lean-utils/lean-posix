@@ -1,7 +1,6 @@
 lean-posix: catchSignals accepts fault signals, whose handler returns into the fault
 
-Question: should catchSignals refuse the synchronous fault signals (SIGILL 4, SIGTRAP 5, SIGFPE 8, SIGBUS 10, SIGSEGV 11) with EINVAL?
-Options: refuse them with EINVAL (a public contract change) | keep accepting them and state the hazard in the doc comment
+Decided by the coordinator and the models 2026-11-29 (round 20261129-141600-d7cf, on the owner's order to decide everything with the models): catchSignals refuses the synchronous fault signals with EINVAL. Not chosen: keep accepting them with a doc comment.
 
 Finding B7 of item nvd5tf (the audit of 2026-11-29, model sol S3), left out of that item's run because one of its two fixes changes what a public declaration returns (AGENTS.md, Human Responsibility). Neither fix was made.
 
