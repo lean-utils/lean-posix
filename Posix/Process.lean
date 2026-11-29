@@ -228,7 +228,8 @@ the pass may be missed or listed; each pid is listed once. A process that exited
 no member (macOS's `getsid` says ESRCH for it, measured on macOS 27). A session
 outlives its leader: its other processes keep it, and macOS gives no new process
 a pid that is still a live session's id (`docs/decisions/0006-process-identity.md`:
-read in XNU's published source). The errno when the listing fails, or
+read in XNU's published source). The errno when the listing fails, EIO (5) when
+it gives no pid and no errno (a failed listing is not an empty session), or
 EINVAL (22) for `sid` 0 or above 2^31-1. -/
 def sessionMembers (sid : UInt32) : IO (Except UInt32 (Array UInt32)) :=
   sessionMembersRaw sid

@@ -39,7 +39,12 @@
  * another user's; "lookup-passing" gives it no port, which `task_info` meets as
  * a task passing, and "lookup-passing-once" the first two times, one
  * `killSession` lookup's both tries; "listed-twice" has `proc_listallpids` name
- * it a second time, and says "listed twice" on stderr when it did. Whatever the
+ * it a second time, and says "listed twice" on stderr when it did;
+ * "listing-count" and "listing-fill" have every `proc_listallpids` without or
+ * with a buffer give 0 with EPERM, their "-silent" forms 0 with errno left as it
+ * was ("listing-fill-silent" leaving ENOTTY in it after each call without a
+ * buffer), and "listing-later" those with a buffer give 0 with EPERM once a signal
+ * of it was sent. Whatever the
  * fault, a `kill` of it that sends a signal ends this process with status 4, and
  * a wait of `killSession`'s (a `kevent` for 64 events with no end) while no
  * signal of it was sent, which would never return, with status 5. A watch of its
@@ -401,7 +406,13 @@ static kern_return_t faulted_lookup(mach_port_name_t task, int pid, mach_port_na
     return task_name_for_pid(task, pid, name);
 }
 
-static int doubled_listallpids(void *buffer, int size) {
+/* A failed listing is libproc's: 0, with errno. The count call has no buffer. */
+static int faulted_listallpids(void *buffer, int size) {
+    if (faulted(buffer ? "listing-fill" : "listing-count") || (buffer && sent && faulted("listing-later"))) {
+        errno = EPERM;
+        return 0;
+    }
+    if (faulted(buffer ? "listing-fill-silent" : "listing-count-silent")) return 0;
     int n = proc_listallpids(buffer, size);
     pid_t pid = faulted("listed-twice"), *all = buffer;
     if (pid != 0 && all && n > 0 && n < size / (int)sizeof(pid_t))
@@ -411,6 +422,8 @@ static int doubled_listallpids(void *buffer, int size) {
                 (void)write(STDERR_FILENO, "listed twice\n", 13);
                 return n + 1;
             }
+    /* What an earlier call left in errno, for the silent fill that follows. */
+    if (!buffer && faulted("listing-fill-silent")) errno = ENOTTY;
     return n;
 }
 
@@ -545,7 +558,7 @@ __attribute__((used, section("__DATA,__interpose"))) static const struct {
 __attribute__((used, section("__DATA,__interpose"))) static const struct {
     int (*replacement)(void *, int);
     int (*replacee)(void *, int);
-} interposed_listing = {doubled_listallpids, proc_listallpids};
+} interposed_listing = {faulted_listallpids, proc_listallpids};
 
 __attribute__((used, section("__DATA,__interpose"))) static const struct {
     int (*replacement)(const char *, char *const[], char *const[]);

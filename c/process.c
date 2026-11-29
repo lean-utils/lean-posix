@@ -112,17 +112,28 @@ LEAN_EXPORT lean_obj_res lean_posix_peak_rss(void) {
     return lean_io_result_mk_ok(lean_box_usize((size_t)ru.ru_maxrss));
 }
 
+/* proc_listallpids' number of pids, above 0, or -1 with errno. A failure of it
+   is 0 with errno (libproc's `proc_listpids`), and a listing names the caller at
+   least, so none is a failure too: EIO when it sets no errno. */
+static int listed_pids(pid_t *b, int size) {
+    errno = 0;
+    int n = proc_listallpids(b, size);
+    if (n > 0) return n;
+    if (errno == 0) errno = EIO;
+    return -1;
+}
+
 /* Every pid the system has now, in `*out` (malloc'd, the caller frees it):
    their number, or -1 with errno. proc_listallpids takes the buffer's size in
    bytes and gives the number of pids it filled; a buffer it fills is grown
    and the call made again, as processes may have been made meanwhile. */
 static int all_pids(pid_t **out) {
-    int n = proc_listallpids(NULL, 0);
+    int n = listed_pids(NULL, 0);
     if (n < 0) return -1;
     for (int cap = n * 2 + 64, tries = 0; tries < 16; cap *= 2, tries++) {
         pid_t *b = malloc((size_t)cap * sizeof(pid_t));
         if (!b) lean_internal_panic_out_of_memory();
-        int got = proc_listallpids(b, cap * (int)sizeof(pid_t));
+        int got = listed_pids(b, cap * (int)sizeof(pid_t));
         if (got < 0) {
             int e = errno;
             free(b);

@@ -1856,10 +1856,40 @@ pid would end that process with status 4, a wait for a member sent no signal wit
 5, a lookup before a refused signal's second send with 6, and calls out of the
 order lookup, watch, signal (which keeps the watch on the process signalled) with
 10; a listing that names it twice ends it with 7, before `killSession`, which
-would wait for ever. -/
+would wait for ever.
+
+A listing that fails (0 from `proc_listallpids`, with errno or none) is an error
+of `sessionMembers` and `killSession`, never an empty session: at the first
+listing the member lives on, at a later one the errno follows the kill. -/
 def killFaults (t : T) : IO Unit := do
   let self ← IO.appPath
   let lib := (self.parent.getD ".") / "lean-posix-exec-signal.dylib"
+  -- One faulted `killSession` of a fresh session: `says pid` is what
+  -- `sessionMembers` and it give, `dies` whether the member has had SIGKILL.
+  let faulty (fault : String) (rounds : Nat) (dies : Bool)
+      (says : UInt32 → Except UInt32 (Array UInt32) × Except SessionKillError SessionKill) (what : String) :
+      IO Unit := do
+    let (ir, iw) ← Posix.pipe
+    let (or_, ow) ← Posix.pipe
+    let pid ← spawn #["/bin/cat"] #[] ir ow (setsid := true)
+    close ir; close ow
+    if let some who ← t.identity s!"processIdentity of a leader for {fault}" pid then
+      let out ← IO.Process.output
+        { cmd := self.toString,
+          args := #["kill-faults", toString pid, who.boot, toString who.startAbstime, toString rounds],
+          env := #[("DYLD_INSERT_LIBRARIES", some lib.toString), ("LEAN_POSIX_TEST_KILL_PID", some (toString pid)),
+            ("LEAN_POSIX_TEST_KILL_FAULT", some fault)] }
+      let (members, want) := says pid
+      t.check s!"killSession: {what}"
+        (out.exitCode == 0 && out.stdout == s!"{reprStr members}\n{reprStr want}\n"
+          && (fault != "listed-twice" || contains out.stderr "listed twice"))
+        s!"{out.exitCode} {out.stdout.quote} {out.stderr.quote}"
+      if !dies then t.check s!"and the member answers ({fault})" (← echoed iw or_ "alive\n")
+    close iw
+    let end_ ← waitOutcome pid
+    t.check s!"and that member ended as it should ({fault}, {rounds} rounds)"
+      (end_ == if dies then .signaled 9 else .exited 0) s!"{repr end_}"
+    close or_
   for (fault, rounds, killed, refused, left, what) in
       [("signal-eperm", 100, 0, true, false, "a signal refused with EPERM is reported, not counted"),
        ("lookup-refused", 100, 0, true, false, "a member whose token is refused is reported with EPERM, not signalled"),
@@ -1871,30 +1901,18 @@ def killFaults (t : T) : IO Unit := do
        ("signal-eperm-once", 1, 1, false, false, "a signal's EPERM is sent once more, which ends it"),
        ("listed-twice", 100, 1, false, false, "a pid the listing gives twice is one member"),
        ("refused-pid-reused", 100, 1, true, false, "a refused pid that another process then holds is tried, not passed by")] do
-    let (ir, iw) ← Posix.pipe
-    let (or_, ow) ← Posix.pipe
-    let pid ← spawn #["/bin/cat"] #[] ir ow (setsid := true)
-    close ir; close ow
-    if let some who ← t.identity s!"processIdentity of a leader for {fault}" pid then
-      let out ← IO.Process.output
-        { cmd := self.toString,
-          args := #["kill-faults", toString pid, who.boot, toString who.startAbstime, toString rounds],
-          env := #[("DYLD_INSERT_LIBRARIES", some lib.toString), ("LEAN_POSIX_TEST_KILL_PID", some (toString pid)),
-            ("LEAN_POSIX_TEST_KILL_FAULT", some fault)] }
-      let members : Except UInt32 (Array UInt32) := .ok #[pid]
-      let errno : UInt32 := if fault == "signal-eagain" then 35 else 1
-      let want : Except SessionKillError SessionKill :=
-        .ok { killed, refused := if refused then #[(pid, errno)] else #[], left := if left then #[pid] else #[] }
-      t.check s!"killSession: {what}"
-        (out.exitCode == 0 && out.stdout == s!"{reprStr members}\n{reprStr want}\n"
-          && (fault != "listed-twice" || contains out.stderr "listed twice"))
-        s!"{out.exitCode} {out.stdout.quote} {out.stderr.quote}"
-      if killed == 0 then t.check s!"and the member answers ({fault})" (← echoed iw or_ "alive\n")
-    close iw
-    let end_ ← waitOutcome pid
-    t.check s!"and that member ended as it should ({fault}, {rounds} rounds)"
-      (end_ == if killed == 0 then .exited 0 else .signaled 9) s!"{repr end_}"
-    close or_
+    let errno : UInt32 := if fault == "signal-eagain" then 35 else 1
+    faulty fault rounds (killed != 0) (fun pid =>
+      (.ok #[pid],
+        .ok { killed, refused := if refused then #[(pid, errno)] else #[], left := if left then #[pid] else #[] })) what
+  for (fault, errno, what) in
+      [("listing-count", 1, "a failed count of the pids is its errno, not an empty session"),
+       ("listing-fill", 1, "a failed fill of the pids is its errno, not an empty session"),
+       ("listing-count-silent", 5, "a count of no pids with no errno is EIO"),
+       ("listing-fill-silent", 5, "a fill of no pids with no errno is EIO, whatever errno held")] do
+    faulty fault 100 false (fun _ => (.error errno, .error (.errno errno))) what
+  faulty "listing-later" 100 true (fun pid => (.ok #[pid], .error (.errno 1)))
+    "a listing that fails after a round that killed is its errno"
 
 /-- A member that is a setuid program, `top` of root's, in a session of this
 user's: macOS refuses its token, so `killSession` reports it and ends the rest,
@@ -2992,7 +3010,9 @@ def main (args : List String) : IO UInt32 := do
       { boot, pid := (pid.toNat?.getD 0).toUInt32, startAbstime := (start.toNat?.getD 0).toUInt64 }
     let members ← sessionMembers who.pid
     IO.println (reprStr members)
-    if members != .ok #[who.pid] then return 7
+    -- A listing that names something else could keep `killSession` waiting for ever.
+    if let .ok m := members then
+      if !m.isEmpty && m != #[who.pid] then return 7
     IO.println (reprStr (← killSession who (rounds.toNat?.getD 0).toUInt32))
     return 0
   | ["winch"] =>
