@@ -33,3 +33,5 @@ Accepted:
 - x45cjn: a helper spawn now fails with EMFILE for a child with no free descriptor
 - q2os2e: a failed helper spawn blocks for ever when the caller may no longer signal the helper
 - wwkoer: a spawn whose wait for the exec fails reports the same stage as one that ran nothing
+
+Also state what the audit of 2026-11-29 found unclear under the accepted limit skeuqi: an `execResume` that passes no hand-over that takes skips `ending_by`, and the doc sentence reads otherwise (`c/term.c`).
