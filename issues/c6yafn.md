@@ -21,3 +21,9 @@ Also a break to adapt: item 3mtykk hides `ExitWatch`'s descriptor and constructo
 Decided by user 2026-11-29: publish now, replacing the ruling of 2026-11-28 above: after `lake build`, `lake test` and a secret scan on the head, push `main` and tag `pin/<sha12>`, without waiting for the other queued breaking items; consumers stay on their old pins and their adaptations are not verified first. Not chosen: verify rr2 and lean-tui first | follow the earlier ruling | nothing for now.
 
 Ordered by user 2026-11-29, after the decision above: first a full code audit with the models; push and tag only after it.
+
+Audit done 2026-11-29 on d5a7c1f (consult rounds 20261129-065336-88ef, 20261129-065337-71f9, 20261129-065337-650a, 20261129-065338-75eb, 20261129-065338-59c0). The allocation overflow in `read` and `termRead` that two models gave as a blocker was refuted by a probe (the runtime panics). New findings: items yn3kcg, 4drocr, 5zemt5, ztty7u.
+
+Decided by user 2026-11-29: publish 8c55362cad3b now, with fm6pjj, bntbig and the new findings still in it; later pins carry the fixes. Not chosen: fix the hangs first | fix all five items first.
+
+Published 2026-11-29: `main` fast-forward from 847dfca to 8c55362cad3b6b19e6d65b305532c015aa6f48f5, with the annotated tag `pin/8c55362cad3b`, checked on the remote in its peeled form. lake build and lake test PASS; consumer lean-zio PASS (runner 40ef69ad01b2, e2e7c2d with only the dependency source changed). Pushed by hand: lean-posix is not in rr2's registry. Secret scan of the outgoing patches by patterns: no secret.
