@@ -256,7 +256,8 @@ Other users, if any, are not known here.
   has `Tests/exec_signal.c`, the Lake target `lean-posix-exec-signal`, inserted
   to send a signal inside its `execve`, one to send the handled signal again inside
   the handler's write, one to shorten, interrupt and fail the writes of `enter`
-  and `reenter`, one to leave the screen during such a write, and some to refuse a change to raw or canonical mode, as
+  and `reenter`, one to leave the screen during such a write, one to fail the `kqueue` of
+  `installHandlers`, and some to refuse a change to raw or canonical mode, as
   `tests drain-steal` has it to take a
   byte before a drain's `read`, `tests pread-eintr` to interrupt the `pread` of
   `readAt` and `readFileAt`, `tests size-hint` to change the size their `fstat`

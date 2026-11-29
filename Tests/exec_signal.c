@@ -100,7 +100,9 @@
  * with status 9 if it is continued. In the helper too,
  * LEAN_POSIX_TEST_REFUSE_FSYNC and LEAN_POSIX_TEST_REFUSE_KQUEUE, each set to an
  * errno, fail every `fsync` and every `kqueue` with it, the second saying so on
- * stderr. In the helper also, with LEAN_POSIX_TEST_ZERO_WRITE set, the write of
+ * stderr. With LEAN_POSIX_TEST_REFUSE_NEXT_KQUEUE set to an errno, the next
+ * `kqueue` of a process fails with it, says so on stderr and unsets the variable.
+ * In the helper also, with LEAN_POSIX_TEST_ZERO_WRITE set, the write of
  * the record's line takes 4 bytes, and the next to that descriptor none, with
  * `errno` 0, and stderr says so. In the caller of a spawn through the helper
  * (`tests spawn-record`), LEAN_POSIX_TEST_REFUSE_WATCH set to "exec" refuses its
@@ -498,6 +500,14 @@ static int refused_kqueue(void) {
     if (refuse && in_helper()) {
         say("probe: helper kqueue refused\n");
         errno = atoi(refuse);
+        return -1;
+    }
+    const char *next = getenv("LEAN_POSIX_TEST_REFUSE_NEXT_KQUEUE");
+    if (next) {
+        int e = atoi(next);
+        unsetenv("LEAN_POSIX_TEST_REFUSE_NEXT_KQUEUE");
+        say("probe: kqueue refused\n");
+        errno = e;
         return -1;
     }
     int kq = kqueue();

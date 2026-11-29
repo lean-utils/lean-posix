@@ -3759,6 +3759,14 @@ partial def overflow (r : IO.Ref Nat) (n : Nat) : IO Unit := do
   overflow r (n + 1)
   r.set n
 
+/-- Whether a write to a pipe with no reader raised SIGPIPE (13), as EPIPE says. -/
+def brokenWrite : IO Bool := do
+  let (r, w) ← Posix.pipe
+  close r
+  let e ← writeAll w (bytes "x")
+  close w
+  return e == 32
+
 /-- The jobs of the hand-over and stack scenarios; each ends by itself or by the
 harness's signal. -/
 def handJob (mode : String) : IO UInt32 := do
@@ -3852,13 +3860,6 @@ def handJob (mode : String) : IO UInt32 := do
     discard <| kqWait kq false -- the harness's SIGTERM
     return 5
   | "reenter-ignored" =>
-    -- Whether a write to a pipe with no reader raised SIGPIPE (13), as EPIPE says.
-    let brokenWrite : IO Bool := do
-      let (r, w) ← Posix.pipe
-      close r
-      let e ← writeAll w (bytes "x")
-      close w
-      return e == 32
     -- Lean's start has ignored SIGPIPE: no handler.
     discard <| termCtl .installHandlers
     if (← termEnter) != 0 then return 3
@@ -3876,6 +3877,24 @@ def handJob (mode : String) : IO UInt32 := do
     -- The handler again, then ignored with no install after: the documented
     -- limit, so this `reenter` ends the process.
     discard <| termCtl .installHandlers
+    if ← ignoreSignal 13 then return 2
+    unless ← brokenWrite do return 4
+    defaultPipe
+    report s!"survived {← termCtl (.reenter .buttons)}"
+    return 5
+  | "reenter-late-kqueue" =>
+    -- SIGPIPE at its default, so that it gets the handler; the `kqueue` of
+    -- `installHandlers` fails with EMFILE (24; `Tests/exec_signal.c`).
+    defaultPipe
+    if ← setEnv "LEAN_POSIX_TEST_REFUSE_NEXT_KQUEUE" "24" then return 2
+    discard <| termCtl .installHandlers
+    report "installed"
+    if (← termEnter) != 0 then return 3
+    report "ready"
+    -- Makes the `kqueue` that records.
+    report s!"reentered {← termCtl (.reenter .buttons)}"
+    -- Sent while ignored: no handler runs, so only the record ends the process,
+    -- in this `reenter`.
     if ← ignoreSignal 13 then return 2
     unless ← brokenWrite do return 4
     defaultPipe
@@ -4082,6 +4101,7 @@ def termStops (t : T) : IO Unit := do
       ("term-running", "SIGTERM to a job running in the background ends it, the screen left, the shell's terminal mode kept"),
       ("orphan", "reenter in an orphaned process group gives EIO, and nothing more is written"),
       ("reenter-ignored", "reenter outlives a SIGPIPE sent while the last installHandlers left it ignored, and ends the process for one sent while ignored after the last installHandlers gave it the handler"),
+      ("reenter-late-kqueue", "after an installHandlers that got no kqueue, reenter makes one that records the signals given the handler: a later reenter ends the process for one sent while ignored"),
       ("signal-in-leave", "the same signal sent again during the handler's write finds the terminal put back"),
       ("broken-pipe", "a signal with stdout a broken pipe and SIGPIPE caught ends the process by SIGPIPE, the terminal put back"),
       ("handover-term", "a SIGTERM pending across the exec ends the next build in its constructor, the screen left, the terminal as found"),

@@ -446,6 +446,22 @@ static void insert_library(const char *tests) {
     expect(setenv("DYLD_INSERT_LIBRARIES", lib, 1) == 0, "setenv");
 }
 
+/* The `kqueue` of `installHandlers` fails (`Tests/exec_signal.c`): the first
+ * `reenter` makes the one that records, which the second reads, ending the job by
+ * the SIGPIPE sent between them while ignored (`Tests/Main.lean`,
+ * "reenter-late-kqueue"). */
+static void reenter_late_kqueue(const char *tests) {
+    insert_library(tests);
+    start(tests, "reenter-late-kqueue", 0);
+    close(report[1]);
+    fg();
+    await_said("probe: kqueue refused\n");
+    await_said("installed\n");
+    entered();
+    await_said("reentered 0\n");
+    died_restored(SIGPIPE, SIGPIPE);
+}
+
 /* SIGTERM, then SIGTERM again during the handler's write of what leaves the
  * screen (`Tests/exec_signal.c`), when its action is the default: the terminal
  * is put back by then. */
@@ -849,6 +865,7 @@ int main(int argc, char **argv) {
     else if (!strcmp(argv[1], "term-running")) terminated_running(argv[2]);
     else if (!strcmp(argv[1], "orphan")) orphan(argv[2]);
     else if (!strcmp(argv[1], "reenter-ignored")) reenter_ignored(argv[2]);
+    else if (!strcmp(argv[1], "reenter-late-kqueue")) reenter_late_kqueue(argv[2]);
     else if (!strcmp(argv[1], "signal-in-leave")) signal_in_leave(argv[2]);
     else if (!strcmp(argv[1], "broken-pipe")) broken_pipe(argv[2]);
     else if (!strncmp(argv[1], "handover-", 9)) handed_scenarios(argv[0], argv[1], argv[2]);
