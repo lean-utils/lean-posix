@@ -1718,8 +1718,10 @@ signal fails, each in a process with the calls interposed (`tests kill-faults`,
 `Tests/exec_signal.c`): a session of one `cat`, which answers after a call that
 left it alive and has died of SIGKILL after one that did not. A `kill` of it by
 pid would end that process with status 4, a wait for a member sent no signal with
-5, a lookup before a refused signal's second send with 6, and a listing that
-names it twice with 7, before `killSession`, which would wait for ever. -/
+5, a lookup before a refused signal's second send with 6, and a watch of it made
+before its token's lookup with 10 (the order that keeps the watch on the process
+signalled); a listing that names it twice ends it with 7, before `killSession`,
+which would wait for ever. -/
 def killFaults (t : T) : IO Unit := do
   let self ← IO.appPath
   let lib := (self.parent.getD ".") / "lean-posix-exec-signal.dylib"

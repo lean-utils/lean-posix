@@ -26,6 +26,15 @@ How the errnos fall, settled in the implementation:
 - The signal's EPERM is first sent once more by the same token (below).
 - macOS before 14.2: `killSession` says ENOSYS (78) before it signals anything.
 
+Changed by item htczpn (2026-11-29, round 20261129-000501-655d, the coordinator
+and the models): the token is taken first, then the exit is watched, then
+`getsid` is checked and the signal sent. A signal by token that is sent means its
+process held the pid from the lookup to the signal, so also when the watch was
+made: the round waits for the process it signalled. Not chosen: keeping the watch
+first and stating the limit (below). The read of the member's start stays before
+the token. `tests kill-faults` ends a process that watches the member before it
+looked up its token; the reuse of the pid itself is not made to happen in a test.
+
 ## What was found
 
 Measured on macOS 27.2 arm64 (xnu-13432.41.4) with a C probe in the order above,
@@ -62,11 +71,12 @@ Round 20261128-193012-7ac1 (sol, fable), the diff's review, led to: the signal's
 EAGAIN is a refusal; the limit below on the wait; tests that fail where they
 would have passed or hung.
 
-- The watch is made before the token (the decided order), so it holds the process
-  that had the pid then. Had the pid passed to another member before the token
-  was taken, that member is signalled and not waited for; the next listing has it
-  while it lives. A child it was forking when signalled could then be missed by a
-  last listing. It needs the pid space to go round between two calls.
+- Until item htczpn (above) the watch was made before the token (the order
+  decided then), so it held the process that had the pid then. Had the pid
+  passed to another member before the token was taken, that member was signalled
+  and not waited for; the next listing had it while it lived. A child it was
+  forking when signalled could then be missed by a last listing. It needed the
+  pid space to go round between two calls.
 
 Since item hnqfnr a refused member is told apart by its pid and its start, so a
 later member that reuses the pid is tried (`0008-exec-acknowledged.md`).

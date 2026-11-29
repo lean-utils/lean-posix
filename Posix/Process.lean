@@ -311,13 +311,15 @@ that remain, which are ended. Otherwise nothing is signalled
 effective user's) is therefore not ended at all, this user's members included.
 
 Then, in rounds, at most `rounds` of them: each lists the members
-(`sessionMembers`), and for each one watches its exit (kqueue `NOTE_EXIT`),
-reads when it started (`sysctl`'s `KERN_PROC_PID`), takes its audit token, reads its session again and sends it SIGKILL by that token
+(`sessionMembers`), and for each one reads when it started (`sysctl`'s
+`KERN_PROC_PID`), takes its audit token, watches its exit (kqueue `NOTE_EXIT`),
+reads its session again and sends it SIGKILL by that token
 (`signalAuditToken`), never by pid; then it blocks until every process it sent
 the signal to has exited, so the next round sees what they forked before they
-died (but for a member whose pid passed to it from the process watched, between
-the watch and the token, the pid space gone round: it is signalled and not waited
-for). It ends when a listing finds no member left but the refused ones, or after
+died. The exit watched is that of the process signalled: the token was taken
+first, and a signal by it that is sent finds its process still holding the pid
+(`AuditToken`, whose 32 bits of pid version bound this too).
+It ends when a listing finds no member left but the refused ones, or after
 the last round. A refused one is told by its pid and when it started, so a later
 process with that pid is no refused one. A member that gives no token because it is exiting or in an exec
 (ESRCH, EAGAIN), or whose token is dead by the signal (it exec'd meanwhile), is

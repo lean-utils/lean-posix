@@ -33,7 +33,10 @@
  * it a second time, and says "listed twice" on stderr when it did. Whatever the
  * fault, a `kill` of it that sends a signal ends this process with status 4, and
  * a wait of `killSession`'s (a `kevent` for 64 events with no end) while no
- * signal of it was sent, which would never return, with status 5. With
+ * signal of it was sent, which would never return, with status 5, and a watch of
+ * it with no `task_name_for_pid` of it since its last watch with status 10: the
+ * watch could then be of another process than the token's, had the pid passed
+ * on between them. With
  * LEAN_POSIX_TEST_GUARD_PIDS set (`tests refused-pids`), a `kill` of 0, -1 or
  * INT32_MIN ends this process with status 7 before it reaches the kernel, so a
  * library that does not refuse them signals nothing, and `kill(INT32_MAX, 0)`,
@@ -212,6 +215,8 @@ extern int proc_signal_with_audittoken(audit_token_t *, int);
 /* One thread calls killSession: whether a signal of the pid was sent, and
    whether its refused one is to be sent again. */
 static int sent = 0, resend = 0, reused_after = 0;
+/* Whether the pid's token was looked up since its last watch. */
+static int looked_up = 0;
 
 static int faulted_signal(audit_token_t *t, int sig) {
     static int met = 0;
@@ -263,7 +268,13 @@ static int held_posix_spawn(pid_t *pid, const char *path, const posix_spawn_file
 
 static int watched_kevent(int kq, const struct kevent *changes, int nchanges, struct kevent *events, int nevents,
     const struct timespec *timeout) {
-    if (getenv("LEAN_POSIX_TEST_KILL_PID") && !sent && nchanges == 0 && nevents == 64 && !timeout) _exit(5);
+    const char *killed = getenv("LEAN_POSIX_TEST_KILL_PID");
+    if (killed && !sent && nchanges == 0 && nevents == 64 && !timeout) _exit(5);
+    if (killed && nchanges == 1 && changes->filter == EVFILT_PROC && (changes->flags & EV_ADD) &&
+        changes->ident == (uintptr_t)atoi(killed)) {
+        if (!looked_up) _exit(10);
+        looked_up = 0;
+    }
     const char *w = getenv("LEAN_POSIX_TEST_REFUSE_WATCH");
     /* The caller's watch of the helper's exec, kept for its wait. */
     static int exec_kq = -1;
@@ -330,6 +341,8 @@ static int short_pidinfo(int pid, int flavor, uint64_t arg, void *buffer, int si
 static kern_return_t faulted_lookup(mach_port_name_t task, int pid, mach_port_name_t *name) {
     static int passed = 0;
     if (resend) _exit(6);
+    const char *p = getenv("LEAN_POSIX_TEST_KILL_PID");
+    if (p && pid == atoi(p)) looked_up = 1;
     if (pid != 0 && pid == faulted("lookup-refused")) return KERN_FAILURE;
     if (pid != 0 && (pid == faulted("lookup-passing") || (passed < 2 && pid == faulted("lookup-passing-once") && ++passed))) {
         *name = MACH_PORT_NULL;

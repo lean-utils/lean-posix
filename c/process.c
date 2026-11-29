@@ -346,24 +346,24 @@ static void unwatch(int kq, pid_t pid) {
     kevent(kq, &c, 1, NULL, 0, NULL);
 }
 
-/* One round of `killSession` over the members `m`, each pid in it once: each
-   one's exit is watched on a new kqueue, then when it started is read (for a
-   refusal to name the process, not the pid; read before the token, so a pid that
-   passes on in between is tried again), then its audit token is taken, then its
-   session is read again, then SIGKILL is sent by that token, never by pid. The
-   token is taken before the check, so when the check passes it is the checked
-   process's or a dead one's (`AuditToken`): the signal reaches a member or
-   nothing. The round blocks until the watch of every member the signal was
-   sent to has said its exit, counting each one's once and no other event. The
-   watch holds the process that had the pid when it was made: had the pid passed
-   to another member before the token was taken (the pid space gone round), that
-   member is signalled but not waited for, and the next listing has it while it
-   lives.
+/* One round of `killSession` over the members `m`, each pid in it once: when
+   each one started is read (for a refusal to name the process, not the pid; read
+   before the token, so a pid that passes on in between is tried again), then its
+   audit token is taken, then its exit is watched on the round's new kqueue, then
+   its session is read again, then SIGKILL is sent by that token, never by pid.
+   The token is taken before the check, so when the check passes it is the
+   checked process's or a dead one's (`AuditToken`): the signal reaches a member
+   or nothing. It is taken before the watch too: a signal by it that is sent
+   finds its process still holding the pid, so that process held it when the
+   watch was made, and the watch is of the process signalled. The round blocks
+   until the watch of every member the signal was sent to has said its exit,
+   counting each one's once and no other event.
 
-   A pid whose watch fails with ESRCH has exited already and gets no signal. A
-   member is left for the next listing, its exit not waited for, when its token's
-   lookup says ESRCH or EAGAIN, or the signal says ESRCH: it exited, or it execs
-   or exec'd and lives on. Any other errno of the lookup (for a member still in
+   A pid no process holds at the read of its start, or whose watch fails with
+   ESRCH, has exited already and gets no signal. A member is left for the next
+   listing, its exit not waited for, when its token's lookup says ESRCH or
+   EAGAIN, or the signal says ESRCH: it exited, or it execs or exec'd and lives
+   on. Any other errno of the lookup (for a member still in
    the session) or of the signal adds the member to `refused`, a signal's EPERM
    only when the same token gets it twice. The number of processes the signal was
    sent to, or -1 with errno when the kqueue, a watch or the read of a start
@@ -376,6 +376,16 @@ static int kill_round(pid_t sid, const pid_t *m, int n, struct refusal *refused,
     if (!awaited) lean_internal_panic_out_of_memory();
     int killed = 0, waiting = 0, failed = 0;
     for (int i = 0; i < n && !failed; i++) {
+        uint64_t start = 0;
+        int there = start_of(m[i], &start);
+        if (there < 0) {
+            failed = errno;
+            break;
+        }
+        if (there == 0) continue;
+        audit_token_t t;
+        int e = pid_token(m[i], &t);
+        /* After the token: see above. */
         struct kevent c, r;
         EV_SET(&c, (uintptr_t)m[i], EVFILT_PROC, EV_ADD | EV_RECEIPT, NOTE_EXIT, 0, NULL);
         int got;
@@ -386,18 +396,6 @@ static int kill_round(pid_t sid, const pid_t *m, int n, struct refusal *refused,
         else if (r.data == ESRCH) continue;
         else if (r.data != 0) failed = (int)r.data;
         if (failed) break;
-        uint64_t start = 0;
-        int there = start_of(m[i], &start);
-        if (there < 0) {
-            failed = errno;
-            break;
-        }
-        if (there == 0) {
-            unwatch(kq, m[i]);
-            continue;
-        }
-        audit_token_t t;
-        int e = pid_token(m[i], &t);
         if (getsid(m[i]) != sid) {
             /* Gone, or the pid is another process's now: not a member. */
             unwatch(kq, m[i]);
