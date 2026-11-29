@@ -33,5 +33,3 @@ jylqfy lean-posix: a `leave` on another thread waits while a `termCtl` call is b
 ct5jjq term: an ending path that does not end the process after a refused restore leaves a left screen counted as entered
 
 ## Needs a decision
-
-idgwu7 lean-posix: a stop of Lake's whole process group still gets no verdict from `lake test`
