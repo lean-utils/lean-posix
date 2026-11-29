@@ -1,5 +1,6 @@
 ## Next, in order
 
+c6yafn lean-posix: publish main with its breaking changes, after the consumers' adaptations are verified
 n77rdd lean-posix: test the exec acknowledgement's failed wait, refused watch of an exited helper and the helper's own watch report
 u3tzui lean-posix: readAt and readFileAt block for ever on a FIFO without a writer
 bohdj3 lean-posix: reads and writes of 2 GiB or more fail or do nothing
@@ -31,8 +32,6 @@ ic7rsg lean-posix: setNonblocking is not ordered against another F_SETFL of the 
 loj44w lean-posix: trySpawn's doc comment says an inherited SIGCHLD ignore loses children
 
 ## Proposed
-
-c6yafn lean-posix: publish main with its breaking changes, after the consumers' adaptations are verified
 
 ## Needs a decision
 
