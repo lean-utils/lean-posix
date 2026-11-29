@@ -2,6 +2,7 @@
 
 n77rdd lean-posix: test the exec acknowledgement's failed wait, refused watch of an exited helper and the helper's own watch report
 u3tzui lean-posix: readAt and readFileAt block for ever on a FIFO without a writer
+yn3kcg lean-posix: openEvents and watch block for ever on a FIFO without a writer
 bohdj3 lean-posix: reads and writes of 2 GiB or more fail or do nothing
 enshl2 lean-posix: the file reads trust a regular file's size, which a file system may understate
 nqhcol lean-posix: the mouse modes: reenter leaves the old reports on, and .buttons reports no drags
@@ -32,7 +33,6 @@ loj44w lean-posix: trySpawn's doc comment says an inherited SIGCHLD ignore loses
 
 ## Proposed
 
-yn3kcg lean-posix: openEvents and watch block for ever on a FIFO without a writer
 4drocr lean-posix: watchExit again on a reaped pid whose exit is unread returns 0, not ESRCH
 5zemt5 lean-posix: SessionKill says empty arrays mean the session ended, which a member that forks and exits during a listing breaks
 ztty7u lean-posix: decide the low findings of the publication audit: fix, state or dismiss
