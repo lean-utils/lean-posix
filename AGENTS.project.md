@@ -94,14 +94,18 @@ Modules, each under `Posix/`, all in `namespace Posix`:
   `record` spawn writes, both formats),
   `sessionMembers` and `killSession` (a session's processes, ended by
   SIGKILL sent by audit token, never by pid
-  (`docs/decisions/0007-kill-session-by-token.md`), in rounds that wait for their exits on a kqueue, after a check of the
+  (`docs/decisions/0007-kill-session-by-token.md`; for a member whose token
+  macOS refuses, one built from its pid version, read by an undeclared
+  `proc_pidinfo` flavor, `c/uniqid.h`,
+  `docs/decisions/0015-built-audit-token.md`), in rounds that wait for their exits on a kqueue, after a check of the
   leader's identity, decided by `leaderRefusal` with a theorem; `SessionKill`,
   `SessionKillError`; `docs/decisions/0006-process-identity.md`),
   audit tokens (`AuditToken`, private bytes; `selfAuditToken`,
   `processAuditToken`, `signalAuditToken`, never a signal by pid;
   `docs/decisions/0005-audit-token.md`),
   `peakRss`. Its C is `c/process.c`, with `struct proc_bsdinfo`,
-  `struct rusage`, `struct rusage_info_v0`, `struct kevent`, `audit_token_t` and the constants from the SDK's headers,
+  `struct rusage`, `struct rusage_info_v0`, `struct kevent`, `audit_token_t` and the constants from the SDK's headers
+  (flavor 17 and the token's two words are `c/uniqid.h`'s, copied from XNU),
   but `execResume`'s, which is in `c/term.c`: it holds the ending signals over
   the `execv` for the successor that takes the terminal
   (`docs/decisions/0004-hand-over-signals.md`).
@@ -175,7 +179,9 @@ module imports another; nothing here imports a consumer. The tests import
 ## Trust, effects and failure
 
 - Every binding is FFI into libc on macOS, unchecked by Lean. `c/*.c` take
-  declarations, struct layouts and constants from the SDK the build uses, and
+  declarations, struct layouts and constants from the SDK the build uses
+  (except `c/uniqid.h`, XNU's undeclared `proc_pidinfo` flavor 17 and the audit
+  token's pid and version words, trusted for `killSession`'s fallback alone), and
   assert the errnos `Posix/` writes. Not checked, and caught only by `lake
   test` on that OS: that an `opaque`'s type and its C function agree (signature,
   result encoding), and that a number in Lean matches the C's. The

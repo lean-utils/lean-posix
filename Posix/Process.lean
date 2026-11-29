@@ -244,13 +244,14 @@ structure SessionKill where
   killed : Nat
   /-- Members SIGKILL was not sent to, each with the errno of taking its audit
   token (`processAuditToken`'s) or of the signal (`signalAuditToken`'s), ESRCH
-  and the lookup's EAGAIN aside; that process is not tried again. A later member
+  and the lookup's EAGAIN aside, and a lookup's EPERM aside when a token could be
+  built (`killSession`); that process is not tried again. A later member
   that takes its pid, told from it by when it started (`processStart`'s time,
   with that doc's limit on a clock set back), is another: it is tried, may be in
   `left`, and may be listed here a second time under the same pid (as may one
-  that took the pid between the read of that start and the refused call). EPERM (1) is a member whose
-  token macOS refuses this process, as one running a setuid program (`top`,
-  measured, which a signal by pid ends), or one the caller may not signal. -/
+  that took the pid between the read of that start and the refused call). EPERM (1) is a member the
+  caller may not signal, or one whose token macOS refuses this process and whose
+  pid version it does not give either. -/
   refused : Array (UInt32 × UInt32)
   /-- Members still there after the last round, `refused` aside: some process of
   the session made new ones faster than the rounds ended them, or a member gave
@@ -322,15 +323,29 @@ first, and a signal by it that is sent finds its process still holding the pid
 (`AuditToken`, whose 32 bits of pid version bound this too).
 It ends when a listing finds no member left but the refused ones, or after
 the last round. A refused one is told by its pid and when it started, so a later
-process with that pid is no refused one. A member that gives no token because it is exiting or in an exec
+process with that pid is no refused one.
+
+A member whose token macOS refuses with EPERM, as one running a setuid program
+(measured: `/usr/bin/top`, setuid root), is signalled by a token the call builds
+from the pid and the pid version (`proc_pidinfo` flavor 17,
+`PROC_PIDUNIQIDENTIFIERINFO`), in the same order and with the same rules; when
+`proc_pidinfo` gives anything but that flavor's size, it stays refused. No public
+header declares the flavor, and where a token holds the two is not in the type:
+macOS may change either. `lake test` checks on the macOS it runs on the size and
+the two words this uses; at run time only the size is checked. The kernel signals
+only a process whose pid and version match the token's, so a changed layout is
+expected, not assured, to leave such a member in `left` or `refused` rather than
+to end another. Both are trusted for this alone
+(`docs/decisions/0015-built-audit-token.md`); `processAuditToken` builds none.
+
+A member that gives no token because it is exiting or in an exec
 (ESRCH, EAGAIN), or whose token is dead by the signal (it exec'd meanwhile), is
 listed again by the next round; a round counts among `rounds` also when it sent
-no signal, and then does not wait. A member whose token is refused, or the signal,
-is in `refused`; a signal that says EPERM is first sent once more by the same
+no signal, and then does not wait. A member whose token is refused and cannot be
+built, or whose signal is refused, is in `refused`; a signal that says EPERM is first sent once more by the same
 token, as one to an execing child was seen to say it (macOS 27.2,
 `docs/decisions/0007-kill-session-by-token.md`; two such in a row are not ruled
-out, nor two refusals of a token's lookup: such a member is then in `refused`
-though it could be killed). A
+out: such a member is then in `refused` though it could be killed). A
 process SIGKILL cannot end at once (one in
 an uninterruptible wait in the kernel) keeps the call blocked until it exits: a
 caller that needs a deadline calls this on a thread of its own. Members that exit
@@ -376,7 +391,8 @@ process: of its fields, macOS compares the pid and the pid version, which a fork
 gives anew and every exec changes (a counter of 32 bits for the whole system,
 from the boot on, that goes round after 2^32 of them: a token kept that long could
 match a later process with its pid). Only `selfAuditToken` and `processAuditToken`
-make one.
+make one (`killSession` builds one of its own for a member macOS refuses it, which
+no caller gets).
 
 What it is and is not:
 
@@ -446,8 +462,9 @@ or signature needed beyond what runs the program. The errno otherwise:
   asked after it; one that exited and is not reaped yet is not live, though it
   still holds the pid.
 - EPERM (1): a live process whose token macOS refused this one both times: another
-  user's, such as a child that executed a setuid program (which leaves no way to
-  it by token), or, by the source, one a sandbox denies. macOS may refuse a
+  user's, such as a child that executed a setuid program (to which this function
+  gives no token; `killSession` signals such a member by one it builds, seen to
+  end `top`), or, by the source, one a sandbox denies. macOS may refuse a
   lookup that meets an exec in the same way; two such refusals in a row were not
   seen in 15.8 million lookups of a child that did nothing but exec, and are not
   ruled out.

@@ -1,12 +1,14 @@
 /*
  * The externs of `Tests/Main.lean` on signal actions and masks, on a
- * descriptor's flags, the lowest free descriptor, a stale `errno`, a child's stop
- * and the run's watchdog: `struct sigaction`, `sigset_t` and every constant come from the
- * SDK's headers; each one's doc comment there is its contract. Linked into
+ * descriptor's flags, the lowest free descriptor, a stale `errno`, a child's stop,
+ * a process's pid version and the run's watchdog: `struct sigaction`, `sigset_t` and
+ * every constant come from the SDK's headers, but `c/uniqid.h`'s; each one's doc comment there is its contract. Linked into
  * `tests` only.
  */
 #include <errno.h>
 #include <fcntl.h>
+#include <libproc.h>
+#include <mach/mach.h>
 #include <pthread.h>
 #include <signal.h>
 #include <stdatomic.h>
@@ -18,6 +20,25 @@
 #include <unistd.h>
 
 #include <lean/lean.h>
+
+#include "../c/uniqid.h"
+
+LEAN_EXPORT lean_obj_res lean_posix_test_pid_version_layout(uint32_t pid) {
+    struct lean_posix_uniqidentifierinfo info;
+    audit_token_t t;
+    mach_msg_type_number_t n = TASK_AUDIT_TOKEN_COUNT;
+    mach_port_name_t port = MACH_PORT_NULL;
+    uint32_t r = 0;
+    int got = proc_pidinfo((int)pid, LEAN_POSIX_PIDUNIQIDENTIFIERINFO, 0, &info, (int)sizeof info);
+    if (got != (int)sizeof info) r = 1;
+    else if (task_name_for_pid(mach_task_self(), (int)pid, &port) != KERN_SUCCESS ||
+             task_info(port, TASK_AUDIT_TOKEN, (task_info_t)&t, &n) != KERN_SUCCESS || n != TASK_AUDIT_TOKEN_COUNT)
+        r = 2;
+    else if (t.val[LEAN_POSIX_TOKEN_PID] != pid) r = 3;
+    else if (t.val[LEAN_POSIX_TOKEN_PIDVERSION] != (uint32_t)info.p_idversion) r = 4;
+    if (MACH_PORT_VALID(port)) mach_port_deallocate(mach_task_self(), port);
+    return lean_io_result_mk_ok(lean_box_uint32(r));
+}
 
 LEAN_EXPORT lean_obj_res lean_posix_test_no_restart(uint32_t sig) {
     struct sigaction a;

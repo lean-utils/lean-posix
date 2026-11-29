@@ -1,7 +1,9 @@
 /*
  * The process bindings of Posix/Process.lean, whose doc comments are the
  * contract: `struct proc_bsdinfo`, `struct rusage`, `struct rusage_info_v0`,
- * `audit_token_t` and every constant come from the SDK's headers.
+ * `audit_token_t` and every constant come from the SDK's headers, but flavor 17
+ * of `proc_pidinfo` and where a token holds its pid and pid version
+ * (`uniqid.h`).
  */
 #include <errno.h>
 #include <libproc.h>
@@ -20,6 +22,7 @@
 #include <lean/lean.h>
 
 #include "cstr.h"
+#include "uniqid.h"
 
 /* The errnos Posix/Process.lean writes as numbers. */
 _Static_assert(EPERM == 1, "EPERM is 1");
@@ -328,6 +331,21 @@ static int pid_token(pid_t pid, audit_token_t *t) {
     return e;
 }
 
+/* An audit token naming the process that has pid `pid` during the call, built
+   from its pid version, for `kill_round` alone and only for one whose token
+   `pid_token` was refused (docs/decisions/0015-built-audit-token.md): 1, with
+   `*t` the pid and the version and every other word 0 (the kernel finds the
+   process by those two); or 0, `*t` untouched, when `proc_pidinfo` gives
+   anything but flavor 17's size. */
+static int built_token(pid_t pid, audit_token_t *t) {
+    struct lean_posix_uniqidentifierinfo info;
+    if (proc_pidinfo(pid, LEAN_POSIX_PIDUNIQIDENTIFIERINFO, 0, &info, (int)sizeof info) != (int)sizeof info) return 0;
+    memset(t, 0, sizeof *t);
+    t->val[LEAN_POSIX_TOKEN_PID] = (uint32_t)pid;
+    t->val[LEAN_POSIX_TOKEN_PIDVERSION] = (uint32_t)info.p_idversion;
+    return 1;
+}
+
 /* `processAuditToken`'s `Except UInt32 ByteArray`. */
 LEAN_EXPORT lean_obj_res lean_posix_process_audit_token(uint32_t pid) {
     if (pid == 0 || pid > (uint32_t)INT32_MAX) return lean_io_result_mk_ok(except_error(EINVAL));
@@ -360,7 +378,8 @@ static void unwatch(int kq, pid_t pid) {
 /* One round of `killSession` over the members `m`, each pid in it once: when
    each one started is read (for a refusal to name the process, not the pid; read
    before the token, so a pid that passes on in between is tried again), then its
-   audit token is taken, then its exit is watched on the round's new kqueue, then
+   audit token is taken (or, when macOS refuses it with EPERM, built:
+   `built_token`), then its exit is watched on the round's new kqueue, then
    its session is read again, then SIGKILL is sent by that token, never by pid.
    The token is taken before the check, so when the check passes it is the
    checked process's or a dead one's (`AuditToken`): the signal reaches a member
@@ -375,8 +394,8 @@ static void unwatch(int kq, pid_t pid) {
    ESRCH, has exited already and gets no signal. A member is left for the next
    listing, its exit not waited for, when its token's lookup says ESRCH or
    EAGAIN, or the signal says ESRCH: it exited, or it execs or exec'd and lives
-   on. Any other errno of the lookup (for a member still in
-   the session) or of the signal adds the member to `refused`, a signal's EPERM
+   on. A lookup's EPERM whose token cannot be built either, any other errno of
+   the lookup (for a member still in the session) or of the signal adds the member to `refused`, a signal's EPERM
    only when the same token gets it twice. The number of processes the signal was
    sent to, or -1 with errno when the kqueue, a watch or the read of a start
    fails otherwise; no member whose watch or read failed is signalled. */
@@ -397,6 +416,8 @@ static int kill_round(pid_t sid, const pid_t *m, int n, struct refusal *refused,
         if (there == 0) continue;
         audit_token_t t;
         int e = pid_token(m[i], &t);
+        /* Refused: the same order and the same signal by token follow. */
+        if (e == EPERM && built_token(m[i], &t)) e = 0;
         /* After the token: see above. */
         struct kevent c, r;
         EV_SET(&c, (uintptr_t)m[i], EVFILT_PROC, EV_ADD | EV_RECEIPT, NOTE_EXIT, 0, NULL);

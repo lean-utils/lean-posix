@@ -48,6 +48,17 @@ The owner's standing rulings for this repository (AGENTS.md, Rule 5).
   owner in the lean-posix session the same day (item ugxmnw). Moving to
   another toolchain is a new decision.
 
+## Trust
+
+- 2026-11-29, scope: `killSession`'s fallback for a member whose audit token
+  macOS refuses, and nothing else. The owner trusts `proc_pidinfo`'s flavor 17
+  (`PROC_PIDUNIQIDENTIFIERINFO`, which no public header declares) and the place
+  of the pid and pid version in an audit token, so that such a member is
+  signalled by a token built from them, never by pid
+  (`docs/decisions/0015-built-audit-token.md`; item ybs2ri, following the
+  owner's choice of 2026-11-28, round 20261129-003440-edfc). Not chosen:
+  keeping the member refused, or signalling it by pid.
+
 ## Licence
 
 - 2026-11-24, scope: this repository. The owner's Lean libraries and tools use

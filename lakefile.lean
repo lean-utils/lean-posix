@@ -92,6 +92,11 @@ target «lean-posix-ctty» pkg : System.FilePath := do
     buildFileUnlessUpToDate' exe (compileExe exe #[o.toString, "-isysroot", sdk] lean.cc)
     return exe
 
+/-- `macSdk`'s trace, with `c/uniqid.h`: for the tests' objects that include it. -/
+def withUniqid (pkg : NPackage n) (sdkTrace : JobM BuildTrace) : JobM BuildTrace := do
+  addTrace (← computeTrace (TextFilePath.mk (pkg.dir / "c" / "uniqid.h")))
+  sdkTrace
+
 /-- `lean-posix-term-job`, the tests' C harness (`Tests/term_job.c`), which stops
 and continues a full-screen job on a pty as a shell does, and says the signal
 actions and mask a spawned child starts with (`signals`): built like
@@ -128,7 +133,7 @@ target «lean-posix-exec-signal» pkg : System.FilePath := do
   let (sdk, sdkTrace) ← macSdk
   let obj ← buildO (pkg.buildDir / "test" / "exec_signal.o") (← inputTextFile (pkg.dir / "Tests" / "exec_signal.c"))
     #["-I", (lean.includeDir / "clang").toString, "-isysroot", sdk] #["-O2", "-fPIC", "-Wall", "-Wextra", "-Werror"]
-    lean.cc sdkTrace
+    lean.cc (withUniqid pkg sdkTrace)
   let lib := pkg.binDir / "lean-posix-exec-signal.dylib"
   obj.mapM fun o => do
     addTrace (← sdkTrace)
@@ -137,14 +142,14 @@ target «lean-posix-exec-signal» pkg : System.FilePath := do
     return lib
 
 /-- `Tests/support.c`, the externs of `Tests/Main.lean` on signal actions and
-masks, a descriptor's flags, a stale `errno` and the run's watchdog: an object compiled like `leanposixc`'s, linked into `tests`
+masks, a descriptor's flags, a stale `errno`, a pid version and the run's watchdog: an object compiled like `leanposixc`'s, linked into `tests`
 only. -/
 target «lean-posix-test-support» pkg : System.FilePath := do
   let lean ← getLeanInstall
   let (sdk, sdkTrace) ← macSdk
   buildO (pkg.buildDir / "test" / "support.o") (← inputTextFile (pkg.dir / "Tests" / "support.c"))
     #["-I", lean.includeDir.toString, "-I", (lean.includeDir / "clang").toString, "-isysroot", sdk]
-    #["-O2", "-fPIC", "-Wall", "-Wextra", "-Werror"] lean.cc sdkTrace
+    #["-O2", "-fPIC", "-Wall", "-Wextra", "-Werror"] lean.cc (withUniqid pkg sdkTrace)
 
 /-- `lake test`: each binding against the system it binds. It needs every default
 target, so that `lake test` alone, the check `.rr2/check` runs, also builds what

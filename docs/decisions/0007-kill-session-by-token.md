@@ -23,6 +23,8 @@ How the errnos fall, settled in the implementation:
 - The lookup's ESRCH and EAGAIN, and the signal's ESRCH: listed again. The exit
   is not waited for, as an ESRCH may be an exec's, the process living on.
 - Any other errno of either, for a member still in the session: `refused`.
+  Since item ybs2ri the lookup's EPERM is `refused` only when no token can be
+  built for the member either (`0015-built-audit-token.md`).
 - The signal's EPERM is first sent once more by the same token (below).
 - macOS before 14.2: `killSession` says ENOSYS (78) before it signals anything.
 
@@ -71,12 +73,14 @@ the ENOSYS path.
 
 - A member that runs a setuid program whose token macOS refuses (measured: `top`)
   is now `refused`, where a kill by pid ended it. Other setuid programs were not
-  measured.
+  measured. Superseded by item ybs2ri (2026-11-29): such a member is signalled by
+  a built token (`0015-built-audit-token.md`).
 - A member that execs without a pause, or whose exit is held up while it gives no
   token or takes no signal, can use up the rounds and be reported in `left`; a
   round that sends no signal does not wait.
 - Two EPERM in a row from the signal, or two refused lookups, of an execing
-  member would report it `refused`; neither was seen, neither is ruled out.
+  member would report it `refused`; neither was seen, neither is ruled out. Since
+  item ybs2ri two refused lookups lead to a built token instead.
 
 Round 20261128-193012-7ac1 (sol, fable), the diff's review, led to: the signal's
 EAGAIN is a refusal; the limit below on the wait; tests that fail where they

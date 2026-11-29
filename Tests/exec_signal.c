@@ -36,7 +36,18 @@
  * and a lookup between that EPERM and the next signal ends this process with
  * status 6; "signal-eagain" says EAGAIN of every signal of it;
  * "lookup-refused" fails every `task_name_for_pid` of it, as macOS refuses
- * another user's; "lookup-passing" gives it no port, which `task_info` meets as
+ * another user's, and so do the faults whose names go on from it:
+ * "lookup-refused-version-short" gives its `proc_pidinfo` of flavor 17 one byte
+ * less, "lookup-refused-version-altered" the next pid version in it, and
+ * "lookup-refused-signal-eperm" and "lookup-refused-signal-eperm-once" are the
+ * signal's faults too; a `proc_pidinfo` of flavor 17 of the pid with no such
+ * fault ends this process with status 11, one with no `task_name_for_pid` of it
+ * since the last watch with status 10, and one between a refused signal and its
+ * second send with 6. A second send of a refused signal with another token ends
+ * this process with status 12. Under "signal-eperm" and the "lookup-refused"
+ * faults, stderr says "refused signal sent" at each refusal made here, "built
+ * token signalled: R" at each signal of a "lookup-refused" fault passed to the
+ * kernel, R what it returned, and "version read short" at a shortened read; "lookup-passing" gives it no port, which `task_info` meets as
  * a task passing, and "lookup-passing-once" the first two times, one
  * `killSession` lookup's both tries; "listed-twice" has `proc_listallpids` name
  * it a second time, and says "listed twice" on stderr when it did;
@@ -131,6 +142,8 @@
 #include <sys/wait.h>
 #include <termios.h>
 #include <unistd.h>
+
+#include "../c/uniqid.h"
 
 static int signalled_execve(const char *path, char *const argv[], char *const env[]) {
     const char *die = getenv("LEAN_POSIX_TEST_DIE_AT_EXEC");
@@ -281,30 +294,59 @@ static int watched_kill(pid_t pid, int sig) {
 
 extern int proc_signal_with_audittoken(audit_token_t *, int);
 
+/* Whether `pid` is the one whose lookup is refused. */
+static int lookup_refused(pid_t pid) {
+    const char *p = getenv("LEAN_POSIX_TEST_KILL_PID"), *f = getenv("LEAN_POSIX_TEST_KILL_FAULT");
+    return p && f && pid != 0 && pid == atoi(p) && strncmp(f, "lookup-refused", 14) == 0;
+}
+
 /* One thread calls killSession: whether a signal of the pid was sent, and
    whether its refused one is to be sent again. */
 static int sent = 0, resend = 0, reused_after = 0;
 /* The calls `killSession` has made on the pid: its token looked up, then its
    exit watched, after which it may be signalled. A later lookup starts over. */
 static enum { UNSEEN, LOOKED_UP, WATCHED } step = UNSEEN;
+/* The token of the refused signal that is to be sent again. */
+static audit_token_t refused_token;
+
+static void say(const char *line) { (void)write(STDERR_FILENO, line, strlen(line)); }
+
+/* A refusal of `t` made here: the next send of the pid, if `again`, is to be by
+   the same token. */
+static int refuse(const audit_token_t *t, int again) {
+    refused_token = *t;
+    resend = again;
+    return EPERM;
+}
 
 static int faulted_signal(audit_token_t *t, int sig) {
     static int met = 0;
     pid_t pid = (pid_t)t->val[5]; /* the token's pid, as `audit_token_to_pid` of libbsm reads it */
     const char *target = getenv("LEAN_POSIX_TEST_KILL_PID");
     if (target && pid == atoi(target) && step != WATCHED) _exit(10);
+    if (resend && memcmp(&refused_token, t, sizeof *t) != 0) _exit(12);
     resend = 0;
-    if (pid == faulted("signal-eperm")) return EPERM;
-    if (pid == faulted("signal-eagain")) return EAGAIN;
-    if (reused_after < 2 && pid == faulted("refused-pid-reused")) {
-        resend = ++reused_after == 1;
-        return EPERM;
+    if (pid == faulted("signal-eperm") || pid == faulted("lookup-refused-signal-eperm")) {
+        static int refusals = 0;
+        say("refused signal sent\n");
+        return refuse(t, ++refusals == 1);
     }
-    if (!met && pid == faulted("signal-eperm-once")) return met = resend = 1, EPERM;
+    if (pid == faulted("signal-eagain")) return EAGAIN;
+    if (reused_after < 2 && pid == faulted("refused-pid-reused")) return refuse(t, ++reused_after == 1);
+    if (!met && (pid == faulted("signal-eperm-once") || pid == faulted("lookup-refused-signal-eperm-once"))) {
+        met = 1;
+        if (lookup_refused(pid)) say("refused signal sent\n");
+        return refuse(t, 1);
+    }
     if (!met && pid == faulted("signal-esrch-once")) return met = 1, ESRCH;
     int r = proc_signal_with_audittoken(t, sig);
     const char *p = getenv("LEAN_POSIX_TEST_KILL_PID");
     if (r == 0 && p && pid == atoi(p)) sent = 1;
+    if (lookup_refused(pid)) {
+        char line[64];
+        snprintf(line, sizeof line, "built token signalled: %d\n", r);
+        say(line);
+    }
     return r;
 }
 
@@ -483,7 +525,25 @@ static int restarted_sysctl(int *name, u_int namelen, void *old, size_t *oldlen,
 
 static int short_pidinfo(int pid, int flavor, uint64_t arg, void *buffer, int size) {
     if (getenv("LEAN_POSIX_TEST_SHORT_PIDINFO") && pid == getpid()) return 0;
-    return proc_pidinfo(pid, flavor, arg, buffer, size);
+    const char *p = getenv("LEAN_POSIX_TEST_KILL_PID");
+    int version = p && pid == atoi(p) && flavor == LEAN_POSIX_PIDUNIQIDENTIFIERINFO;
+    if (version) {
+        if (!lookup_refused(pid)) _exit(11);
+        if (resend) _exit(6);
+        if (step != LOOKED_UP) _exit(10);
+    }
+    int r = proc_pidinfo(pid, flavor, arg, buffer, size);
+    /* A fault of the reply needs the kernel's whole one to change. */
+    if (version && r != (int)sizeof(struct lean_posix_uniqidentifierinfo)) _exit(9);
+    if (version && pid == faulted("lookup-refused-version-short")) {
+        say("version read short\n");
+        return r - 1;
+    }
+    if (version && pid == faulted("lookup-refused-version-altered")) {
+        struct lean_posix_uniqidentifierinfo *info = buffer;
+        info->p_idversion = (int32_t)((uint32_t)info->p_idversion + 1);
+    }
+    return r;
 }
 
 static kern_return_t faulted_lookup(mach_port_name_t task, int pid, mach_port_name_t *name) {
@@ -491,7 +551,7 @@ static kern_return_t faulted_lookup(mach_port_name_t task, int pid, mach_port_na
     if (resend) _exit(6);
     const char *p = getenv("LEAN_POSIX_TEST_KILL_PID");
     if (p && pid == atoi(p)) step = LOOKED_UP;
-    if (pid != 0 && pid == faulted("lookup-refused")) return KERN_FAILURE;
+    if (lookup_refused(pid)) return KERN_FAILURE;
     if (pid != 0 && (pid == faulted("lookup-passing") || (passed < 2 && pid == faulted("lookup-passing-once") && ++passed))) {
         *name = MACH_PORT_NULL;
         return KERN_SUCCESS;

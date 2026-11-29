@@ -120,6 +120,12 @@ def lowestFree : IO UInt32 := do
   if d == 0xffffffff then throw (IO.userError "no descriptor can be opened")
   return d
 
+/-- Whether the kernel's `proc_pidinfo` flavor 17 and the audit token of `pid` agree
+on where `c/uniqid.h` says the pid and pid version are: 0; else 1 for a reply of
+another size, 2 for no token, 3 and 4 for another pid and another version. -/
+@[extern "lean_posix_test_pid_version_layout"]
+opaque pidVersionLayout (pid : UInt32) : IO UInt32
+
 /-- `processStart`'s raw result when `errno` was left at `stale` before it. -/
 @[extern "lean_posix_test_process_start_after"]
 opaque processStartAfter (pid stale : UInt32) : IO UInt64
@@ -1852,14 +1858,35 @@ def sessionLeaders (t : T) : IO Unit := do
   close iw
   t.check "and every holder of that pipe's write end is gone" ((← readAll or_).size == 0)
 
+/-- What the token `killSession` builds rests on, for this process and a child
+that has executed its program: the declaration of `c/uniqid.h` against the
+running kernel. -/
+def pidVersions (t : T) : IO Unit := do
+  let self ← pidVersionLayout (← IO.Process.getPID)
+  t.check "this process's pid version is where a built token takes it, and its token holds it there" (self == 0)
+    s!"{self}"
+  let (ir, iw) ← Posix.pipe
+  let (or_, ow) ← Posix.pipe
+  let child ← spawn #["/bin/cat"] #[] ir ow
+  close ir; close ow
+  t.check "the child answers" (← echoed iw or_ "alive\n")
+  let other ← pidVersionLayout child
+  t.check "and a child's" (other == 0) s!"{other}"
+  close iw
+  discard <| waitpid child
+  close or_
+
 /-- What `killSession` does with a member whose token it cannot take or whose
 signal fails, each in a process with the calls interposed (`tests kill-faults`,
 `Tests/exec_signal.c`): a session of one `cat`, which answers after a call that
 left it alive and has died of SIGKILL after one that did not. A `kill` of it by
 pid would end that process with status 4, a wait for a member sent no signal with
-5, a lookup before a refused signal's second send with 6, and calls out of the
+5, a lookup before a refused signal's second send with 6, calls out of the
 order lookup, watch, signal (which keeps the watch on the process signalled) with
-10; a listing that names it twice ends it with 7, before `killSession`, which
+10, a read of its pid version when its lookup is not refused with 11, and a
+refused signal sent again by another token with 12. What the library says it did
+(`said`) shows which path gave a result two paths give: the sends, the read of
+the version, and the kernel's own answer to a built token; a listing that names it twice ends it with 7, before `killSession`, which
 would wait for ever.
 
 A listing that fails (0 from `proc_listallpids`, with errno or none) is an error
@@ -1884,9 +1911,19 @@ def killFaults (t : T) : IO Unit := do
           env := #[("DYLD_INSERT_LIBRARIES", some lib.toString), ("LEAN_POSIX_TEST_KILL_PID", some (toString pid)),
             ("LEAN_POSIX_TEST_KILL_FAULT", some fault)] }
       let (members, want) := says pid
+      let refusedSend := "refused signal sent\n"
+      let built (r : Nat) := s!"built token signalled: {r}\n"
+      let said : Option String := match fault with
+        | "signal-eperm" | "lookup-refused-signal-eperm" => some (refusedSend ++ refusedSend)
+        | "lookup-refused-signal-eperm-once" => some (refusedSend ++ built 0)
+        | "lookup-refused" => some (built 0)
+        | "lookup-refused-version-short" => some "version read short\n"
+        | "lookup-refused-version-altered" => some (built 3)
+        | _ => none
       t.check s!"killSession: {what}"
         (out.exitCode == 0 && out.stdout == s!"{reprStr members}\n{reprStr want}\n"
-          && (fault != "listed-twice" || contains out.stderr "listed twice"))
+          && (fault != "listed-twice" || contains out.stderr "listed twice")
+          && said.all (· == out.stderr))
         s!"{out.exitCode} {out.stdout.quote} {out.stderr.quote}"
       if !dies then t.check s!"and the member answers ({fault})" (← echoed iw or_ "alive\n")
     close iw
@@ -1896,7 +1933,13 @@ def killFaults (t : T) : IO Unit := do
     close or_
   for (fault, rounds, killed, refused, left, what) in
       [("signal-eperm", 100, 0, true, false, "a signal refused with EPERM is reported, not counted"),
-       ("lookup-refused", 100, 0, true, false, "a member whose token is refused is reported with EPERM, not signalled"),
+       ("lookup-refused", 100, 1, false, false, "a member whose token is refused is ended by one built from its pid version"),
+       ("lookup-refused-version-short", 100, 0, true, false,
+         "a member given no token and no whole pid version is reported with EPERM, not signalled"),
+       ("lookup-refused-version-altered", 1, 0, false, true,
+         "a built token with another pid version is ESRCH to the kernel: not waited for, and left"),
+       ("lookup-refused-signal-eperm", 100, 0, true, false, "a built token's signal refused with EPERM is reported"),
+       ("lookup-refused-signal-eperm-once", 1, 1, false, false, "a built token's EPERM is sent once more, which ends it"),
        ("lookup-passing", 3, 0, false, true, "a member that gives no token in passing is left, not waited for"),
        ("lookup-passing-once", 100, 1, false, false, "one that gives no token once is listed again, and ended"),
        ("signal-eagain", 100, 0, true, false, "a signal's EAGAIN is a refusal"),
@@ -1918,40 +1961,54 @@ def killFaults (t : T) : IO Unit := do
   faulty "listing-later" 100 true (fun pid => (.ok #[pid], .error (.errno 1)))
     "a listing that fails after a round that killed is its errno"
 
-/-- A member that is a setuid program, `top` of root's, in a session of this
-user's: macOS refuses its token, so `killSession` reports it and ends the rest,
-though `kill` by pid ends it. `top`'s first output says it runs. -/
+/-- A member that is a setuid program, `top` of root's, a child or a grandchild
+of the leader of a session of this user's: macOS refuses its token, and
+`killSession` ends it with the rest, by a token it builds. The shells say `top`'s
+pid, close their stdout and wait in `read`, which neither execs nor ends with
+`top`; `top`'s first output says it runs, and an end of file in its place that it
+does not. -/
 def setuidMember (t : T) : IO Unit := do
-  let (r, w) ← Posix.pipe
-  let leader ← spawn #["/bin/sh", "-c", "/usr/bin/top -l 0 -s 1 & wait"] (stdout := w) (setsid := true)
-  close w
-  let first ← read r 64
-  let members := ((← sessionMembers leader).toOption.getD #[]).filter (· != leader)
-  match ← t.identity "processIdentity of the leader of a setuid member" leader, members with
-  | some who, #[top] =>
-    -- Whatever fails below, nothing is left to wait for.
-    let cleanUp : IO Unit := do discard <| killNow top.toInt32; discard <| killNow leader.toInt32
-    t.check "the setuid member runs" (first.size > 0)
-    if (← processAuditToken top) matches .ok _ then
-      t.check "skipped: this process may take a setuid program's token" true
-      discard <| killSession who
-      cleanUp
-    else
-      let k ← killSession who
-      t.check "killSession reports a setuid member as refused with EPERM, and ends the leader"
-        (k == .ok { killed := 1, refused := #[(top, 1)], left := #[] }) s!"{repr k}"
-      let watched ← watchExits #[top]
-      let killed ← kill top.toInt32 9
-      t.check "that member lives on, and a kill by pid is permitted"
-        (watched.watching == #[top] && killed == 0) s!"{watched.watching} {watched.gone} errno {killed}"
-      if killed == 0 then discard watched.wait
-      if k != .ok { killed := 1, refused := #[(top, 1)], left := #[] } then cleanUp
-  | _, _ =>
-    t.check "a session with a leader and one setuid member" false s!"members {members}"
-    for p in members do discard <| killNow p.toInt32
-    discard <| killNow leader.toInt32
-  discard <| waitpid leader
-  close r
+  let start := "/usr/bin/top -l 0 -s 1 2>/dev/null & echo $! >&2; exec >&-; read x"
+  for (what, script, size) in
+      [("child", start, 1), ("grandchild", s!"exec 3<&0; /bin/sh -c '{start}' <&3 & exec >&-; read x", 2)] do
+    let (ir, iw) ← Posix.pipe
+    let (r, w) ← Posix.pipe
+    let (er, ew) ← Posix.pipe
+    let leader ← spawn #["/bin/sh", "-c", script] #[] ir w ew (setsid := true)
+    close ir; close w; close ew
+    let top := ((← linesOf er 1).trimAscii.toString.toNat?.getD 0).toUInt32
+    let first ← read r 64
+    let members := ((← sessionMembers leader).toOption.getD #[]).filter (· != leader)
+    -- Whatever fails, nothing is left to wait for.
+    let cleanUp : IO Unit := do
+      for p in members do discard <| killNow p.toInt32
+      discard <| killNow leader.toInt32
+    let identity ← t.identity s!"processIdentity of the leader of a setuid {what}" leader
+    let there := first.size > 0 && members.size == size && members.contains top
+    t.check s!"a session with a leader and a setuid {what} that runs" there s!"members {members}, top {top}"
+    match identity, there with
+    | some who, true =>
+      match ← processAuditToken top with
+      | .ok _ =>
+        t.check s!"skipped: this process may take a setuid program's token ({what})" true
+        let ended := match ← killSession who with
+          | .ok k => k.refused.isEmpty && k.left.isEmpty
+          | .error _ => false
+        unless ended do cleanUp
+      | .error e =>
+        t.check s!"macOS refuses the token of the setuid {what}" (e == 1) s!"errno {e}"
+        let k ← killSession who
+        let want : Except SessionKillError SessionKill :=
+          .ok { killed := size + 1, refused := #[], left := #[] }
+        t.check s!"killSession ends a setuid {what} with its session" (k == want) s!"{repr k}"
+        if k != want then cleanUp
+        else
+          let watched ← watchExits #[top]
+          t.check s!"and the setuid {what} has exited" (watched.gone == #[top]) s!"{watched.gone} {watched.watching}"
+    | _, _ => cleanUp
+    close iw
+    discard <| waitpid leader
+    close r; close er
 
 /-- `killSession`: a session whose processes fork and exit while it is ended; a
 session whose leader has exited, its member in a process group of its own; a
@@ -3860,6 +3917,7 @@ def main (args : List String) : IO UInt32 := do
        ("exits", exits t),
        ("sessions", sessions t),
        ("sessionLeaders", sessionLeaders t),
+       ("pidVersions", pidVersions t),
        ("killFaults", killFaults t),
        ("setuidMember", setuidMember t),
        ("identities", identities t),

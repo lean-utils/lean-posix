@@ -36,6 +36,9 @@ arm64), disposable children and pipe acknowledgements, no timed waits:
   token ended it.
 - `proc_pidinfo` flavor 17 gives the same pid version, but no public header
   declares it, and a token built from it would rest on the token's layout.
+  Since item ybs2ri (2026-11-29) `killSession` builds such a token, for a member
+  whose token macOS refuses and for nothing else
+  (`0015-built-audit-token.md`).
 - `kern.bootsessionuuid` is readable.
 
 ### Kernel source
