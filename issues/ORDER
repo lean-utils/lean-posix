@@ -15,7 +15,6 @@ alityj lean-posix: record the owner's accepted limits in DECISIONS.md and state 
 c6yafn lean-posix: publish main with its breaking changes, after the consumers' adaptations are verified
 zmues3 lean-posix: a hung child of `lake test` outlives the watchdog and can keep the run's output open
 5ozpjw lean-posix: the watchdog of `lake test` cannot end a run that is stopped
-ke4lq5 lean-posix: publishing main must count rr2's nextEvent callers among the adaptations
 7rddq3 lean-posix: no test that a signal leaves nextEvent's wait running
 3mtykk lean-posix: an ExitWatch built by hand, or one whose kq the caller used, can still act on a reused descriptor number
 iugcvy lean-posix: take sets `on` after copying `saved` with no ordering the handler on another thread can rely on

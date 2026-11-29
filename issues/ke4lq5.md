@@ -1,3 +1,0 @@
-lean-posix: publishing main must count rr2's nextEvent callers among the adaptations
-
-Item 4uft6y changed `nextEvent` to `IO (Except UInt32 UInt32)` (commit subject "kqueue: nextEvent gives the errno of a failed wait, not the process's exit"). `git grep -n nextEvent -- '*.lean'` on 2026-11-29 found callers in rr2 at bf2df0155908 (`Tests/Pty.lean:41`, `Tests/StandIn.lean:153`) and none in lean-tui (5d4fdd54f57a), ffprogress (9ca95b3825db) or lean-markdown (223e6229740d). Item c6yafn's caller list (2026-11-28) predates this change. The adaptation belongs to rr2's queue, as a pair with that publication (AGENTS.md, "Libraries and their consumers").
