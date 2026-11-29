@@ -36,5 +36,6 @@ nvd5tf lean-posix: strerror races on unknown numbers, and catchSignals accepts f
 4bzo6s lean-posix: docs claim more than the code does (terminal restore on exit, a failed ctty spawn, the setsid stage, exec after defaultPipe)
 umtuc6 lean-posix: delete dead code and needless work the audit found
 ymb4dn lean-posix: contracts that no test reaches
+uyrzdg lean-posix: decide the low or unproven audit findings: fix, state or dismiss
 
 ## Needs a decision
