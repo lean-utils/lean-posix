@@ -327,7 +327,9 @@ that found input. It opens the terminal again, non-blocking, for the one read
 terminal's owner can; else by its name), so the flags of descriptor 0, which the
 shell shares, stay as they are.
 In the background the kernel stops the process with SIGTTIN, as for any read of
-the terminal, until it is continued. `n` 0 reads nothing (`.nothing`). -/
+the terminal, until it is continued. `n` 0 reads nothing (`.nothing`). Once the
+terminal is open, all `n` bytes are allocated before the read, however few there
+are to read: an `n` there is no memory for ends the process. -/
 def termRead (n : USize) : IO TermRead := do
   if n == 0 then return .nothing
   return TermRead.ofRaw (← termReadRaw n)

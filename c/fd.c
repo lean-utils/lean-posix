@@ -5,6 +5,7 @@
  */
 #include <errno.h>
 #include <fcntl.h>
+#include <limits.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -26,6 +27,7 @@ _Static_assert(EBADF == 9, "EBADF is 9");
 _Static_assert(EISDIR == 21, "EISDIR is 21");
 _Static_assert(EINVAL == 22, "EINVAL is 22");
 _Static_assert(EMFILE == 24, "EMFILE is 24");
+_Static_assert(ESPIPE == 29, "ESPIPE is 29");
 _Static_assert(EFTYPE == 79, "EFTYPE is 79");
 
 /* `read_from` below takes `INT64_MAX` for the largest `off_t`. */
@@ -76,19 +78,49 @@ LEAN_EXPORT lean_obj_res lean_posix_read(uint32_t fd, size_t n) {
    there it reads nothing, by a read of no bytes at 0, which still fails as a read
    of the descriptor does (a directory's EISDIR). */
 static ssize_t read_from(int fd, void *buf, size_t n, uint64_t offset) {
+    /* macOS refuses a longer read with EINVAL, and `buf` has no room for one
+       (`buffer_for`). */
+    if (n > INT_MAX) {
+        errno = EINVAL;
+        return -1;
+    }
     if (offset >= (uint64_t)INT64_MAX) return pread(fd, buf, 0, 0);
     return pread(fd, buf, n, (off_t)offset);
 }
 
+/* The most to ask of a read of at most `n` bytes at `offset` of the file `st`
+   describes: nothing from the largest `off_t` on (`read_from`), of a directory or
+   of a FIFO, whose `pread` fails whatever the length; what a regular file holds
+   past `offset` by its size; `n` of anything else, such as a device, whose size
+   bounds nothing. */
+static size_t most_from(const struct stat *st, uint64_t offset, size_t n) {
+    if (offset >= (uint64_t)INT64_MAX || S_ISDIR(st->st_mode) || S_ISFIFO(st->st_mode)) return 0;
+    if (!S_ISREG(st->st_mode)) return n;
+    uint64_t size = (uint64_t)st->st_size;
+    uint64_t left = offset < size ? size - offset : 0;
+    return left < n ? (size_t)left : n;
+}
+
+/* The buffer for `read_from` of `most` bytes: none of them for a read it
+   refuses. */
+static lean_object *buffer_for(size_t most) {
+    return lean_alloc_sarray(1, 0, most > INT_MAX ? 0 : most);
+}
+
 LEAN_EXPORT lean_obj_res lean_posix_read_at(b_lean_obj_arg path, uint64_t offset, size_t n) {
-    lean_object *b = lean_alloc_sarray(1, 0, n);
-    ssize_t r = -1;
+    struct stat st;
+    lean_object *b = NULL;
     int fd = has_nul(path) ? -1 : open(lean_string_cstr(path), O_RDONLY | O_CLOEXEC);
     if (fd >= 0) {
-        r = read_from(fd, lean_sarray_cptr(b), n, offset);
+        if (fstat(fd, &st) == 0) {
+            size_t most = most_from(&st, offset, n);
+            b = buffer_for(most);
+            ssize_t r = read_from(fd, lean_sarray_cptr(b), most, offset);
+            lean_sarray_set_size(b, r > 0 ? (size_t)r : 0);
+        }
         close(fd);
     }
-    lean_sarray_set_size(b, r > 0 ? (size_t)r : 0);
+    if (b == NULL) b = lean_alloc_sarray(1, 0, 0);
     return lean_io_result_mk_ok(b);
 }
 
@@ -110,9 +142,14 @@ LEAN_EXPORT lean_obj_res lean_posix_read_file_at_raw(b_lean_obj_arg path, uint64
     else if (fstat(fd, &st) != 0) {
         e = (uint32_t)errno;
         close(fd);
+    } else if (S_ISDIR(st.st_mode)) {
+        /* Said here, not left to a file system's `pread` of no bytes. */
+        e = EISDIR;
+        close(fd);
     } else {
-        lean_object *b = lean_alloc_sarray(1, 0, n);
-        ssize_t r = read_from(fd, lean_sarray_cptr(b), n, offset);
+        size_t most = most_from(&st, offset, n);
+        lean_object *b = buffer_for(most);
+        ssize_t r = read_from(fd, lean_sarray_cptr(b), most, offset);
         if (r < 0) {
             e = (uint32_t)errno;
             lean_dec(b);

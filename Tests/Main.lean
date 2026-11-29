@@ -220,6 +220,74 @@ def fileAt (t : T) (dir : System.FilePath) : IO Unit := do
   t.check "readFileAt of a directory is EISDIR"
     (match isDir with | .error e => e == 21 | .ok _ => false)
 
+/-- `readAt` and `readFileAt` asked for more bytes than the process could ever
+allocate: they allocate what a file holds, not what is asked, and still read a
+device, whose size says nothing. Reads that allocate `n` end the run here. -/
+def hugeReads (t : T) (dir : System.FilePath) : IO Unit := do
+  let huge : USize := (1 : USize) <<< 62
+  let max : USize := 0 - 1
+  let file := dir / "huge"
+  IO.FS.writeFile file "0123456789"
+  for n in [huge, max] do
+    let r := text (← readAt file.toString 2 n)
+    t.check "readAt of a huge n reads what the file holds" (r == "23456789") r.quote
+    for (what, path, offset) in [("past the end", file.toString, (20 : UInt64)),
+        ("at the largest offset", file.toString, 0 - 1),
+        ("of no file", (dir / "none").toString, 0),
+        ("of a path with a NUL byte", file.toString ++ "\x00", 0),
+        ("of a directory", dir.toString, 0)] do
+      t.check s!"readAt of a huge n {what} is empty" ((← readAt path offset n).size == 0)
+    let some a := (← readFileAt file 2 n).toOption
+      | t.check "readFileAt of a huge n reads the file" false
+    t.check "readFileAt of a huge n reads what the file holds"
+      (text a.bytes == "23456789" && a.size == 10) s!"{a.size} {text a.bytes}"
+    for offset in [(20 : UInt64), 0 - 1] do
+      let r ← readFileAt file offset n
+      t.check "readFileAt of a huge n past the end is empty"
+        (match r with | .ok f => f.bytes.size == 0 && f.size == 10 | .error _ => false)
+    let r ← readFileAt (dir / "none") 0 n
+    t.check "readFileAt of a huge n of no file is noSuchFile"
+      (match r with | .error e => e == noSuchFile | .ok _ => false)
+    let r ← readFileAt dir 0 n
+    t.check "readFileAt of a huge n of a directory is EISDIR"
+      (match r with | .error e => e == 21 | .ok _ => false)
+  let z ← readAt "/dev/zero" 0 4
+  t.check "readAt of a device is not bounded by its size" (z.data == #[0, 0, 0, 0]) s!"{z.data}"
+  let r ← readFileAt "/dev/zero" 0 4
+  t.check "nor is readFileAt of one"
+    (match r with | .ok f => f.bytes.data == #[0, 0, 0, 0] | .error _ => false)
+  t.check "readAt of a huge n of a device past every end is empty"
+    ((← readAt "/dev/zero" (0 - 1) huge).size == 0)
+  let r ← readFileAt "/dev/zero" (0 - 1) huge
+  t.check "so is readFileAt of one"
+    (match r with | .ok f => f.bytes.size == 0 | .error _ => false)
+  let r ← readFileAt dir (0 - 1) huge
+  t.check "readFileAt of a directory past every end is EISDIR"
+    (match r with | .error e => e == 21 | .ok _ => false)
+  let fifo := (dir / "fifo").toString
+  let made ← IO.Process.output { cmd := "/usr/bin/mkfifo", args := #[fifo] }
+  t.check "a FIFO is made" (made.exitCode == 0) made.stderr
+  -- Open for both: neither this open nor the reads' wait for a writer.
+  let writer ← IO.FS.Handle.mk fifo .readWrite
+  t.check "readAt of a huge n of a FIFO is empty" ((← readAt fifo 0 huge).size == 0)
+  let r ← readFileAt fifo 0 huge
+  t.check "readFileAt of a huge n of a FIFO is ESPIPE"
+    (match r with | .error e => e == 29 | .ok _ => false)
+  discard writer.isTty
+  -- Sparse: 2^31 + 10 bytes that take no room.
+  let big := (dir / "sparse").toString
+  let size := 2147483658
+  let made ← IO.Process.output
+    { cmd := "/bin/dd", args := #["if=/dev/null", s!"of={big}", "bs=1", s!"seek={size}"] }
+  t.check "a file of more than 2^31 bytes is made" (made.exitCode == 0) made.stderr
+  t.check "readAt of more than macOS reads at once is empty" ((← readAt big 0 huge).size == 0)
+  let r ← readFileAt big 0 huge
+  t.check "readFileAt of more than macOS reads at once is EINVAL"
+    (match r with | .error e => e == 22 | .ok _ => false)
+  let r ← readFileAt big (size - 3).toUInt64 huge
+  t.check "the end of such a file is read with a huge n"
+    (match r with | .ok f => f.bytes.data == #[0, 0, 0] && f.size == size.toUInt64 | .error _ => false)
+
 /-- `appendLine`: a new file, a file whose last line is whole, one whose last line
 is cut, one replaced by rename, a megabyte at once, and what it refuses. -/
 def appends (t : T) (dir : System.FilePath) : IO Unit := do
@@ -3235,6 +3303,7 @@ def main (args : List String) : IO UInt32 := do
       [("watchdogEnds", watchdogEnds t),
        ("fds", fds t dir),
        ("fileAt", fileAt t dir),
+("hugeReads", hugeReads t dir),
        ("appends", appends t dir),
        ("refusals", refusals t dir),
        ("pty", pty t),
