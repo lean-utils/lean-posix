@@ -17,6 +17,7 @@ irb5rh lean-posix: opening a caller's path to a terminal can make it the control
 2mbwhv lean-posix: a watch of a FIFO is its reader and can swallow a writer's data
 giityd lean-posix: a signal repeated without pause overflows the handler's alternate stack, ending the process by SIGILL
 2fgbws lean-posix: catchSignals accepts fault signals, whose handler returns into the fault
+zeo3im lean-posix: all_pids' buffer size can overflow an int on its last tries
 
 ## Proposed
 
@@ -36,7 +37,6 @@ s52j6g lean-posix: a posix_spawn that does not return still blocks every pipe an
 subfao lean-posix: `saved` can be written again while an ending handler on another thread still reads it
 idgwu7 lean-posix: a stop of Lake's whole process group still gets no verdict from `lake test`
 dttbs3 lean-posix: the test supervisor drops output when its caller accepts nothing for a second
-zeo3im lean-posix: all_pids' buffer size can overflow an int on its last tries
 qgqox3 lean-posix: EINTR retries that still no test interrupts
 gdd42n lean-posix: delete the theorem TermOp.code_no_signal, which guards nothing
 qawcgf lean-posix: duplications the audit listed that are left
