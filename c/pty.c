@@ -20,6 +20,7 @@ _Static_assert(EBADF == 9, "EBADF is 9");
 _Static_assert(EINVAL == 22, "EINVAL is 22");
 _Static_assert(EMFILE == 24, "EMFILE is 24");
 _Static_assert(ENOTTY == 25, "ENOTTY is 25");
+_Static_assert(ERANGE == 34, "ERANGE is 34");
 
 static lean_object *pair(uint32_t a, uint32_t b) {
     lean_object *p = lean_alloc_ctor(0, 2, 0);
@@ -47,6 +48,15 @@ LEAN_EXPORT lean_obj_res lean_posix_open_pty(void) {
         return lean_io_result_mk_ok(pair(0x80000000u | e, 0));
     }
     return lean_io_result_mk_ok(pair((uint32_t)m, (uint32_t)s));
+}
+
+LEAN_EXPORT lean_obj_res lean_posix_tty_name(uint32_t fd) {
+    char name[PATH_MAX];
+    /* It returns the errno. */
+    int e = ttyname_r((int)fd, name, sizeof name);
+    lean_object *r = lean_alloc_ctor(e == 0 ? 1 : 0, 1, 0);
+    lean_ctor_set(r, 0, e == 0 ? lean_mk_string(name) : lean_box_uint32((uint32_t)e));
+    return lean_io_result_mk_ok(r);
 }
 
 /* `loginTtyRaw`: 0, or 0x80000000 or-ed with the errno. */

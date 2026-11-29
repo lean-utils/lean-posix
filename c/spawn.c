@@ -20,6 +20,11 @@
 
 #include "cstr.h"
 
+/* The errnos Posix/Spawn.lean writes as numbers. */
+_Static_assert(ECHILD == 10, "ECHILD is 10");
+_Static_assert(EINVAL == 22, "EINVAL is 22");
+_Static_assert(EMFILE == 24, "EMFILE is 24");
+
 /* A pipe in `p`, both ends close-on-exec: 0, or -1 with errno and no end left
    open. */
 static int pipe_cloexec(int p[2]) {
@@ -72,6 +77,87 @@ LEAN_EXPORT lean_obj_res lean_posix_wait_status(uint32_t pid) {
     while ((r < 0 && errno == EINTR) || (r >= 0 && (WIFSTOPPED(s) || WIFCONTINUED(s))));
     if (r < 0) return lean_io_result_mk_error(lean_decode_io_error(errno, NULL));
     return lean_io_result_mk_ok(lean_box_uint32((uint32_t)s));
+}
+
+/* Whether the child `pid` has ended, left unreaped, into `*ended`; with
+   `options` 0 it waits for a report, with WNOHANG it only looks: 0 or the errno.
+   A report that is no end is a stop's, which macOS gives a WEXITED wait too while
+   nothing has taken it. */
+static int look_ended(pid_t pid, int options, int *ended) {
+    siginfo_t info;
+    int r;
+    do {
+        memset(&info, 0, sizeof info);
+        r = waitid(P_PID, (id_t)pid, &info, WEXITED | WNOWAIT | options);
+    } while (r < 0 && errno == EINTR);
+    if (r < 0) return errno;
+    *ended = info.si_pid == pid &&
+             (info.si_code == CLD_EXITED || info.si_code == CLD_KILLED || info.si_code == CLD_DUMPED);
+    return 0;
+}
+
+/* Whether the kernel reaps this process's children itself, as `sigaction` says
+   with SA_NOCLDWAIT: set when the process itself sets SIGCHLD to SIG_IGN or
+   SA_NOCLDWAIT. An ignore inherited across exec has no such flag, and its children
+   stay to be waited for. */
+static int kernel_reaps(void) {
+    struct sigaction a;
+    return sigaction(SIGCHLD, NULL, &a) == 0 && (a.sa_flags & SA_NOCLDWAIT);
+}
+
+/* A blocking `waitid` alone cannot wait past an untaken stop report: with WNOWAIT
+   it returns it again at once, and taking it would change what others see. So the
+   wait for a running child is a kqueue's, for its exit. */
+static int wait_unreaped(pid_t pid) {
+    int kq = -1, ended = 0, e;
+    for (;;) {
+        e = look_ended(pid, WNOHANG, &ended);
+        if (e != 0 || ended) break;
+        if (kq < 0) {
+            kq = kqueue();
+            if (kq < 0 || fcntl(kq, F_SETFD, FD_CLOEXEC) != 0) {
+                e = errno;
+                break;
+            }
+        }
+        struct kevent change, event;
+        EV_SET(&change, (uintptr_t)pid, EVFILT_PROC, EV_ADD | EV_ONESHOT, NOTE_EXIT, 0, NULL);
+        if (kevent(kq, &change, 1, NULL, 0, NULL) == 0) {
+            int n;
+            do n = kevent(kq, NULL, 0, &event, 1, NULL);
+            while (n < 0 && errno == EINTR);
+            if (n < 0) {
+                e = errno;
+                break;
+            }
+        } else if (errno == EINTR) {
+            continue;
+        } else if (errno != ESRCH) {
+            e = errno;
+            break;
+        }
+        /* The child is exiting (the event, or ESRCH). One the kernel reaps itself
+           is not to be waited for with `waitid`: XNU wakes a `waitid` blocked on it
+           only once this process has no child left (`reap_child_locked`). */
+        if (kernel_reaps()) {
+            e = ECHILD;
+            break;
+        }
+        /* XNU says the exit before the child is a zombie `waitid` finds, so this
+           look waits for that. */
+        e = look_ended(pid, 0, &ended);
+        if (e != 0 || ended) break;
+    }
+    if (kq >= 0) close(kq);
+    return e;
+}
+
+/* `Except UInt32 Unit`. */
+LEAN_EXPORT lean_obj_res lean_posix_wait_unreaped(uint32_t pid) {
+    int e = one_process(pid) ? wait_unreaped((pid_t)pid) : EINVAL;
+    lean_object *r = lean_alloc_ctor(e == 0 ? 1 : 0, 1, 0);
+    lean_ctor_set(r, 0, e == 0 ? lean_box(0) : lean_box_uint32((uint32_t)e));
+    return lean_io_result_mk_ok(r);
 }
 
 LEAN_EXPORT lean_obj_res lean_posix_write_all(uint32_t fd, b_lean_obj_arg bytes) {

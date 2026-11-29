@@ -1,7 +1,7 @@
 /*
  * The externs of `Tests/Main.lean` on signal actions and masks, on a
- * descriptor's flags, the lowest free descriptor, a stale `errno` and the run's
- * watchdog: `struct sigaction`, `sigset_t` and every constant come from the
+ * descriptor's flags, the lowest free descriptor, a stale `errno`, a child's stop
+ * and the run's watchdog: `struct sigaction`, `sigset_t` and every constant come from the
  * SDK's headers; each one's doc comment there is its contract. Linked into
  * `tests` only.
  */
@@ -13,6 +13,7 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -64,6 +65,17 @@ LEAN_EXPORT lean_obj_res lean_posix_test_lowest_free(void) {
     int d = open("/dev/null", O_RDONLY | O_CLOEXEC);
     if (d >= 0) close(d);
     return lean_io_result_mk_ok(lean_box_uint32((uint32_t)d));
+}
+
+LEAN_EXPORT lean_obj_res lean_posix_test_wait_stopped(uint32_t pid) {
+    siginfo_t info;
+    int r;
+    do {
+        memset(&info, 0, sizeof info);
+        r = waitid(P_PID, (id_t)pid, &info, WSTOPPED | WEXITED | WNOWAIT);
+    } while (r < 0 && errno == EINTR);
+    uint32_t e = r < 0 ? (uint32_t)errno : info.si_code == CLD_STOPPED ? 0u : (uint32_t)EINVAL;
+    return lean_io_result_mk_ok(lean_box_uint32(e));
 }
 
 lean_obj_res lean_posix_process_start_raw(uint32_t pid);

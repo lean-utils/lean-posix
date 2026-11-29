@@ -113,7 +113,10 @@ send one a signal inside `execResume`, into the ctty helper to end it at its
 `execve`, into `tests spawn-record` and `tests spawn-orphan` to refuse a watch, hold
 the wait for an exec, end or replace the caller there, or hold the helper as it
 publishes its record, into `tests drain-steal`, to read
-beside a drain, into `tests kill-faults`, to fail `killSession`'s calls, into
+beside a drain, into `tests once-hooks`, `tests once-gone` and `tests
+unreaped-refused`, to interrupt single reads, writes and waits, end a child once
+its end is waited for or before its exit is watched, or refuse that watch, into
+`tests kill-faults`, to fail `killSession`'s calls, into
 `tests exec-no-memory`, to fail `exec`'s allocation, into `tests
 dup-spawn`, to start a child as soon as `dupPrivate`'s copy exists, into `tests
 watch-refused`, to fail one of `watchSession`'s registrations, and into `tests

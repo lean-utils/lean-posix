@@ -15,7 +15,7 @@ no child of the run: one that goes on keeps the stdout or stderr it inherited.
 `tests term` and `tests term-signal` are the children the terminal tests start on
 a pty, and `tests term-job` the job that `Tests/term_job.c` stops and continues.
 The externs here on `struct sigaction` and `sigset_t`, a descriptor's flags, a
-stale `errno` and the watchdog are in `Tests/support.c`, with the SDK's headers.
+stale `errno`, a child's stop and the watchdog are in `Tests/support.c`, with the SDK's headers.
 -/
 
 open Posix
@@ -2288,6 +2288,291 @@ def drains (t : T) : IO Unit := do
     #[s!"DYLD_INSERT_LIBRARIES={bin / "lean-posix-exec-signal.dylib"}", "LEAN_POSIX_TEST_STEAL_READ=200"]
   t.check "drainNow does not read again for a byte another reader took" (got == .ok ("bc\n", 0)) s!"{repr got}"
 
+/-- `setNonblocking`, `readOnce` and `writeOnce` on pipes and a kqueue, each
+errno they name that a test can bring about. -/
+def onces (t : T) : IO Unit := do
+  let said : Except UInt32 ByteArray → String
+    | .ok b => s!"ok {(text b).quote}"
+    | .error e => s!"errno {e}"
+  let (r, w) ← Posix.pipe
+  let d ← t.fd "dupPrivate gives a copy of a pipe's read end" (← dupPrivate r)
+  let set ← setNonblocking d true
+  let after := (← nonblocking r, ← nonblocking d, ← nonblocking w)
+  t.check "setNonblocking sets the flag of the open file, which a copy shares and the other end does not"
+    (set == .ok () && after == (1, 1, 0)) s!"{repr set} {after}"
+  let empty ← readOnce r 8
+  t.check "readOnce of an empty non-blocking pipe is EAGAIN" (said empty == "errno 35") (said empty)
+  let cleared ← setNonblocking r false
+  let after := (← nonblocking r, ← nonblocking d)
+  t.check "setNonblocking clears it again" (cleared == .ok () && after == (0, 0)) s!"{repr cleared} {after}"
+  close d
+  let bad ← setNonblocking 0x7fffffff true
+  t.check "setNonblocking of no descriptor is EBADF" (bad == .error 9) s!"{repr bad}"
+  let k ← newKq
+  let kqueueSaid ← setNonblocking k true
+  let flag ← nonblocking k
+  t.check "setNonblocking of a kqueue is ENOTTY, with the flag changed for all that"
+    (kqueueSaid == .error 25 && flag == 1) s!"{repr kqueueSaid} {flag}"
+  close k
+  let sent ← writeOnce w (bytes "abcdef") 3
+  t.check "writeOnce writes from its offset and says how many" (sent == .ok 3) s!"{repr sent}"
+  let a := said (← readOnce r 2)
+  let b := said (← readOnce r 8)
+  t.check "readOnce gives at most what it was asked, then what is there"
+    (a == "ok \"de\"" && b == "ok \"f\"") s!"{a}, {b}"
+  let none_ := said (← readOnce r 0)
+  t.check "readOnce of no bytes gives none" (none_ == "ok \"\"") none_
+  let atEnd ← writeOnce w (bytes "abc") 3
+  let past ← writeOnce w (bytes "abc") 4
+  let atEndBad ← writeOnce 0x7fffffff (bytes "abc") 3
+  let toRead ← writeOnce r (bytes "abc")
+  t.check "writeOnce at the end writes no byte, still failing with EBADF; past the end is EINVAL; to a read end EBADF"
+    (atEnd == .ok 0 && past == .error 22 && atEndBad == .error 9 && toRead == .error 9)
+    s!"{repr atEnd} {repr past} {repr atEndBad} {repr toRead}"
+  let huge := said (← readOnce r 0x80000000)
+  let hugeBad := said (← readOnce 0x7fffffff 0x80000000)
+  let noFd := said (← readOnce 0x7fffffff 1)
+  let fromWrite := said (← readOnce w 1)
+  t.check "readOnce above 2^31-1 is EINVAL, whatever the descriptor; of none or of a write end EBADF"
+    (huge == "errno 22" && hugeBad == "errno 22" && noFd == "errno 9" && fromWrite == "errno 9")
+    s!"{huge}, {hugeBad}, {noFd}, {fromWrite}"
+  -- More than the pipe holds: one write takes a part, and the next finds no room.
+  let all := ByteArray.mk ((Array.range (1 <<< 22)).map fun i => (i % 251).toUInt8)
+  discard <| setNonblocking w true
+  let first ← writeOnce w all
+  let mut gone := 0
+  let mut last : Except UInt32 USize := first
+  for _ in [0:1024] do
+    match last with
+    | .ok n =>
+      gone := gone + n.toNat
+      last ← writeOnce w all gone.toUSize
+    | .error _ => break
+  t.check "writeOnce to a non-blocking pipe takes a part of what does not fit, and EAGAIN once it is full"
+    ((match first with | .ok n => 0 < n.toNat && n.toNat < all.size | .error _ => false) && last == .error 35)
+    s!"{repr first} {gone} {repr last}"
+  discard <| setNonblocking r true
+  let mut got := ByteArray.empty
+  let mut stop : Except UInt32 ByteArray := .ok got
+  for _ in [0:1024] do
+    stop ← readOnce r 65536
+    match stop with
+    | .ok b =>
+      if b.isEmpty then break
+      got := got ++ b
+    | .error _ => break
+  t.check "the pipe holds exactly the bytes writeOnce said it took"
+    (got.size == gone && got.data == (all.extract 0 gone).data && said stop == "errno 35")
+    s!"{got.size} {gone} {said stop}"
+  close w
+  let ended := said (← readOnce r 8)
+  t.check "readOnce of a pipe whose writer closed gives no bytes" (ended == "ok \"\"") ended
+  close r
+  let (r, w) ← Posix.pipe
+  close r
+  let ignored ← disposition 13
+  -- Not written with SIGPIPE as it is by default, which would end the run.
+  let broken ← if ignored == "ign" then writeOnce w (bytes "a") else pure (.ok 0)
+  t.check "writeOnce to a pipe with no reader is EPIPE, SIGPIPE ignored"
+    (ignored == "ign" && broken == .error 32) s!"{ignored} {repr broken}"
+  close w
+
+/-- `openNonblocking` and `ttyName` on a pty. -/
+def terminalPaths (t : T) (dir : System.FilePath) : IO Unit := do
+  let (m, s) ← t.pty
+  let name ← ttyName s
+  let path := match name with | .ok p => p | .error _ => ""
+  t.check "ttyName of a pty's slave is its device" (path.startsWith "/dev/ttys") s!"{repr name}"
+  let (pr, pw) ← Posix.pipe
+  let null ← t.fd "openNonblocking opens /dev/null" (← openNonblocking "/dev/null")
+  let errs := [← ttyName m, ← ttyName pr, ← ttyName null, ← ttyName 0x7fffffff]
+  t.check "ttyName of a master is ERANGE, of a pipe and /dev/null ENOTTY, of no descriptor EBADF"
+    (errs == [.error 34, .error 25, .error 25, .error 9]) s!"{repr errs}"
+  close null; close pr; close pw
+  let fd ← t.fd "openNonblocking opens the slave by its name" (← openNonblocking path)
+  let flag ← nonblocking fd
+  let again ← ttyName fd
+  let empty ← readOnce fd 8
+  t.check "the descriptor is the terminal's, non-blocking: a read with nothing there is EAGAIN"
+    (flag == 1 && again == name && (match empty with | .error e => e == 35 | .ok _ => false))
+    s!"{flag} {repr again}"
+  -- One byte, so that no read can give only a part of it.
+  let sent ← writeOnce fd (bytes "h")
+  let back ← if sent == .ok 1 then readOnce m 8 else pure (.error 0)
+  t.check "it writes to the terminal: the master reads it"
+    (sent == .ok 1 && (match back with | .ok b => text b == "h" | .error _ => false)) s!"{repr sent}"
+  -- A copy without close-on-exec shows that the child reports what it inherits.
+  let plain ← t.fd "dupPrivate gives a copy of the opened terminal" (← dupPrivate fd)
+  let free ← lowestFree
+  let copied ← dup2 plain free
+  let inChild ← childFds (free.toNat + 1)
+  t.check "no child inherits openNonblocking's descriptor, while one without close-on-exec is inherited"
+    (copied == .ok () && !inChild.contains fd.toNat && inChild.contains free.toNat) s!"{fd} {free} {inChild}"
+  close free; close plain; close fd; close s
+  let closed ← readOnce m 8
+  t.check "readOnce of a pty's master whose slave is closed gives no bytes"
+    (match closed with | .ok b => b.isEmpty | .error _ => false)
+    (match closed with | .ok b => s!"ok {(text b).quote}" | .error e => s!"errno {e}")
+  close m
+  let made := dir / "once.made"
+  let free ← lowestFree
+  let errs := [← openNonblocking made.toString, ← openNonblocking dir.toString,
+    ← openNonblocking "/dev/null\x00tail"]
+  t.check "openNonblocking says ENOENT, making nothing, EISDIR, and EINVAL for a NUL byte, nothing left open"
+    (errs == [.error 2, .error 21, .error 22] && !(← made.pathExists) && (← lowestFree) == free) s!"{repr errs}"
+
+/-- Waits until the child `pid` has stopped, taking no report of it: 0, or the
+errno; EINVAL when it ended instead. -/
+@[extern "lean_posix_test_wait_stopped"]
+opaque waitStopped (pid : UInt32) : IO UInt32
+
+/-- A child, `cat` of a pipe whose write end is this process's descriptor 202
+only: it runs until that is closed. -/
+def catUntil202 : IO UInt32 := do
+  let (r, w) ← Posix.pipe
+  unless (← dup2 w 202) == .ok () do throw (IO.userError "dup2 202")
+  close w
+  let pid ← spawn #["/bin/cat"] #[] r (keep := some #[])
+  close r
+  return pid
+
+/-- `tests once-hooks`, run with `Tests/exec_signal.c`'s hooks inserted, which
+interrupt the calls and end a child only once its end is waited for. -/
+def onceHooks : IO Unit := do
+  let say (s : String) : IO Unit := do
+    IO.println s
+    (← IO.getStdout).flush
+  let (r, w) ← Posix.pipe
+  unless (← dup2 r 200) == .ok () && (← dup2 w 201) == .ok () do throw (IO.userError "dup2")
+  say s!"write {repr (← writeOnce 201 (bytes "abc"))}"
+  say s!"read {match ← readOnce 200 8 with | .ok b => text b | .error e => s!"errno {e}"}"
+  close 200; close 201; close r; close w
+  -- A child that runs, one stopped with the stop not taken, and one with SIGCHLD
+  -- ignored, which nothing is left to reap. A wait that did not wait leaves a child
+  -- the SIGKILL after it ends, which its outcome then shows.
+  for stopped in [false, true] do
+    let pid ← if stopped then spawn #["/bin/sh", "-c", "kill -s STOP $$; exit 3"] else catUntil202
+    if stopped then say s!"stopped {← waitStopped pid}"
+    let free ← lowestFree
+    let waited ← waitUnreaped pid
+    let closed := (← lowestFree) == free
+    discard <| kill pid.toInt32 9
+    let again ← waitUnreaped pid
+    say s!"waited {repr waited} {closed} {repr again} {repr (← waitOutcome pid)} {repr (← waitUnreaped pid)}"
+  if ← ignoreSignal 20 then throw (IO.userError "SIGCHLD")
+  -- Another child runs throughout: the kernel wakes a blocked `waitid` of such a
+  -- process only once no child is left.
+  let (r, w) ← Posix.pipe
+  discard <| spawn #["/bin/cat"] #[] r (keep := some #[])
+  close r
+  let pid ← catUntil202
+  let free ← lowestFree
+  let waited ← waitUnreaped pid
+  say s!"ignored {repr waited} {(← lowestFree) == free}"
+  close w
+
+/-- `tests once-gone`, run with the hook that lets a child end only once its exit
+is to be watched, and waits for that end before the watch. -/
+def onceGone : IO Unit := do
+  let pid ← catUntil202
+  let free ← lowestFree
+  let waited ← waitUnreaped pid
+  let same := (← lowestFree) == free
+  IO.println s!"{repr waited} {same} {repr (← waitOutcome pid)}"
+  -- Again with SIGCHLD ignored: the kernel reaps the child itself.
+  if ← ignoreSignal 20 then throw (IO.userError "SIGCHLD")
+  let pid ← catUntil202
+  let free ← lowestFree
+  let waited ← waitUnreaped pid
+  IO.println s!"{repr waited} {(← lowestFree) == free}"
+
+/-- `tests once-inherited`, executed with SIGCHLD's ignore inherited. -/
+def onceInherited : IO Unit := do
+  let ignored ← disposition 20
+  let pid ← spawn #["/bin/sh", "-c", "exit 3"]
+  let waited ← waitUnreaped pid
+  IO.println s!"{ignored} {repr waited} {repr (← waitOutcome pid)}"
+
+/-- `tests once-emfile`, under a limit of 64 descriptors, every one taken. -/
+def onceEmfile : IO UInt32 := do
+  let (r, w) ← Posix.pipe
+  let pid ← spawn #["/bin/cat"] #[] r (keep := some #[])
+  close r
+  -- At most 100 dups, under the limit of 64.
+  for _ in [0:100] do
+    let .ok _ ← dupPrivate 0 | break
+  let opened ← openNonblocking "/dev/null"
+  let waited ← waitUnreaped pid
+  close w
+  IO.println s!"{repr opened} {repr waited} {repr (← waitOutcome pid)}"
+  return 0
+
+/-- `tests unreaped-refused`, run with the watch of a process refused. -/
+def unreapedRefused : IO Unit := do
+  let pid ← catUntil202
+  let free ← lowestFree
+  let r ← waitUnreaped pid
+  let same := (← lowestFree) == free
+  close 202
+  IO.println s!"{repr r} {same} {repr (← waitOutcome pid)}"
+
+/-- `waitUnreaped`: a child's end waited for and left unreaped. -/
+def unreaped (t : T) : IO Unit := do
+  for (script, outcome) in [("exit 7", ExitOutcome.exited 7), ("kill -s KILL $$", .signaled 9)] do
+    let pid ← spawn #["/bin/sh", "-c", script]
+    let first ← waitUnreaped pid
+    let second ← waitUnreaped pid
+    let o ← waitOutcome pid
+    let third ← waitUnreaped pid
+    t.check s!"waitUnreaped waits for a child's {script}, leaves it for another wait and waitOutcome, then ECHILD"
+      (first == .ok () && second == .ok () && o == outcome && third == .error 10)
+      s!"{repr first} {repr second} {repr o} {repr third}"
+  let errs := [← waitUnreaped 0, ← waitUnreaped 0x80000000, ← waitUnreaped 0xffffffff,
+    ← waitUnreaped (← IO.Process.getPID)]
+  t.check "waitUnreaped refuses pid 0 and above 2^31-1 with EINVAL, and says ECHILD of no child"
+    (errs == [.error 22, .error 22, .error 22, .error 10]) s!"{repr errs}"
+  let self := (← IO.appPath).toString
+  let lib := ((← IO.appPath).parent.getD ".") / "lean-posix-exec-signal.dylib"
+  let out ← IO.Process.output
+    { cmd := self, args := #["once-hooks"],
+      env := #[("DYLD_INSERT_LIBRARIES", some lib.toString), ("LEAN_POSIX_TEST_EINTR", some "1"),
+        ("LEAN_POSIX_TEST_AT_EXIT_WAIT", some "1")] }
+  let waitedFor (code : Nat) :=
+    s!"waited {repr (Except.ok () : Except UInt32 Unit)} true {repr (Except.ok () : Except UInt32 Unit)} \
+      {repr (ExitOutcome.exited code.toUInt8)} {repr (Except.error 10 : Except UInt32 Unit)}\n"
+  let stdout := s!"write {repr (Except.ok 3 : Except UInt32 USize)}\nread abc\n" ++ waitedFor 0 ++ "stopped 0\n" ++
+    waitedFor 3 ++ s!"ignored {repr (Except.error 10 : Except UInt32 Unit)} true\n"
+  let interrupted (call : String) := s!"probe: {call} interrupted\nprobe: {call} interrupted\n"
+  let stderr := interrupted "write" ++ interrupted "read" ++ interrupted "waitid" ++ interrupted "exit wait" ++
+    "probe: exit wait, running\nprobe: exit wait, stopped\nprobe: exit wait, running\n"
+  t.check "readOnce, writeOnce and waitUnreaped go on past EINTR; waitUnreaped waits for a running child, past a stop it leaves untaken, and says ECHILD once an unreapable child ends"
+    (out.exitCode == 0 && out.stdout == stdout && out.stderr == stderr)
+    s!"{out.exitCode} {out.stdout.quote} {out.stderr.quote}"
+  let out ← IO.Process.output
+    { cmd := self, args := #["once-gone"],
+      env := #[("DYLD_INSERT_LIBRARIES", some lib.toString), ("LEAN_POSIX_TEST_AT_EXIT_WATCH", some "1")] }
+  let stdout := s!"{repr (Except.ok () : Except UInt32 Unit)} true {repr (ExitOutcome.exited 0)}\n\
+    {repr (Except.error 10 : Except UInt32 Unit)} true\n"
+  let stderr := "probe: exit watch, ESRCH\nprobe: exit watch, ESRCH\n"
+  t.check "waitUnreaped of a child that ends before its exit can be watched, and ECHILD of one the kernel reaps then"
+    (out.exitCode == 0 && out.stdout == stdout && out.stderr == stderr)
+    s!"{out.exitCode} {out.stdout.quote} {out.stderr.quote}"
+  let out ← IO.Process.output { cmd := self, args := #["once-ignore-exec"] }
+  let stdout := s!"ign {repr (Except.ok () : Except UInt32 Unit)} {repr (ExitOutcome.exited 3)}\n"
+  t.check "with SIGCHLD's ignore only inherited across exec, waitUnreaped leaves the child to be waited for"
+    (out.exitCode == 0 && out.stdout == stdout) s!"{out.exitCode} {out.stdout.quote} {out.stderr.quote}"
+  let out ← IO.Process.output { cmd := "/bin/sh", args := #["-c", "ulimit -S -n 64 && exec \"$0\" once-emfile", self] }
+  let stdout := s!"{repr (Except.error 24 : Except UInt32 UInt32)} {repr (Except.error 24 : Except UInt32 Unit)} \
+    {repr (ExitOutcome.exited 0)}\n"
+  t.check "with no descriptor left, openNonblocking and waitUnreaped of a running child give EMFILE"
+    (out.exitCode == 0 && out.stdout == stdout) s!"{out.exitCode} {out.stdout.quote} {out.stderr.quote}"
+  let out ← IO.Process.output
+    { cmd := self, args := #["unreaped-refused"],
+      env := #[("DYLD_INSERT_LIBRARIES", some lib.toString), ("LEAN_POSIX_TEST_REFUSE_WATCH", some "proc")] }
+  let stdout := s!"{repr (Except.error 12 : Except UInt32 Unit)} true {repr (ExitOutcome.exited 0)}\n"
+  t.check "a watch waitUnreaped cannot make is its errno, no descriptor left open, the child still there"
+    (out.exitCode == 0 && out.stdout == stdout) s!"{out.exitCode} {out.stdout.quote} {out.stderr.quote}"
+
 /-- `kill` with any signal, and `catchSignals` in a child of its own (`tests
 signals`), so this process keeps its own dispositions. -/
 def signals (t : T) : IO Unit := do
@@ -2952,6 +3237,15 @@ def main (args : List String) : IO UInt32 := do
     discard <| writeAll w (bytes "abc")
     IO.println (text (← drainNow 200))
     return 0
+  | ["once-hooks"] => onceHooks; return 0
+  | ["unreaped-refused"] => unreapedRefused; return 0
+  | ["once-gone"] => onceGone; return 0
+  | ["once-emfile"] => onceEmfile
+  | ["once-ignore-exec"] =>
+    if ← ignoreSignal 20 then return 1
+    exec #[(← IO.appPath).toString, "once-inherited"] "exec"
+    return 1
+  | ["once-inherited"] => onceInherited; return 0
   | ["exec-empty"] =>
     exec #[] "x"
     IO.println "returned"
@@ -3461,6 +3755,9 @@ def main (args : List String) : IO UInt32 := do
        ("spawns", spawns t dir),
        ("spawnCwd", spawnCwd t dir),
        ("drains", drains t),
+       ("onces", onces t),
+       ("terminalPaths", terminalPaths t dir),
+       ("unreaped", unreaped t),
        ("term", term t),
        ("termStops", termStops t)]
     for (name, run) in sections do

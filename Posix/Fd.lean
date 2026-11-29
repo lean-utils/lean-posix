@@ -120,6 +120,64 @@ makes each write land at the end, but a short write's rest is another write. -/
 def appendLine (path : System.FilePath) (bytes : ByteArray) : IO (Except UInt32 Bool) :=
   appendLineRaw path.toString bytes
 
+/-- Sets `fd` non-blocking, or with `on := false` blocking: sets or clears
+O_NONBLOCK in one `ioctl` (FIONBIO), which changes no other flag. The flag is
+the open file description's, not the descriptor's: every copy of `fd` shares it,
+those a child inherited too (a terminal's stdin, stdout and stderr are often one
+open file description, so after setting it on one a write to the others may give
+EAGAIN, or take only a part, instead of waiting). XNU does not order this against another's `fcntl`
+F_SETFL of the same open file, which may then leave either value. Or the errno:
+EBADF (9) when `fd` is not open; ENOTTY (25) when what it names does not take
+the `ioctl`, a kqueue for one. That error does not mean that nothing changed: XNU
+sets or clears the flag before it asks the object (a kqueue's is changed, seen on
+macOS 27.2). -/
+@[extern "lean_posix_set_nonblocking"]
+opaque setNonblocking (fd : UInt32) (on : Bool) : IO (Except UInt32 Unit)
+
+/-- One `read` of at most `n` bytes from `fd`, retried only past EINTR: the bytes
+it gave, which may be fewer than `n`. None is a `read` that returned 0: the end of
+a file, a pipe whose writers have all closed, a pty's master whose slave is
+closed, a terminal's end-of-file character, or an `n` of 0 (the `read` is still
+made); a later one may give more. Waits as `read(2)` does for a blocking
+descriptor. Or the errno: EAGAIN (35) when `fd` is non-blocking and nothing is
+there, EBADF (9) when it is not open for reading, or another of `read(2)`'s. All
+`n` bytes are allocated before the read, as `read` says, and the array given back
+keeps that room; an `n` above 2^31-1, which macOS refuses, is EINVAL (22), with
+nothing allocated and no read made, whatever `fd` is. -/
+@[extern "lean_posix_read_once"]
+opaque readOnce (fd : UInt32) (n : USize) : IO (Except UInt32 ByteArray)
+
+@[extern "lean_posix_write_once"]
+private opaque writeOnceRaw (fd : UInt32) (bytes : @& ByteArray) (offset : USize) :
+    IO (Except UInt32 UInt32)
+
+/-- One `write` to `fd` of `bytes` from `offset` to their end, at most 2^31-1 of
+them (macOS refuses more at once), retried only past EINTR: how many it took,
+which may be fewer, the rest then being the caller's to write from `offset` plus
+that. With `offset` at the end it writes no byte, but the `write` is still made
+and its failure given. Waits as `write(2)` does for a blocking descriptor. Or the
+errno: EAGAIN (35) when `fd` is non-blocking and takes nothing now; EPIPE (32)
+when a pipe's readers have all closed, as long as SIGPIPE is ignored, as Lean
+leaves it (else the signal comes first, and by default ends the process); EBADF
+(9) when `fd` is not open for writing; EINVAL (22), no write made, for an
+`offset` past the end; or another of `write(2)`'s. `writeAll` writes every
+byte. -/
+def writeOnce (fd : UInt32) (bytes : @& ByteArray) (offset : USize := 0) :
+    IO (Except UInt32 USize) := do
+  return (← writeOnceRaw fd bytes offset).map (·.toUSize)
+
+/-- Opens `path` for reading and writing, non-blocking, without making a terminal
+the process's controlling one, and close-on-exec from the open
+(O_RDWR|O_NOCTTY|O_NONBLOCK|O_CLOEXEC), so no program a child executes has the
+descriptor unless it is given to it: made for a terminal's device. It creates
+nothing. The descriptor is the lowest free number (0, 1 or 2 when one of those is
+closed) and the caller's to close. Or the errno, nothing left open: EINVAL (22)
+for a `path` with a NUL byte; `noSuchFile` when nothing is there; EISDIR (21) for
+a directory; EMFILE (24) when this process has no descriptor left; or another of
+`open(2)`'s, EINTR (4) included, which is not retried. -/
+@[extern "lean_posix_open_nonblocking"]
+opaque openNonblocking (path : @& String) : IO (Except UInt32 UInt32)
+
 /-- What the pipe at `fd` holds now: it asks FIONREAD how many bytes
 are there and reads at most that many, in one `read`, retried past EINTR, so it
 never waits for a writer while nothing else reads the pipe. Another reader that

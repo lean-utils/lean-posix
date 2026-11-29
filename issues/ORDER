@@ -1,6 +1,5 @@
 ## Next, in order
 
-4xdv4g lean-posix: bind non-blocking descriptors, one read and write with errno, open, ttyname and an unreaped wait
 mnbhzw lean-posix: trySpawn leaves the child the parent's ignored signals and mask, unlike Lean's spawn
 ybs2ri lean-posix: killSession leaves running a member whose audit token macOS refuses, such as a setuid program a kill by pid ended
 3mtykk lean-posix: an ExitWatch built by hand, or one whose kq the caller used, can still act on a reused descriptor number
@@ -32,6 +31,10 @@ alityj lean-posix: record the owner's accepted limits in DECISIONS.md and state 
 ## Proposed
 
 c6yafn lean-posix: publish main with its breaking changes, after the consumers' adaptations are verified
+ic7rsg lean-posix: setNonblocking is not ordered against another F_SETFL of the same open file
+loj44w lean-posix: trySpawn's doc comment says an inherited SIGCHLD ignore loses children
+htpm6s lean-posix: waitUnreaped does not handle a change of SIGCHLD's action during its wait
+rs73lr lean-posix: a failed helper spawn may block while the kernel reaps the process's children
 
 ## Needs a decision
 

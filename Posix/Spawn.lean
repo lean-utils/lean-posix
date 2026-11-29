@@ -374,6 +374,33 @@ wait blocked. -/
 def waitOutcome (pid : UInt32) : IO ExitOutcome :=
   ExitOutcome.ofStatus <$> waitStatus pid
 
+/-- Waits for the child `pid` to end, by an exit or a signal, and leaves it
+unreaped (`waitid`'s WEXITED|WNOWAIT), past any EINTR; at once when it has ended
+already. This call reaps nothing and takes no report of a stop: how the child
+ended is still `waitOutcome`'s or `waitpid`'s to give, which reaps it, and until
+then its pid is no other process's, as long as nothing else reaps it. A stopped
+child is waited for further: macOS's `waitid` gives a stop not yet taken even
+when asked for exits only, so while the child runs this waits on a kqueue of its
+own for the exit (`EVFILT_PROC`), which no child inherits and which is closed
+before the return. It blocks the calling thread.
+
+Or the errno: EINVAL (22), waiting for nothing, when `pid` is 0 or above 2^31-1,
+as `waitpid` refuses them; ECHILD (10) when `pid` is no child of this process to
+wait for, one already reaped included, or something else reaped it during the
+wait; ECHILD too, once the child has ended, when the kernel reaps this process's
+children itself, because the process set SIGCHLD to be ignored, or SA_NOCLDWAIT
+(`trySpawn`). (No
+blocking `waitid` is made then, which on macOS may not return while another child
+lives. A SIGCHLD ignore only inherited across exec does not make the kernel reap:
+the child stays, as with the default action. A change of SIGCHLD's action during
+the wait is not handled: the call may then never return, or leave the child
+unreaped.) For a child still running also EMFILE (24) when this process has no
+descriptor left for the kqueue, or another of `kqueue`'s or `kevent`'s. Not for a
+child of Lean's `IO.Process.spawn` that its `Child.wait` may reap meanwhile, nor
+for one this process traces. -/
+@[extern "lean_posix_wait_unreaped"]
+opaque waitUnreaped (pid : UInt32) : IO (Except UInt32 Unit)
+
 /-- Writes all of `bytes` to `fd`, past any EINTR and short write: 0, or the errno of
 the write that failed (EPIPE when the reader is gone, as Lean ignores SIGPIPE). -/
 @[extern "lean_posix_write_all"]

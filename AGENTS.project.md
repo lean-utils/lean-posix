@@ -71,14 +71,17 @@ Modules, each under `Posix/`, all in `namespace Posix`:
   path, opened and closed per call), `readFileAt` (device, inode, size and
   bytes from one descriptor; `FileAt`, `noSuchFile`), `appendLine` (a line
   appended after a check of the last byte, on one descriptor), `drainNow` (a pipe's
-  bytes in one `read` of at most what it holds), `handleFd` (the descriptor under an
+  bytes in one `read` of at most what it holds), `setNonblocking` (O_NONBLOCK, by
+  FIONBIO), `readOnce` and `writeOnce` (one `read` or `write`, EINTR retried, or
+  the errno), `openNonblocking` (a terminal's device by path: read and write, no
+  controlling terminal, non-blocking, close-on-exec), `handleFd` (the descriptor under an
   `IO.FS.Handle`), `isatty`, `strerror`, `setTimes` (`utimes`). Its C is
   `c/fd.c`, with `struct stat`, `struct timeval` and the constants from the
   SDK's headers.
 - `Pty.lean`: `openPty` (raw, or the errno), `loginTty` (or the errno),
   `winSize` (stdout's),
   `winSizeOf` (any descriptor's, or the errno), `setWinSize` (EINVAL for a
-  dimension above 65535). Its C is
+  dimension above 65535), `ttyName` (`ttyname_r`, or the errno). Its C is
   `c/pty.c`, with `struct termios`, `struct winsize` and the constants from
   the SDK's headers.
 - `Process.lean`: `exec` (`execvp` in place), `execResume` (`execv` of
@@ -111,6 +114,9 @@ Modules, each under `Posix/`, all in `namespace Posix`:
   `cttyHelperName`), `pipe`, `waitpid`, `waitOutcome` (both refuse a pid that is
   no positive `pid_t`; `ExitOutcome`: an exit
   code or a signal, decoded by `ExitOutcome.ofStatus` with theorems),
+  `waitUnreaped` (a child's end waited for and left unreaped, or the errno;
+  `waitid` with WNOWAIT, the wait for a running child on a kqueue,
+  `docs/decisions/0013-wait-unreaped-kqueue.md`),
   `writeAll`. The raw encoding (`spawnRaw`) is private. One
   process-wide lock (`spawnLock`) serializes `pipe` and spawn. Its C is
   `c/spawn.c`, with the constants and wait-status macros from the SDK's
@@ -240,7 +246,10 @@ Other users, if any, are not known here.
   the handler's write, one to shorten, interrupt and fail the writes of `enter`
   and `reenter`, one to leave the screen during such a write, and some to refuse a change to raw or canonical mode, as
   `tests drain-steal` has it to take a
-  byte before a drain's `read`, `tests kill-faults` to fail the calls `killSession` makes on a member,
+  byte before a drain's `read`, `tests once-hooks` to interrupt `readOnce`'s,
+  `writeOnce`'s and `waitUnreaped`'s calls and to end a child only once its end is
+  waited for, `tests once-gone` to end one before its exit is watched,
+  `tests kill-faults` to fail the calls `killSession` makes on a member,
   `tests exec-no-memory` to fail `exec`'s allocation, `tests dup-spawn` to
   start a child as soon as `dupPrivate`'s copy exists, a helper spawn to end the
   helper at its `execve`, `tests spawn-record` to refuse the watch of the exec or the helper's watch of

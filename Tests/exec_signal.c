@@ -94,7 +94,23 @@
  * it makes for that, before it writes, and at its first `fsync`, after the line
  * is written and before it closes the descriptor. Each time it says "held PID"
  * or "written PID" on stdout, its own pid, and goes on once it has read a byte
- * from stdin. A hook that cannot do its part ends its process with status 9.
+ * from stdin. With LEAN_POSIX_TEST_EINTR set (`tests once-hooks`), the first two
+ * `read`s of descriptor 200, the first two `write`s of descriptor 201, the first
+ * two `waitid`s and the first two waits for an exit (as below) fail with EINTR,
+ * doing nothing, each saying so on stderr; a `waitid` without WNOHANG made while
+ * the kernel reaps this process's children (SA_NOCLDWAIT, which a caller must not
+ * make: it may never return) says so on stderr too and ends the process, with
+ * status 9, in place of making it. With LEAN_POSIX_TEST_AT_EXIT_WAIT set
+ * (`tests once-hooks` again), a `kevent` that waits for one event, with no timeout,
+ * on a kqueue last given a watch of a process's exit (`waitUnreaped`'s), first
+ * says on stderr whether that process has a stop nothing has taken, then sends one
+ * so stopped SIGCONT, or else closes descriptor 202, so that it ends only once its
+ * end is waited for. With LEAN_POSIX_TEST_AT_EXIT_WATCH set (`tests once-gone`),
+ * a watch of a process's exit first closes descriptor 202 and waits for that
+ * process's end (leaving it unreaped, or, where the kernel reaps it, on a kqueue
+ * of its own), then makes the watch and says on stderr whether it failed with
+ * ESRCH. A hook that cannot do its part ends its
+ * process with status 9.
  */
 #include <errno.h>
 #include <fcntl.h>
@@ -164,7 +180,33 @@ static int held_tcsetattr(int fd, int when, const struct termios *t) {
     return r;
 }
 
+/* Whether this call is one LEAN_POSIX_TEST_EINTR fails: one of the first two
+   counted in `*done`, which one thread makes. */
+static int interrupted(int *done, const char *call) {
+    if (*done >= 2 || !getenv("LEAN_POSIX_TEST_EINTR")) return 0;
+    ++*done;
+    char line[64];
+    int n = snprintf(line, sizeof line, "probe: %s interrupted\n", call);
+    (void)write(STDERR_FILENO, line, (size_t)n); /* this library's own calls are not interposed */
+    errno = EINTR;
+    return 1;
+}
+
+static int interrupted_waitid(idtype_t type, id_t id, siginfo_t *info, int options) {
+    static int done = 0;
+    if (interrupted(&done, "waitid")) return -1;
+    struct sigaction a;
+    if (!(options & WNOHANG) && sigaction(SIGCHLD, NULL, &a) == 0 && (a.sa_flags & SA_NOCLDWAIT)) {
+        const char *line = "probe: blocking waitid, children reaped by the kernel\n";
+        (void)write(STDERR_FILENO, line, strlen(line));
+        _exit(9);
+    }
+    return waitid(type, id, info, options);
+}
+
 static ssize_t robbed_read(int fd, void *buf, size_t n) {
+    static int interrupts = 0;
+    if (fd == 200 && interrupted(&interrupts, "read")) return -1;
     static int stolen = 0, done = 0; /* one thread reads this descriptor */
     const char *s = getenv("LEAN_POSIX_TEST_STEAL_READ");
     if (!s || fd != atoi(s)) return read(fd, buf, n);
@@ -330,6 +372,57 @@ static int watched_kevent(int kq, const struct kevent *changes, int nchanges, st
         if (step != LOOKED_UP) _exit(10);
         step = WATCHED;
     }
+    /* The kqueue last given a watch of a process's exit, and that process. */
+    static int exit_kq = -1;
+    static pid_t exit_pid = 0;
+    if (getenv("LEAN_POSIX_TEST_AT_EXIT_WAIT")) {
+        if (nchanges == 1 && changes->filter == EVFILT_PROC && (changes->flags & EV_ADD) &&
+            (changes->fflags & NOTE_EXIT)) {
+            exit_kq = kq;
+            exit_pid = (pid_t)changes->ident;
+        } else if (kq == exit_kq && nchanges == 0 && nevents == 1 && !timeout) {
+            static int done = 0;
+            if (interrupted(&done, "exit wait")) return -1;
+            siginfo_t info;
+            memset(&info, 0, sizeof info);
+            if (waitid(P_PID, (id_t)exit_pid, &info, WSTOPPED | WNOWAIT | WNOHANG) != 0) _exit(9);
+            int is_stopped = info.si_pid == exit_pid && info.si_code == CLD_STOPPED;
+            const char *line = is_stopped ? "probe: exit wait, stopped\n" : "probe: exit wait, running\n";
+            (void)write(STDERR_FILENO, line, strlen(line));
+            exit_kq = -1;
+            /* A running child may be gone, reaped by the kernel, once the
+               descriptor is closed: only a stopped one is signalled. */
+            if (!is_stopped) close(202);
+            else if (kill(exit_pid, SIGCONT) != 0) _exit(9);
+        }
+    }
+    if (getenv("LEAN_POSIX_TEST_AT_EXIT_WATCH") && nchanges == 1 && changes->filter == EVFILT_PROC &&
+        (changes->flags & EV_ADD) && (changes->fflags & NOTE_EXIT)) {
+        struct sigaction a;
+        if (sigaction(SIGCHLD, NULL, &a) != 0) _exit(9);
+        if (a.sa_flags & SA_NOCLDWAIT) {
+            /* No `waitid` for a child the kernel reaps: its exit's event. */
+            int own = kqueue();
+            struct kevent watch, event;
+            EV_SET(&watch, changes->ident, EVFILT_PROC, EV_ADD, NOTE_EXIT, 0, NULL);
+            if (own < 0 || kevent(own, &watch, 1, NULL, 0, NULL) != 0) _exit(9);
+            close(202);
+            if (kevent(own, NULL, 0, &event, 1, NULL) != 1) _exit(9);
+            close(own);
+        } else {
+            close(202);
+            siginfo_t info;
+            memset(&info, 0, sizeof info);
+            if (waitid(P_PID, (id_t)changes->ident, &info, WEXITED | WNOWAIT) != 0 || info.si_code != CLD_EXITED)
+                _exit(9);
+        }
+        int r = kevent(kq, changes, nchanges, events, nevents, timeout);
+        int e = errno;
+        const char *line = r != 0 && e == ESRCH ? "probe: exit watch, ESRCH\n" : "probe: exit watch, made\n";
+        (void)write(STDERR_FILENO, line, strlen(line));
+        errno = e;
+        return r;
+    }
     const char *w = getenv("LEAN_POSIX_TEST_REFUSE_WATCH");
     /* The caller's watch of the helper's exec, kept for its wait. */
     static int exec_kq = -1;
@@ -472,6 +565,8 @@ static int swallowed_raise(int sig) {
 }
 
 static ssize_t signalled_write(int fd, const void *buf, size_t n) {
+    static int interrupts = 0;
+    if (fd == 201 && interrupted(&interrupts, "write")) return -1;
     static atomic_flag raised = ATOMIC_FLAG_INIT;
     if (short_writes && fd == STDOUT_FILENO && n > 0 && atomic_load(&raw_mode)) {
         static atomic_uint calls = 0;
@@ -569,6 +664,11 @@ __attribute__((used, section("__DATA,__interpose"))) static const struct {
     ssize_t (*replacement)(int, void *, size_t);
     ssize_t (*replacee)(int, void *, size_t);
 } interposed_read = {robbed_read, read};
+
+__attribute__((used, section("__DATA,__interpose"))) static const struct {
+    int (*replacement)(idtype_t, id_t, siginfo_t *, int);
+    int (*original)(idtype_t, id_t, siginfo_t *, int);
+} interposed_waitid = {interrupted_waitid, waitid};
 
 __attribute__((used, section("__DATA,__interpose"))) static const struct {
     int (*replacement)(int, int, const struct termios *);

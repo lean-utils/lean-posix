@@ -45,6 +45,14 @@ def openPty : IO (Except UInt32 (UInt32 × UInt32)) := do
   let (m, s) ← openPtyRaw
   return if m &&& 0x80000000 == 0 then .ok (m, s) else .error (m &&& 0x7fffffff)
 
+/-- The path of the terminal at `fd` (`ttyname_r`), as it was looked up at the
+call: once the terminal is gone the system may give the name to another. Or the
+errno: ENOTTY (25) when `fd` is no terminal (a pipe, `/dev/null`), EBADF (9) when
+it is not open, ERANGE (34) for a pty's master, which `ttyname_r` does not name
+(macOS 27.2; `openPty`'s slave has a name), or another of `ttyname_r`'s. -/
+@[extern "lean_posix_tty_name"]
+opaque ttyName (fd : UInt32) : IO (Except UInt32 String)
+
 /-- `loginTty`'s result, encoded: 0, or 0x80000000 or-ed with the errno. -/
 @[extern "lean_posix_login_tty"]
 private opaque loginTtyRaw (fd : UInt32) : IO UInt32

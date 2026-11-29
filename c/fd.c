@@ -27,7 +27,10 @@ _Static_assert(EBADF == 9, "EBADF is 9");
 _Static_assert(EISDIR == 21, "EISDIR is 21");
 _Static_assert(EINVAL == 22, "EINVAL is 22");
 _Static_assert(EMFILE == 24, "EMFILE is 24");
+_Static_assert(ENOTTY == 25, "ENOTTY is 25");
 _Static_assert(ESPIPE == 29, "ESPIPE is 29");
+_Static_assert(EPIPE == 32, "EPIPE is 32");
+_Static_assert(EAGAIN == 35, "EAGAIN is 35");
 _Static_assert(EFTYPE == 79, "EFTYPE is 79");
 
 /* `read_from` below takes `INT64_MAX` for the largest `off_t`. */
@@ -165,6 +168,49 @@ LEAN_EXPORT lean_obj_res lean_posix_read_file_at_raw(b_lean_obj_arg path, uint64
     }
     if (res == NULL) res = except_error(e);
     return lean_io_result_mk_ok(res);
+}
+
+LEAN_EXPORT lean_obj_res lean_posix_set_nonblocking(uint32_t fd, uint8_t on) {
+    /* One call that changes this flag only: F_GETFL then F_SETFL would write back
+       flags another changed in between. */
+    int v = on;
+    return lean_io_result_mk_ok(ioctl((int)fd, FIONBIO, &v) == 0 ? except_ok(lean_box(0))
+                                                                  : except_error((uint32_t)errno));
+}
+
+LEAN_EXPORT lean_obj_res lean_posix_read_once(uint32_t fd, size_t n) {
+    /* Refused here as the kernel refuses it, before a buffer that size. */
+    if (n > INT_MAX) return lean_io_result_mk_ok(except_error(EINVAL));
+    lean_object *b = lean_alloc_sarray(1, 0, n);
+    ssize_t r;
+    do r = read((int)fd, lean_sarray_cptr(b), n);
+    while (r < 0 && errno == EINTR);
+    if (r < 0) {
+        uint32_t e = (uint32_t)errno;
+        lean_dec(b);
+        return lean_io_result_mk_ok(except_error(e));
+    }
+    lean_sarray_set_size(b, (size_t)r);
+    return lean_io_result_mk_ok(except_ok(b));
+}
+
+/* `writeOnceRaw`: `Except UInt32 UInt32`, the count at most INT_MAX. */
+LEAN_EXPORT lean_obj_res lean_posix_write_once(uint32_t fd, b_lean_obj_arg bytes, size_t offset) {
+    size_t size = lean_sarray_size(bytes);
+    if (offset > size) return lean_io_result_mk_ok(except_error(EINVAL));
+    size_t n = size - offset > INT_MAX ? INT_MAX : size - offset;
+    ssize_t r;
+    do r = write((int)fd, lean_sarray_cptr(bytes) + offset, n);
+    while (r < 0 && errno == EINTR);
+    return lean_io_result_mk_ok(r < 0 ? except_error((uint32_t)errno)
+                                      : except_ok(lean_box_uint32((uint32_t)r)));
+}
+
+LEAN_EXPORT lean_obj_res lean_posix_open_nonblocking(b_lean_obj_arg path) {
+    if (has_nul(path)) return lean_io_result_mk_ok(except_error(EINVAL));
+    int fd = open(lean_string_cstr(path), O_RDWR | O_NOCTTY | O_NONBLOCK | O_CLOEXEC);
+    return lean_io_result_mk_ok(fd < 0 ? except_error((uint32_t)errno)
+                                       : except_ok(lean_box_uint32((uint32_t)fd)));
 }
 
 LEAN_EXPORT lean_obj_res lean_posix_drain_now(uint32_t fd) {
