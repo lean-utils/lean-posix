@@ -275,6 +275,17 @@ private opaque termCtlRaw (op : UInt32) : IO UInt32
 where `TermOp` says it fails, and for `reenter` and `leave` the errno of a failed
 change of mode; the other ops always give 0.
 
+Calls from several threads run one at a time, in no order promised, under a mutex
+of `c/term.c`. So a call waits, holding its thread, while others hold the mutex,
+for as long as they take: while one is blocked in a write the terminal does not
+accept, or, in the background under TOSTOP with SIGTTOU caught, makes a write
+again and again (`TermOp.enter`), a `leave` on another thread neither restores the
+terminal nor ends those writes. Neither the signal handlers, `Posix.execResume`
+nor the constructor takes that mutex, so it keeps no ending signal's handler from
+running, and orders none of the three against a call. What a signal handled on
+another thread during `enter` or `reenter` may leave behind is under
+`TermOp.reenter`.
+
 Leaving resets the pointer shape a program may have set with OSC 22 by writing
 `ESC ] 22 ; ESC \`, before leaving the alternate screen, whose shape stack is the
 one a full-screen program sets. kitty's pointer-shapes protocol

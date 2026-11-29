@@ -92,6 +92,37 @@ target «lean-posix-ctty» pkg : System.FilePath := do
     buildFileUnlessUpToDate' exe (compileExe exe #[o.toString, "-isysroot", sdk] lean.cc)
     return exe
 
+/-- `lean-posix-term-threads`, each op of `c/term.c` from two threads under
+ThreadSanitizer (`Tests/term_threads.c`), for `tests` only: both files compiled
+and linked with Apple's clang (`xcrun --find clang`, Xcode's or the Command
+Line Tools') against the SDK, as the Lean toolchain's has no ThreadSanitizer runtime, against
+Lean's headers and shared runtime, every warning an error. -/
+target «lean-posix-term-threads» pkg : System.FilePath := do
+  let lean ← getLeanInstall
+  let (sdk, sdkTrace) ← macSdk
+  let xcrun (args : Array String) : JobM String := do
+    return (← captureProc { cmd := "xcrun", args }).trimAscii.toString
+  let clang : System.FilePath := ← xcrun #["--find", "clang"]
+  let clangVersion ← xcrun #["clang", "--version"]
+  let flags := #["-fsanitize=thread", "-isysroot", sdk]
+  let trace : JobM BuildTrace := do
+    addPureTrace clangVersion "SDK clang"
+    addTrace (← computeTrace (TextFilePath.mk (pkg.dir / "c" / "cstr.h")))
+    sdkTrace
+  let objs ← #["Tests/term_threads.c", "c/term.c"].mapM fun src => do
+    let name := (System.FilePath.mk src).fileStem.getD src
+    buildO (pkg.buildDir / "test" / "tsan" / (name ++ ".o")) (← inputTextFile (pkg.dir / src))
+      #["-I", lean.includeDir.toString]
+      (flags ++ #["-g", "-O1", "-Wall", "-Wextra", "-Werror"]) clang trace
+  let exe := pkg.binDir / "lean-posix-term-threads"
+  (Job.collectArray objs).mapM fun os => do
+    addTrace (← trace)
+    addPlatformTrace
+    let runtime := lean.leanLibDir.toString
+    buildFileUnlessUpToDate' exe (compileExe exe (os.map (·.toString) ++ flags ++
+      #["-L", runtime, "-lleanshared", s!"-Wl,-rpath,{runtime}"]) clang)
+    return exe
+
 /-- `macSdk`'s trace, with `c/uniqid.h`: for the tests' objects that include it. -/
 def withUniqid (pkg : NPackage n) (sdkTrace : JobM BuildTrace) : JobM BuildTrace := do
   addTrace (← computeTrace (TextFilePath.mk (pkg.dir / "c" / "uniqid.h")))
@@ -164,7 +195,8 @@ lean_exe tests where
   srcDir := "Tests"
   root := `Main
   moreLinkObjs := #[«lean-posix-test-support»]
-  needs := #[Posix, leanposixc, «lean-posix-ctty», «lean-posix-term-job», «lean-posix-exec-signal»]
+  needs := #[Posix, leanposixc, «lean-posix-ctty», «lean-posix-term-job», «lean-posix-exec-signal»,
+    «lean-posix-term-threads»]
 
 /-- `lake exe spawnstress ROUNDS SPAWNS THREADS`: a diagnostic stress run of
 `trySpawn` while other threads call into libSystem, not a test

@@ -3880,6 +3880,17 @@ def handJob (mode : String) : IO UInt32 := do
     discard <| termCtl .dropHanded
     discard <| termCtl .leave
     return 0
+  | "two-threads" =>
+    -- `enter` on a thread of its own is held after its change of mode
+    -- (`Tests/exec_signal.c`, which says so on descriptor 201 once 200 is open)
+    -- until this thread's `leave` waits for the mutex, or gets in beside it.
+    let (r, w) ← Posix.pipe
+    unless (← dup2 w 201) == .ok () && (← dup2 w 200) == .ok () do return 2
+    let first ← IO.asTask (prio := .dedicated) (termCtl (.enter .buttons))
+    unless (← linesOf r 1) == "held\n" do return 3
+    let left ← termCtl .leave
+    report s!"entered {← IO.ofExcept first.get}, left {left}"
+    return 0
   | "short-writes" =>
     -- Entered, entered again with other mouse reports, and taken again twice
     -- (`Tests/exec_signal.c` shortens and interrupts each write, and fails the
@@ -4166,6 +4177,16 @@ def resumed : IO UInt32 := do
     report s!"survived: {next}"
     return 1
 
+/-- Each op of `c/term.c` from two unordered threads under ThreadSanitizer
+(`Tests/term_threads.c`): every call succeeds and nothing is reported. -/
+def termThreads (t : T) : IO Unit := do
+  let some dir := (← IO.appPath).parent | t.check "the tests have a directory" false
+  -- Its own options, so that none of the caller's lets a report pass.
+  let out ← IO.Process.output
+    { cmd := (dir / "lean-posix-term-threads").toString, env := #[("TSAN_OPTIONS", some "exitcode=66:abort_on_error=0")] }
+  t.check "each termCtl op, run from two unordered threads, succeeds, and ThreadSanitizer reports nothing"
+    (out.exitCode == 0) s!"{out.exitCode} {out.stdout.quote} {out.stderr.quote}"
+
 /-- `Tests/term_job.c`'s scenarios, each in a session of its own. -/
 def termStops (t : T) : IO Unit := do
   let self ← IO.appPath
@@ -4173,6 +4194,7 @@ def termStops (t : T) : IO Unit := do
   for (scenario, name) in [
       ("enter-twice", "entering the full screen twice, leave puts the terminal back as first found"),
       ("enter-refused", "an enter whose change of mode fails gives 1 and writes nothing, the screen not entered, or kept with the terminal as found"),
+      ("two-threads", "a termCtl on one thread waits while another thread's enter runs"),
       ("enter-background", "enter in the background stops by SIGTTOU, having written nothing, gives 1 once continued, and goes through when called again in the foreground"),
       ("short-writes", "enter, an enter again and reenter finish short and interrupted writes, all arriving once and in order, and a write that fails otherwise drops the rest of its sequence only"),
       ("reenter-modes", "reenter turns every mouse report enter can turn on off before the screen and the reports of its mode"),
@@ -5019,7 +5041,8 @@ def main (args : List String) : IO UInt32 := do
        ("unreaped", unreaped t),
        ("traced", traced t),
        ("term", term t),
-       ("termStops", termStops t)]
+       ("termStops", termStops t),
+       ("termThreads", termThreads t)]
     for (name, run) in sections do
       watchdogSection name
       run

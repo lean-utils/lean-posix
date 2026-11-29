@@ -1,6 +1,5 @@
 ## Next, in order
 
-xw3g5g lean-posix: termCtl called from two threads at once is unguarded, so the saved terminal can be rewritten under the handlers
 oobgwq lean-posix: the handled signal sent again before the handler restores the mode still ends the process with the terminal raw
 hvhja4 lean-posix: a `leave` whose restore fails has left the screen, which still counts as entered
 svv533 lean-posix: `enter` and `reenter` spin in the background under TOSTOP when the program catches SIGTTOU
@@ -43,5 +42,6 @@ qgqox3 lean-posix: EINTR retries that still no test interrupts
 gdd42n lean-posix: delete the theorem TermOp.code_no_signal, which guards nothing
 qawcgf lean-posix: duplications the audit listed that are left
 rvi6iy lean-posix: other kqueues also set close-on-exec again, clearing close-on-fork
+jylqfy lean-posix: a `leave` on another thread waits while a `termCtl` call is blocked in a write
 
 ## Needs a decision

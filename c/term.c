@@ -630,11 +630,23 @@ LEAN_EXPORT lean_obj_res lean_posix_exec_resume(b_lean_obj_arg path, uint8_t tak
  * being 1 to 31. */
 _Static_assert(NSIG == 32, "signal numbers are 1 to 31");
 
+/* One `lean_posix_term_ctl` at a time: its ops read and write `saved`, `on`,
+ * `handed`, `mouse_wire`, `posted` and `caught` and change SIGTTOU's action
+ * (`reenter`). Held over the dispatch, so over its writes and over the change of
+ * mode in which a background `reenter` is stopped; another thread's op waits as
+ * long. No signal path takes it (`handler`, `forward`, and `leave` and
+ * `end_if_sent` take nothing), so an ending signal still ends the process while
+ * it is held; neither do `execResume`, which has `exec_lock`, and the
+ * constructor, which runs while this is the only thread. Taken before
+ * `handover_lock`, never inside it. */
+static pthread_mutex_t ctl_lock = PTHREAD_MUTEX_INITIALIZER;
+
 /* `op` is `TermOp.code` (Posix/Term.lean), the only caller; a signal arrives
  * through `handler`, never here. A number no op encodes does nothing and gives
  * 1. */
 LEAN_EXPORT lean_obj_res lean_posix_term_ctl(uint32_t op) {
     uint32_t r = 0;
+    pthread_mutex_lock(&ctl_lock);
     if (op == 0) r = enter_screen(MOUSE_BUTTONS);
     else if (op == 1005) r = enter_screen(MOUSE_OFF);
     else if (op == 1006) r = enter_screen(MOUSE_MOTION);
@@ -650,6 +662,7 @@ LEAN_EXPORT lean_obj_res lean_posix_term_ctl(uint32_t op) {
     else if (op == 1003) r = hand_over();
     else if (op == 1004) drop_handover();
     else r = 1;
+    pthread_mutex_unlock(&ctl_lock);
     return lean_io_result_mk_ok(lean_box_uint32(r));
 }
 

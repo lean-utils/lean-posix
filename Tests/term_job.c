@@ -692,6 +692,21 @@ static void left_in_write(const char *tests) {
     expect_shell_modes();
 }
 
+/* A `leave` on one thread while another is inside `enter`, held after its change
+ * of mode (`Tests/exec_signal.c`): it waits for that call to enter the screen
+ * whole, then leaves it. */
+static void two_threads(const char *tests) {
+    insert_library(tests);
+    expect(setenv("LEAN_POSIX_TEST_SPAWN_LOCK", "tcsetattr", 1) == 0, "setenv");
+    start(tests, "two-threads", 0);
+    close(report[1]);
+    fg();
+    await_said("probe: contended\n");
+    await_said("entered 0, left 0\n");
+    exits_restored();
+    expect_one_entry();
+}
+
 /* `leave` in the background: the kernel stops the job in the restore of the
  * mode, which fails (EINTR) once it is continued; the next one, in the
  * foreground, puts back the terminal as found. */
@@ -853,6 +868,7 @@ int main(int argc, char **argv) {
     else if (!strcmp(argv[1], "background")) background(argv[2]);
     else if (!strcmp(argv[1], "enter-twice")) enter_twice(argv[2]);
     else if (!strcmp(argv[1], "enter-refused")) enter_refused(argv[2]);
+    else if (!strcmp(argv[1], "two-threads")) two_threads(argv[2]);
     else if (!strcmp(argv[1], "enter-background")) enter_background(argv[2]);
     else if (!strcmp(argv[1], "short-writes")) short_writes(argv[2]);
     else if (!strcmp(argv[1], "reenter-modes")) reenter_modes(argv[2]);

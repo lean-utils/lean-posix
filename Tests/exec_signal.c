@@ -221,6 +221,9 @@ static int signalled_execve(const char *path, char *const argv[], char *const en
 /* Whether the last mode set was not canonical. */
 static atomic_int raw_mode = 0;
 
+static void say(const char *line);
+static void lock_point(const char *name);
+
 static int held_tcsetattr(int fd, int when, const struct termios *t) {
     static atomic_flag taken = ATOMIC_FLAG_INIT;
     if (getenv("LEAN_POSIX_TEST_HOLD_RESTORE") && (t->c_lflag & ICANON) && !atomic_flag_test_and_set(&taken)) {
@@ -237,12 +240,12 @@ static int held_tcsetattr(int fd, int when, const struct termios *t) {
         return -1;
     }
     int r = tcsetattr(fd, when, t);
+    int e = errno;
     if (r == 0) atomic_store(&raw_mode, !(t->c_lflag & ICANON));
+    lock_point("tcsetattr");
+    errno = e;
     return r;
 }
-
-static void say(const char *line);
-static void lock_point(const char *name);
 
 /* Whether this call is one the variable `var` fails: one of the first two
    counted in `*done`, which one thread makes. */
@@ -597,8 +600,8 @@ static int tracked_unlock(pthread_mutex_t *m) {
     return pthread_mutex_unlock(m);
 }
 
-/* A `pipe`, `posix_spawn` or `kqueue` (`name`) of the process: the one held, or one that
-   got in while it is held. */
+/* A `pipe`, `posix_spawn`, `kqueue` or `tcsetattr` (`name`) of the process: the one held,
+   or one that got in while it is held. */
 static void lock_point(const char *name) {
     static atomic_flag taken = ATOMIC_FLAG_INIT;
     if (!lock_hold || in_helper() || fcntl(200, F_GETFD) < 0) return;

@@ -170,7 +170,9 @@ Modules, each under `Posix/`, all in `namespace Posix`:
   written to the environment) and a kqueue recording the
   signals given its handler as they are sent in statics, so the terminal state is
   process-global; a signal arrives only at its handlers, never through
-  `termCtl` (`docs/decisions/0003-reenter-after-stop.md`). A constructor in it
+  `termCtl` (`docs/decisions/0003-reenter-after-stop.md`). One mutex there lets one
+  `termCtl` run at a time; no signal path, `execResume` or the constructor
+  takes it. A constructor in it
   runs in every program that links it, before Lean's runtime starts: it takes a
   terminal handed to this process and unblocks the signals `execResume` blocks
   (`docs/decisions/0004-hand-over-signals.md`).
@@ -256,7 +258,9 @@ Other users, if any, are not known here.
   to send a signal inside its `execve`, one to send the handled signal again inside
   the handler's write, one to shorten, interrupt and fail the writes of `enter`
   and `reenter`, one to leave the screen during such a write, one to fail the `kqueue` of
-  `installHandlers`, and some to refuse a change to raw or canonical mode, as
+  `installHandlers`, one to hold an `enter` after its change of mode while
+  another thread calls `leave`, and some to refuse a change to raw or canonical
+  mode, as
   `tests drain-steal` has it to take a
   byte before a drain's `read`, `tests pread-eintr` to interrupt the `pread` of
   `readAt` and `readFileAt`, `tests size-hint` to change the size their `fstat`
@@ -292,7 +296,10 @@ Other users, if any, are not known here.
   the caller's output open, and ends a suite it sees stopped as failed; a stop of
   the whole process group gives no verdict until it is continued, and the
   supervisor ends no child of the suite
-  (`docs/decisions/0020-test-supervisor.md`). Some tests run system programs (for
+  (`docs/decisions/0020-test-supervisor.md`). `lean-posix-term-threads` (`Tests/term_threads.c`, the Lake target of that
+  name) runs each op of `c/term.c` from two threads under ThreadSanitizer; it is
+  built with Apple's clang (`xcrun --find clang`), as the toolchain's has no
+  ThreadSanitizer runtime. Some tests run system programs (for
   example `stat(1)`) to compare results. One (`hiddenParts`) runs `lean` on
   `Tests/MustFail/ExitWatchHidden.lean`, which must give an error on each line
   it marks and on no other.
