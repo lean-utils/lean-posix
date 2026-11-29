@@ -1,5 +1,7 @@
 lean-posix: decide the low or unproven audit findings: fix, state or dismiss
 
+Decided by user 2026-11-29 (round 20261129-021553-b066): fix A4 only: a failed filter update in `c/term.c` (other than ENOENT on delete) closes and invalidates `posted`, documented beside the failed creation, with an injected failure in the tests. A5, A11, A14, A15 and B21 are dropped. Not chosen: documenting or fixing the others.
+
 Full code audit of 2026-11-29 at commit 666245b (consult rounds 20261129-013607-b62b and its sibling area rounds; sol, hydrogen, fable, argon). Each finding below was checked against the code by a separate agent; check it again on the current head first. Probe programs named below were temporary and are not in the repository.
 
 ### A4. PLAUSIBLE, low. Failed kqueue updates are ignored
