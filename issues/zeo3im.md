@@ -1,5 +1,7 @@
 lean-posix: all_pids' buffer size can overflow an int on its last tries
 
+Decided by the coordinator and the models 2026-11-29 (round 20261129-141600-d7cf, on the owner's order to decide everything with the models): stop growing, with EAGAIN, before the buffer size no longer fits an int.
+
 Found by reading while testing the retry (ymb4dn, B14); not reproduced.
 `c/process.c`, `all_pids`: `cap` starts at `2 * n + 64` and doubles for up to 16
 tries, and the call passes `cap * (int)sizeof(pid_t)` as an `int`. By
