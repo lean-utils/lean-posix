@@ -15,6 +15,7 @@ nvd5tf lean-posix: strerror races on unknown numbers, and catchSignals accepts f
 iugcvy lean-posix: take sets `on` after copying `saved` with no ordering the handler on another thread can rely on
 zmues3 lean-posix: a hung child of `lake test` outlives the watchdog and can keep the run's output open
 7rddq3 lean-posix: no test that a signal leaves nextEvent's wait running
+wp3yc4 lean-posix: no test reaches the kqueue that reenter makes when installHandlers could not
 alityj lean-posix: record the owner's accepted limits in DECISIONS.md and state each one where its caller reads it
 
 ## Proposed
@@ -25,7 +26,6 @@ xw3g5g lean-posix: termCtl called from two threads at once is unguarded, so the 
 adegyi lean-posix: a signal a Lean program blocks in main still ends it through the first thread after installHandlers
 hvhja4 lean-posix: a `leave` whose restore fails has left the screen, which still counts as entered
 oobgwq lean-posix: the handled signal sent again before the handler restores the mode still ends the process with the terminal raw
-wp3yc4 lean-posix: no test reaches the kqueue that reenter makes when installHandlers could not
 rkrttl lean-posix: AuditToken's retry recipe can give up on, or never end for, a child that execs
 4bzo6s lean-posix: docs claim more than the code does (terminal restore on exit, a failed ctty spawn, the setsid stage, exec after defaultPipe)
 umtuc6 lean-posix: delete dead code and needless work the audit found
