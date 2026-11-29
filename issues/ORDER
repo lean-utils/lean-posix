@@ -1,6 +1,5 @@
 ## Next, in order
 
-iugcvy lean-posix: take sets `on` after copying `saved` with no ordering the handler on another thread can rely on
 zmues3 lean-posix: a hung child of `lake test` outlives the watchdog and can keep the run's output open
 7rddq3 lean-posix: no test that a signal leaves nextEvent's wait running
 wp3yc4 lean-posix: no test reaches the kqueue that reenter makes when installHandlers could not
@@ -41,5 +40,6 @@ e4mxto lean-posix: the PATH search reports other errnos than execvp in two cases
 2xnejv lean-posix: tests do not pin every part of the spawn lock's scope
 s52j6g lean-posix: a posix_spawn that does not return still blocks every pipe and spawn of the process
 2fgbws lean-posix: catchSignals accepts fault signals, whose handler returns into the fault
+subfao lean-posix: `saved` can be written again while an ending handler on another thread still reads it
 
 ## Needs a decision

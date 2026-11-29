@@ -29,9 +29,19 @@ _Static_assert(ENOTTY == 25, "ENOTTY is 25");
 _Static_assert(EWOULDBLOCK == 35, "EWOULDBLOCK is 35");
 
 /* The terminal as found, and whether the full screen is entered (so `saved` is
- * to be put back). `on` is read by the signal handler. */
+ * to be put back). `on` is read by the signal handler, on whichever thread: it is
+ * stored with release (`set_entered`) after `saved` is written and loaded with
+ * acquire (`entered`), so a handler that sees it set by that store reads the
+ * `saved` written before it. That orders the publication only: it does not keep
+ * `saved` from being written again, once `on` is cleared, while a handler that
+ * saw it set still reads it. */
 static struct termios saved;
-static volatile sig_atomic_t on = 0;
+static _Atomic int on = 0;
+_Static_assert(ATOMIC_INT_LOCK_FREE == 2, "a signal handler may access `on`");
+
+static int entered(void) { return atomic_load_explicit(&on, memory_order_acquire); }
+static void set_entered(int v) { atomic_store_explicit(&on, v, memory_order_release); }
+
 /* The signal `handler` is ending the process by, on whichever thread; 0 when it
  * is not running. `Posix.execResume` reads it, so that its `execv` does not cut
  * that short. */
@@ -97,12 +107,12 @@ static sigset_t held_set(void) {
  * one sent again, at its default by then, or the SIGPIPE a broken pipe raises a
  * second time), and the write may block. `on` is cleared after the write, so a
  * handler that interrupts it writes the whole sequence again.
- * Async-signal-safe: `write` and `tcsetattr` only. */
+ * Async-signal-safe: `write`, `tcsetattr` and a lock-free atomic only. */
 static int leave(int restore) {
-    if (!on) return 0;
+    if (!entered()) return 0;
     int e = restore && tcsetattr(STDIN_FILENO, TCSANOW, &saved) != 0 ? errno : 0;
     (void)write(STDOUT_FILENO, leave_seq, sizeof leave_seq - 1);
-    if (e == 0) on = 0;
+    if (e == 0) set_entered(0);
     return e;
 }
 
@@ -217,7 +227,7 @@ static unsigned char mouse_wire = 0;
  * returned has written what leaves it). Any other failure drops the rest,
  * unreported. */
 static void write_screen(const char *s, size_t n) {
-    while (n > 0 && on) {
+    while (n > 0 && entered()) {
         ssize_t w = write(STDOUT_FILENO, s, n);
         if (w == 0 || (w < 0 && errno != EINTR)) return;
         if (w > 0) {
@@ -239,19 +249,19 @@ static void write_enter(enum mouse mouse) {
  * mode leaves the screen as it was; `on` is then never set again, as a handler
  * may have left the screen meanwhile. */
 static uint32_t enter_screen(enum mouse mouse) {
-    int again = on;
+    int again = entered();
     if (!again) {
         if (tcgetattr(STDIN_FILENO, &saved) != 0) return 1;
         handed = 0;
     }
     struct termios raw = saved;
     cfmakeraw(&raw);
-    if (!again) on = 1; /* before the change, so that a signal during it puts `saved` back */
+    if (!again) set_entered(1); /* before the change, so that a signal during it puts `saved` back */
     if (tcsetattr(STDIN_FILENO, TCSANOW, &raw) != 0) {
-        if (!again) on = 0;
+        if (!again) set_entered(0);
         return 1;
     }
-    on = 1;
+    set_entered(1);
     /* Entered already: the reports of the mode before go off first. */
     if (again) write_screen(mouse_off_seq, sizeof mouse_off_seq - 1);
     write_enter(mouse);
@@ -269,7 +279,7 @@ static uint32_t enter_screen(enum mouse mouse) {
  * process group in the background, gives the screen up: nothing is written then or
  * by a later leave. */
 static uint32_t reenter_screen(enum mouse mouse) {
-    if (!on) return 1;
+    if (!entered()) return 1;
     struct termios raw = saved;
     cfmakeraw(&raw);
     struct sigaction dfl, before;
@@ -283,11 +293,11 @@ static uint32_t reenter_screen(enum mouse mouse) {
     int e;
     do {
         end_if_sent();
-        e = !on ? -1 : tcsetattr(STDIN_FILENO, TCSANOW, &raw) == 0 ? 0 : errno;
+        e = !entered() ? -1 : tcsetattr(STDIN_FILENO, TCSANOW, &raw) == 0 ? 0 : errno;
     } while (e == EINTR);
     pthread_sigmask(SIG_SETMASK, &mask, NULL);
     sigaction(SIGTTOU, &before, NULL);
-    if (e == EIO) on = 0;
+    if (e == EIO) set_entered(0);
     if (e != 0) return e < 0 ? 1 : (uint32_t)e;
     write_screen(cancel_seq, sizeof cancel_seq - 1);
     /* Nothing says the reports of the mode before are off: they go off first. */
@@ -322,7 +332,7 @@ static void take(const unsigned char wire[WIRE]) {
     memcpy(&saved, wire, sizeof saved);
     mouse_wire = wire[WIRE_MOUSE] <= MOUSE_MOTION + 1 ? wire[WIRE_MOUSE] : 0;
     handed = 1;
-    on = 1;
+    set_entered(1);
 }
 
 /* Whether the terminal at stdin is one a predecessor left raw and this process
@@ -397,7 +407,7 @@ static void drop_unless_foreign(void) {
  * already drops the hand-over held; one this process entered refuses it, which
  * stays held. */
 static uint32_t take_handed(void) {
-    if (on) {
+    if (entered()) {
         if (!handed) return 1;
         drop_handover();
         return 0;
@@ -439,7 +449,7 @@ static char **environment_with(char *entry) {
 }
 
 static uint32_t hand_over(void) {
-    if (!on) return 1;
+    if (!entered()) return 1;
     unsigned char wire[WIRE] = {0};
     uint32_t pid = (uint32_t)getpid();
     memcpy(wire, &saved, sizeof saved);
