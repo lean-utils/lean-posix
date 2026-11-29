@@ -20,8 +20,8 @@ giityd lean-posix: a signal repeated without pause overflows the handler's alter
 2fgbws lean-posix: catchSignals accepts fault signals, whose handler returns into the fault
 zeo3im lean-posix: all_pids' buffer size can overflow an int on its last tries
 4glxhw lean-posix: watchExit of a reused pid with the old exit unread says 0 and never reports the new process
-ho3nw5 lean-posix: no open item collects the contract breaks for the next publication
 dttbs3 lean-posix: the test supervisor drops output when its caller accepts nothing for a second
+ho3nw5 lean-posix: no open item collects the contract breaks for the next publication
 
 ## Proposed
 
