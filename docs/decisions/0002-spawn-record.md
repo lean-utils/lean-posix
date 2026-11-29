@@ -5,9 +5,10 @@ asked (consult rounds 20261114-191425-be0f and 20261114-191739-3362, sol and
 argon, both accepting option B as written below).
 
 The line's format and the helper's protocol version changed on 2026-11-28
-(`0006-process-identity.md`); the rest stands. The helper's protocol is now
-version 4, and a spawn succeeds only on the kernel's word that the program was
-executed (`0008-exec-acknowledged.md`).
+(`0006-process-identity.md`); the rest stands. Since version 4 a spawn succeeds
+only on the kernel's word that the program was executed
+(`0008-exec-acknowledged.md`); the helper's protocol is now version 5
+(`0014-spawn-default-signals.md`).
 
 ## Context
 

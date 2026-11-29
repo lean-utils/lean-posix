@@ -93,7 +93,8 @@ target «lean-posix-ctty» pkg : System.FilePath := do
     return exe
 
 /-- `lean-posix-term-job`, the tests' C harness (`Tests/term_job.c`), which stops
-and continues a full-screen job on a pty as a shell does: built like
+and continues a full-screen job on a pty as a shell does, and says the signal
+actions and mask a spawned child starts with (`signals`): built like
 `lean-posix-ctty`, for `tests` only. -/
 target «lean-posix-term-job» pkg : System.FilePath := do
   let lean ← getLeanInstall

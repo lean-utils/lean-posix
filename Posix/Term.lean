@@ -157,7 +157,8 @@ inductive TermMouse where
 - `installHandlers` installs a handler of every signal that ends a process and
   can be caught, but one it finds ignored, which stays ignored, in this process
   and, as an ignored signal survives exec, in those it later becomes or starts
-  with `spawn` or `trySpawn`: SIGPIPE, which Lean ignores (so `Posix.writeAll`
+  with `spawn` or `trySpawn` (SIGPIPE and SIGTSTP excepted, which those start at
+  their defaults): SIGPIPE, which Lean ignores (so `Posix.writeAll`
   to a pipe with no reader still gives EPIPE), and SIGINT, SIGQUIT or SIGHUP
   that a shell's `&` or `nohup` set to ignored. A signal put back to its default
   before the call, as `Posix.defaultPipe` does SIGPIPE, gets the handler; one
@@ -178,9 +179,14 @@ inductive TermMouse where
   by the next build's constructor, not here. It also
   ignores SIGTSTP (so `kill -TSTP` cannot stop the program
   with the terminal raw); an ignored signal survives exec, so SIGTSTP stays
-  ignored in a program this one later becomes (`Posix.exec`, `execResume`) or
-  starts with `spawn` or `trySpawn`; `Posix.defaultSignals` puts it back before an
-  `exec` (the child of Lean's `IO.Process.spawn` gets it at its default). An
+  ignored in a program this one later becomes (`Posix.exec`, `execResume`);
+  `Posix.defaultSignals` puts it back before an `exec` (a child of `spawn`,
+  `trySpawn` or Lean's `IO.Process.spawn` gets it at its default). The helper of
+  a `ctty` or `record` spawn has it at its default too, so while it is in this
+  process's group (a `record` spawn without `setsid`; a `ctty` spawn until the
+  helper makes a session of its own, which it does with `setsid` only) a
+  `kill -TSTP` of that group can stop it and keep `trySpawn` waiting, the terminal
+  as it is (`trySpawn`). An
   ending signal arriving leaves the full screen, then ends the process
   by that signal, as the handler has reset it to the default; so a stack overflow
   restores the terminal too, on a thread that has an alternate stack: every thread

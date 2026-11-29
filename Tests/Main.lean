@@ -462,9 +462,9 @@ def cttyHelper (t : T) (dir : System.FilePath) : IO Unit := do
   t.check "a ctty spawn whose exec fails says so, with its errno" failed s!"{repr r}"
   close s; close m
   let helper := ((← IO.appPath).parent.getD ".") / cttyHelperName
-  let out ← IO.Process.output { cmd := helper.toString, args := #["--lean-posix-ctty-v3", "3", "4", "0", "0", "0", "0"] }
+  let out ← IO.Process.output { cmd := helper.toString, args := #["--lean-posix-ctty-v4", "3", "4", "0", "0", "0", "0"] }
   t.check "the helper refuses another protocol version, with exit status 127"
-    (out.exitCode == 127 && contains out.stderr "protocol --lean-posix-ctty-v4") s!"{out.exitCode} {out.stderr.quote}"
+    (out.exitCode == 127 && contains out.stderr "protocol --lean-posix-ctty-v5") s!"{out.exitCode} {out.stderr.quote}"
   let alone ← cttySpawnFrom (dir / "alone")
   t.check "without the helper next to the program, a ctty spawn fails at ctty helper with ENOENT"
     (alone == "ctty helper 2\n") alone.quote
@@ -894,6 +894,10 @@ opaque ignoreSignal (sig : UInt32) : IO Bool
 (`pthread_sigmask` with no new set). -/
 @[extern "lean_posix_test_blocked"]
 opaque blocked (sig : UInt32) : IO Bool
+
+/-- Adds signal `sig` to the calling thread's mask: whether that failed. -/
+@[extern "lean_posix_test_block_signal"]
+opaque blockSignal (sig : UInt32) : IO Bool
 
 /-- Whether stdin is the controlling terminal: `tcgetpgrp` succeeds on it only. -/
 @[extern c inline "({ extern int tcgetpgrp(int); (void)(#1); lean_io_result_mk_ok(lean_box(tcgetpgrp(0) >= 0)); })"]
@@ -2149,6 +2153,123 @@ def spawnCwd (t : T) (dir : System.FilePath) : IO Unit := do
   t.check "cwd with keep: the same descriptors as without cwd" (with_ == without && with_.contains 1)
     s!"with cwd {with_}, without {without}"
 
+/-- The C harness next to these tests, whose `signals` says the signal actions
+and mask it started with. -/
+def signalProbe : IO String := do
+  return (((← IO.appPath).parent.getD ".") / "lean-posix-term-job").toString
+
+/-- The signals the calling thread blocks, 1 to 31, as `signalProbe` writes
+them. -/
+def blockedList : IO String := do
+  let held ← ((List.range 31).map fun n => (n + 1).toUInt32).filterM blocked
+  return "blocked" ++ String.join (held.map fun s => s!" {s}")
+
+/-- `tests spawn-signals RECORD`: a parent that ignores SIGHUP (1) and SIGTSTP
+(18), SIGPIPE (13) as Lean does, and blocks SIGUSR1 (30), says what a child
+spawned by each path gets, then what it has itself afterwards. -/
+def spawnSignalsParent (record : String) : IO UInt32 := do
+  if (← ignoreSignal 1) || (← ignoreSignal 18) || (← blockSignal 30) then return 2
+  let probe ← signalProbe
+  -- Its own mask before any spawn.
+  IO.println s!"before: {← blockedList}"
+  let (m, s) ← match ← openPty with
+    | .ok p => pure p
+    | .error _ => return 3
+  let .ok fd ← lockFile record false | return 4
+  let run (name : String) (spawned : IO (Except SpawnFailure UInt32)) : IO Unit := do
+    IO.print s!"{name}: "
+    (← IO.getStdout).flush
+    match ← spawned with
+    | .ok pid => unless (← waitpid pid) == 0 do IO.println "failed"
+    | .error f => IO.println s!"{f.stage} {f.errno}"
+    (← IO.getStdout).flush
+  run "direct" (trySpawn #[probe, "signals"])
+  run "setsid, keep" (trySpawn #[probe, "signals"] (setsid := true) (keep := some #[]))
+  run "record" (trySpawn #[probe, "signals"] (record := some fd))
+  run "ctty" (trySpawn #[probe, "signals"] (stdin := s) (setsid := true) (ctty := true))
+  unlock fd
+  close s; close m
+  IO.println s!"parent: 1 {← disposition 1} 13 {← disposition 13} 18 {← disposition 18} {← blockedList}"
+  return 0
+
+/-- `tests spawn-task-signals`: from `main`, from a task of Lean's pool and from
+one on a thread of its own, the mask the spawning thread was found with, the mask
+it spawns with, and what its child gets. Each task adds a signal of its own to its
+thread's mask before it spawns, SIGUSR1 (30) in the pool and SIGUSR2 (31) on the
+dedicated thread, so that its child's mask is told from an empty one, and from
+`main`'s unless the tests start with that signal blocked. -/
+def spawnTaskSignals : IO UInt32 := do
+  let probe ← signalProbe
+  let one (name : String) (adds : Option UInt32) : IO Unit := do
+    let found ← blockedList
+    if let some sig := adds then
+      if ← blockSignal sig then throw (IO.userError s!"blocking {sig}")
+    let mask ← blockedList
+    let said ← match ← spawned #[probe, "signals"] with
+      | .ok (out, 0) => pure out
+      | r => pure s!"{repr r}\n"
+    IO.print s!"{name}|{found}|{mask}|{said}"
+    (← IO.getStdout).flush
+  one "main" none
+  IO.ofExcept (← IO.asTask (one "pool" (some 30))).get
+  IO.ofExcept (← IO.asTask (prio := .dedicated) (one "dedicated" (some 31))).get
+  return 0
+
+/-- What a spawned child gets of the parent's signals: SIGPIPE and SIGTSTP at
+their defaults, every other ignored signal and the spawning thread's mask
+inherited, directly and through the helper; the parent's own left as they are;
+and the helper, which ignores SIGPIPE until its exec, still says a failure when
+the reader of what it writes is gone. -/
+def spawnSignals (t : T) (dir : System.FilePath) : IO Unit := do
+  let self := (← IO.appPath).toString
+  let out ← IO.Process.output { cmd := self, args := #["spawn-signals", (dir / "record-signals").toString] }
+  let child := "1 ign 13 dfl 18 dfl blocked"
+  let lines := out.stdout.splitOn "\n"
+  -- The parent's mask before its first spawn: SIGUSR1, which it blocked, beside
+  -- whatever the tests started with.
+  let mask := (lines[0]?.getD "").splitOn "before: blocked" |>.getD 1 ""
+  t.check "a spawned child starts with SIGPIPE and SIGTSTP at their defaults, an ignored SIGHUP and a blocked signal inherited, on each path, and the parent's are left as they are"
+    (out.exitCode == 0 && (mask.splitOn " ").contains "30"
+      && lines == s!"before: blocked{mask}"
+        :: ["direct", "setsid, keep", "record", "ctty"].map (fun n => s!"{n}: {child}{mask}")
+        ++ [s!"parent: 1 ign 13 ign 18 ign blocked{mask}", ""])
+    s!"{out.exitCode} {out.stdout.quote} {out.stderr.quote}"
+  let out ← IO.Process.output { cmd := self, args := #["spawn-task-signals"] }
+  let ok (line : String) (name : String) (added : Option String) : Bool :=
+    match line.splitOn "|" with
+    | [n, found, mask, said] =>
+      let has (m sig : String) := (m.splitOn " ").contains sig
+      n == name && said.endsWith s!" 13 dfl 18 dfl {mask}" && !has found "13" && !has found "18"
+        && added.all (has mask)
+    | _ => false
+  let lines := out.stdout.splitOn "\n"
+  t.check "a child spawned from main or from a Lean task gets the spawning thread's mask, and no such thread is found blocking SIGPIPE or SIGTSTP"
+    (out.exitCode == 0 && lines.length == 4 && ok (lines[0]?.getD "") "main" none
+      && ok (lines[1]?.getD "") "pool" (some "30") && ok (lines[2]?.getD "") "dedicated" (some "31"))
+    s!"{out.exitCode} {out.stdout.quote} {out.stderr.quote}"
+  -- The record written to a pipe with no reader: the helper says so and runs nothing.
+  let ran := dir / "signals-ran"
+  let (r, w) ← Posix.pipe
+  close r
+  let res ← trySpawn #["/usr/bin/touch", ran.toString] (record := some w)
+  close w
+  t.check "a record to a pipe with no reader fails the spawn at record with EPIPE, and runs nothing"
+    (res == .error { stage := "record", errno := 32 } && !(← ran.pathExists)) s!"{repr res}"
+  -- The helper run by hand: its caller stops reading after the greeting, then
+  -- lets it go on to an exec that fails, whose report has no reader.
+  let helper := (((← IO.appPath).parent.getD ".") / cttyHelperName).toString
+  let (rr, rw) ← Posix.pipe
+  let (gr, gw) ← Posix.pipe
+  let pid ← spawn #[helper, "--lean-posix-ctty-v5", toString rw, toString gr, "0", "0", "0", "1",
+    (dir / "missing").toString, "missing"] (keep := some #[rw, gr])
+  close rw; close gr
+  let greeting := text (← read rr 8)
+  close rr
+  close gw
+  let end_ ← waitOutcome pid
+  t.check "the helper whose report of a failed exec has no reader exits 127, not ended by SIGPIPE"
+    (greeting == "lpctty5\n" && end_ == .exited 127) s!"{greeting.quote} {repr end_}"
+
 def spawns (t : T) (dir : System.FilePath) : IO Unit := do
   let r ← spawned #["echo", "hi"]
   t.check "spawn runs a program found on PATH, its stdout on a pipe" (r == .ok ("hi\n", 0)) s!"{repr r}"
@@ -2723,7 +2844,7 @@ def term (t : T) : IO Unit := do
   -- child, as `nohup` and `&` do; Lean's start ignores SIGPIPE (13) there.
   let out ← IO.Process.output
     { cmd := "/bin/sh", args := #["-c", "trap '' HUP INT QUIT; exec \"$0\" term-ignored", (← IO.appPath).toString] }
-  t.check "termCtl .installHandlers keeps an ignored signal ignored, so writeAll to a pipe with no reader gives EPIPE and a child spawned after ignores them too, while SIGPIPE put back to its default gets the handler"
+  t.check "termCtl .installHandlers keeps an ignored signal ignored, so writeAll to a pipe with no reader gives EPIPE and a child spawned after ignores SIGHUP, SIGINT and SIGQUIT too, while SIGPIPE put back to its default gets the handler"
     (out.exitCode == 0 && out.stdout == "32 1 ign 2 ign 3 ign 13 ign 15 caught\nsurvived\n13 caught\n")
     s!"{out.exitCode} {out.stdout.quote} {out.stderr.quote}"
   let out ← IO.Process.output { cmd := (← IO.appPath).toString, args := #["term-blocked"] }
@@ -2787,10 +2908,6 @@ opaque setEnv (name value : @& String) : IO Bool
 /-- Whether this is the process's first thread. -/
 @[extern c inline "({ extern int pthread_main_np(void); lean_io_result_mk_ok(lean_box(pthread_main_np() != 0)); })"]
 opaque onFirstThread : IO Bool
-
-/-- Adds signal `sig` to the calling thread's mask: whether that failed. -/
-@[extern "lean_posix_test_block_signal"]
-opaque blockSignal (sig : UInt32) : IO Bool
 
 /-- A line of a job's report, on its stderr. -/
 def report (line : String) : IO Unit := do
@@ -3287,6 +3404,8 @@ def main (args : List String) : IO UInt32 := do
     | .error (.errno e) => IO.println s!"{e}"
     | r => IO.println s!"ran {repr r}"
     return 0
+  | ["spawn-signals", record] => spawnSignalsParent record
+  | ["spawn-task-signals"] => spawnTaskSignals
   | ["spawn-record", record, ran] =>
     let .ok fd ← lockFile record false | return 2
     match ← trySpawn #["/usr/bin/touch", ran] (record := some fd) with
@@ -3672,7 +3791,7 @@ def main (args : List String) : IO UInt32 := do
     IO.print s!"{e} 1 {← disposition 1} 2 {← disposition 2} 3 {← disposition 3} 13 {← disposition 13} 15 {← disposition 15}\n"
     (← IO.getStdout).flush
     discard <| waitpid (← spawn #["/bin/sh", "-c",
-      "kill -s HUP $$; kill -s INT $$; kill -s QUIT $$; kill -s PIPE $$; echo survived"])
+      "kill -s HUP $$; kill -s INT $$; kill -s QUIT $$; echo survived"])
     defaultPipe
     discard <| termCtl .installHandlers
     IO.println s!"13 {← disposition 13}"
@@ -3754,6 +3873,7 @@ def main (args : List String) : IO UInt32 := do
        ("signals", signals t),
        ("spawns", spawns t dir),
        ("spawnCwd", spawnCwd t dir),
+       ("spawnSignals", spawnSignals t dir),
        ("drains", drains t),
        ("onces", onces t),
        ("terminalPaths", terminalPaths t dir),

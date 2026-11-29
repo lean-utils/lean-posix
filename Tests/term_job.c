@@ -13,6 +13,11 @@
  * (bytes on the pty, a line of the job's report on its stderr, a stop or an end
  * from waitpid); a deadline only fails a run that hangs. Exit 0 when the scenario
  * passed, else the failure on stderr.
+ *
+ * `lean-posix-term-job signals` is no scenario: it says on stdout the actions of
+ * SIGHUP, SIGPIPE and SIGTSTP and the signals blocked, as it was started with
+ * them, for the tests of what a spawned child gets (`spawnSignals`). A Lean
+ * program cannot say that: its runtime ignores SIGPIPE before `main`.
  */
 #include <errno.h>
 #include <fcntl.h>
@@ -768,7 +773,26 @@ static void handed_scenarios(const char *self, const char *scenario, const char 
     } else fail("no such scenario");
 }
 
+/* One line, `1 ACTION 13 ACTION 18 ACTION blocked N...`, each ACTION dfl, ign or
+   caught, and the blocked signals in order. */
+static int signal_state(void) {
+    static const int asked[] = {SIGHUP, SIGPIPE, SIGTSTP};
+    for (size_t i = 0; i < sizeof asked / sizeof asked[0]; i++) {
+        struct sigaction a;
+        if (sigaction(asked[i], NULL, &a) != 0) return 1;
+        printf("%d %s ", asked[i], a.sa_handler == SIG_DFL ? "dfl" : a.sa_handler == SIG_IGN ? "ign" : "caught");
+    }
+    sigset_t mask;
+    if (sigprocmask(SIG_BLOCK, NULL, &mask) != 0) return 1;
+    printf("blocked");
+    for (int s = 1; s < NSIG; s++)
+        if (sigismember(&mask, s) == 1) printf(" %d", s);
+    printf("\n");
+    return fflush(stdout) != 0;
+}
+
 int main(int argc, char **argv) {
+    if (argc == 2 && !strcmp(argv[1], "signals")) return signal_state();
     if (argc == 4 && !strcmp(argv[1], "predecessor")) return predecessor(argv[2], argv[3]);
     if (argc == 2 && !strcmp(argv[1], "--resume")) return successor();
     if (argc != 3) {

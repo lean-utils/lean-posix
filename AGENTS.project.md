@@ -106,7 +106,8 @@ Modules, each under `Posix/`, all in `namespace Posix`:
   the `execv` for the successor that takes the terminal
   (`docs/decisions/0004-hand-over-signals.md`).
 - `Spawn.lean` (imports `Fd`): `trySpawn`/`spawn` (`posix_spawn` along
-  `candidates`, the PATH lookup; optionally `POSIX_SPAWN_SETSID`; with `ctty`,
+  `candidates`, the PATH lookup; the child's SIGPIPE and SIGTSTP at their
+  defaults, `docs/decisions/0014-spawn-default-signals.md`; optionally `POSIX_SPAWN_SETSID`; with `ctty`,
   through the helper below, as with `record` (the child's identity and
   session written by the helper before the exec); with `keep`, the child gets the descriptors named
   and no other, by `POSIX_SPAWN_CLOEXEC_DEFAULT`; with `cwd`, it starts in that

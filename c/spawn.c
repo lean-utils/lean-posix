@@ -200,13 +200,13 @@ static int add_fchdir(posix_spawn_file_actions_t *fa, int fd) {
 #endif
 }
 
-/* The ctty helper's protocol, version 4, which helper/ctty.c speaks too: its
+/* The ctty helper's protocol, version 5, which helper/ctty.c speaks too: its
    first argument is the marker, and the first 8 bytes it writes to the result
    pipe are the greeting. A helper of another version refuses the marker and
    writes no greeting. `lake test` spawns through the helper, so a mismatch
    between the two copies fails it. */
-#define CTTY_MARKER "--lean-posix-ctty-v4"
-#define CTTY_GREETING "lpctty4\n"
+#define CTTY_MARKER "--lean-posix-ctty-v5"
+#define CTTY_GREETING "lpctty5\n"
 
 static uint64_t failed(int stage, int err) {
     return (1ULL << 63) | ((uint64_t)(stage & 0xff) << 32) | (uint32_t)err;
@@ -534,10 +534,20 @@ LEAN_EXPORT lean_obj_res lean_posix_spawn(b_lean_obj_arg paths, b_lean_obj_arg a
     int atInit = 0;
     if (!res) {
         /* The session is the helper's to make with ctty, after its fork. */
-        short flags = (short)((setsid_ && !ctty ? POSIX_SPAWN_SETSID : 0) | (only ? POSIX_SPAWN_CLOEXEC_DEFAULT : 0));
+        short flags = (short)(POSIX_SPAWN_SETSIGDEF | (setsid_ && !ctty ? POSIX_SPAWN_SETSID : 0)
+                              | (only ? POSIX_SPAWN_CLOEXEC_DEFAULT : 0));
+        /* SIGPIPE, which Lean ignores, and SIGTSTP, which `termCtl
+           .installHandlers` does, at their defaults in the child, as in a helper,
+           which ignores SIGPIPE itself until its exec. No other action and not
+           the mask: those are inherited. */
+        sigset_t defaults;
+        sigemptyset(&defaults);
+        sigaddset(&defaults, SIGPIPE);
+        sigaddset(&defaults, SIGTSTP);
         int r = posix_spawnattr_init(&at);
         if (r == 0) atInit = 1;
         if (r == 0) r = posix_spawnattr_setflags(&at, flags);
+        if (r == 0) r = posix_spawnattr_setsigdefault(&at, &defaults);
         if (r != 0) {
             res = failed(STAGE_EXEC, r);
             if (helped) {

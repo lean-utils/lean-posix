@@ -1,6 +1,5 @@
 ## Next, in order
 
-mnbhzw lean-posix: trySpawn leaves the child the parent's ignored signals and mask, unlike Lean's spawn
 ybs2ri lean-posix: killSession leaves running a member whose audit token macOS refuses, such as a setuid program a kill by pid ended
 3mtykk lean-posix: an ExitWatch built by hand, or one whose kq the caller used, can still act on a reused descriptor number
 n77rdd lean-posix: test the exec acknowledgement's failed wait, refused watch of an exited helper and the helper's own watch report
@@ -35,6 +34,7 @@ ic7rsg lean-posix: setNonblocking is not ordered against another F_SETFL of the 
 loj44w lean-posix: trySpawn's doc comment says an inherited SIGCHLD ignore loses children
 htpm6s lean-posix: waitUnreaped does not handle a change of SIGCHLD's action during its wait
 rs73lr lean-posix: a failed helper spawn may block while the kernel reaps the process's children
+w4g5u6 lean-posix: a SIGTSTP can stop the ctty helper and hang trySpawn in a caller that ignores it
 
 ## Needs a decision
 

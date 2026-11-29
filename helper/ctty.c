@@ -6,16 +6,22 @@
  * Lake builds it as the target `lean-posix-ctty`; the library looks for it next
  * to `IO.appPath`.
  *
- * Protocol version 4, which c/spawn.c speaks too:
+ * Protocol version 5, which c/spawn.c speaks too:
  *
- *     lean-posix-ctty --lean-posix-ctty-v4 FD GO SETSID CTTY RECORD N PATH... ARG...
+ *     lean-posix-ctty --lean-posix-ctty-v5 FD GO SETSID CTTY RECORD N PATH... ARG...
  *
  * spawned with the child's stdin, stdout and stderr already in place and the
  * child's environment. FD is the write end of the result pipe and GO the read
  * end of the go pipe, both inherited; SETSID and CTTY are 1 or 0; RECORD is 0 or
  * an inherited descriptor above 2; then N paths to try in order and the
- * program's arguments. The helper makes FD and GO close-on-exec and writes the
- * greeting `lpctty4\n` to FD; then it calls setsid
+ * program's arguments. It is spawned with SIGPIPE and SIGTSTP at their defaults
+ * (POSIX_SPAWN_SETSIGDEF); every other signal is as after any exec (one the
+ * caller ignores stays ignored, one it catches is at its default), and the mask
+ * is the calling thread's. It ignores SIGPIPE from its start, so that a write
+ * with no reader left, to FD, RECORD or stderr, is an error it handles and not
+ * its end, and puts the default back for its execve's, so the program starts with
+ * it; after execve's that all failed it ignores it again. The helper makes FD and
+ * GO close-on-exec and writes the greeting `lpctty5\n` to FD; then it calls setsid
  * (if SETSID is 1) and ioctl(0, TIOCSCTTY) (if CTTY is 1); with RECORD, it
  * writes the line `lpr3 PID SID BOOT ABSTIME\n` (its pid, which the program
  * keeps, and its session, in decimal; the boot session's UUID,
@@ -42,6 +48,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <libproc.h>
+#include <signal.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/event.h>
@@ -50,8 +57,8 @@
 #include <sys/sysctl.h>
 #include <unistd.h>
 
-#define CTTY_MARKER "--lean-posix-ctty-v4"
-#define CTTY_GREETING "lpctty4\n"
+#define CTTY_MARKER "--lean-posix-ctty-v5"
+#define CTTY_GREETING "lpctty5\n"
 
 extern char **environ;
 
@@ -150,6 +157,7 @@ static int await_go(int go) {
 }
 
 int main(int argc, char **argv) {
+    signal(SIGPIPE, SIG_IGN);
     long fd = argc >= 8 ? number(argv[2]) : -1;
     long go = argc >= 8 ? number(argv[3]) : -1;
     long record = argc >= 8 ? number(argv[6]) : -1;
@@ -180,6 +188,7 @@ int main(int argc, char **argv) {
     if (stage == 0) {
         char **paths = argv + 8, **args = argv + 8 + n;
         int seen = 0, stop = 0;
+        signal(SIGPIPE, SIG_DFL);
         for (long i = 0; i < n && !stop; i++) {
             execve(paths[i], args, environ);
             if (errno == EACCES) seen = 1;
@@ -188,6 +197,8 @@ int main(int argc, char **argv) {
                 stop = 1;
             }
         }
+        /* No program: the report below may have no reader left. */
+        signal(SIGPIPE, SIG_IGN);
         if (!stop) err = seen ? EACCES : ENOENT;
     }
     int rec[2] = {stage, err};

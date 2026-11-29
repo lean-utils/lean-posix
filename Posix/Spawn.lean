@@ -55,11 +55,17 @@ wait for its greeting meets that: the exec is not told by a pipe's end, and the
 helper watches for its caller's exit and exec too, once it has that watch). Lean's own spawn gives its child
 none.
 
-The spawn asks for no change of signals, unlike Lean's: a signal the parent
-ignores stays ignored in the child, one it catches is at its default there (as
-after any exec), and the child blocks what the calling thread blocks. Lean
-ignores SIGPIPE, so this spawn's child ignores it too, unless this process put it
-back to its default (`defaultPipe`) before the spawn. Descriptors the parent has
+The child starts with SIGPIPE and SIGTSTP at their defaults
+(`POSIX_SPAWN_SETSIGDEF`): Lean ignores SIGPIPE and `termCtl .installHandlers`
+SIGTSTP, for this program's own sake, and an ignored signal survives exec
+(`docs/decisions/0014-spawn-default-signals.md`). Nothing else about signals is
+changed, unlike with Lean's spawn: any other signal the parent ignores stays
+ignored in the child, one it catches is at its default there (as after any
+exec), and the child blocks what the calling thread blocks. The parent's own
+actions and mask are left as they are. A helper starts the same way, ignores
+SIGPIPE itself and puts the default back before it executes the program. Until
+that exec a SIGTSTP can stop it while it is in the caller's session, also when the
+caller ignores that signal (`trySpawn`). Descriptors the parent has
 open without close-on-exec stay open in the child, unlike with Lean's spawn,
 unless the spawn names the ones it keeps (`keep`): then the child has its 0, 1
 and 2 and those only (`POSIX_SPAWN_CLOEXEC_DEFAULT`,
@@ -200,7 +206,22 @@ the program runs: the exec has succeeded by then, by the kernel's word for it
 (`posix_spawn`'s return, or through the helper its `NOTE_EXEC`). That is the
 kernel's commitment to the program, not that it got far: one the kernel ends
 while loading it still counts, and ends by a signal. Or why no program runs, the child
-being reaped already. The caller's descriptors stay open and its own: close the
+being reaped already.
+
+The program starts with SIGPIPE and SIGTSTP at their defaults, whatever this
+process has them at, directly and through the helper. Every other signal this
+process ignores stays ignored in it, one caught is at its default, and its mask
+is the calling thread's, SIGPIPE and SIGTSTP included if that blocks them. This
+process's actions and mask are left as they are. A helper has SIGTSTP at its
+default too before it executes the program, so one sent to it, or to its process
+group, can stop it then, also when this process ignores SIGTSTP, and the call
+waits until it is continued or ends. Not once it is in a session of its own,
+whose process group is orphaned, where the stop is discarded: with `setsid`
+without `ctty` it starts there; with `ctty` it starts in this process's session
+and group, `setsid` or not, and with `setsid` makes its own only after its
+greeting.
+
+The caller's descriptors stay open and its own: close the
 child's ends after the spawn, whatever its result. The pid is the caller's to reap
 (`waitpid`), once. For that the program must not ignore SIGCHLD (an ignored one
 is inherited across exec too) or set SA_NOCLDWAIT, and nothing else in it may
