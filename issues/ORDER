@@ -36,5 +36,3 @@ jylqfy lean-posix: a `leave` on another thread waits while a `termCtl` call is b
 ct5jjq term: an ending path that does not end the process after a refused restore leaves a left screen counted as entered
 
 ## Needs a decision
-
-e4mxto lean-posix: the PATH search reports other errnos than execvp in two cases
