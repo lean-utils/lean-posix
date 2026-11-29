@@ -8,7 +8,11 @@
  * thread, it never gets here or never goes on: the signal is another thread's.
  * With LEAN_POSIX_TEST_HOLD_RESTORE set, the first `tcsetattr` to a canonical
  * mode says so on stderr and holds its thread for ever, a signal handler
- * stopped halfway. With LEAN_POSIX_TEST_REFUSE_RAW set to an errno, the next
+ * stopped halfway. With LEAN_POSIX_TEST_SIGNAL_IN_RESTORE set to a signal's
+ * number as the library is loaded, the first `tcsetattr` to a canonical mode says
+ * so on stderr and raises that signal on its thread before it changes anything:
+ * the signal arrives again before the mode is put back. With
+ * LEAN_POSIX_TEST_REFUSE_RAW set to an errno, the next
  * `tcsetattr` to a non-canonical mode fails with it, changing nothing, and unsets
  * the variable; LEAN_POSIX_TEST_REFUSE_COOKED does the same to the next one to a
  * canonical mode. With LEAN_POSIX_TEST_SIGNAL_IN_LEAVE set to a signal's number
@@ -224,7 +228,22 @@ static atomic_int raw_mode = 0;
 static void say(const char *line);
 static void lock_point(const char *name);
 
+/* Read once, as this library is loaded: `tcsetattr` runs in signal handlers. */
+static int signal_in_restore = 0;
+
+__attribute__((constructor)) static void read_signal_in_restore(void) {
+    const char *s = getenv("LEAN_POSIX_TEST_SIGNAL_IN_RESTORE");
+    if (s) signal_in_restore = atoi(s);
+    unsetenv("LEAN_POSIX_TEST_SIGNAL_IN_RESTORE"); /* not the next build's too */
+}
+
 static int held_tcsetattr(int fd, int when, const struct termios *t) {
+    static atomic_flag raised = ATOMIC_FLAG_INIT;
+    if (signal_in_restore != 0 && (t->c_lflag & ICANON) && !atomic_flag_test_and_set(&raised)) {
+        static const char m[] = "signalled in restore\n";
+        (void)write(STDERR_FILENO, m, sizeof m - 1);
+        raise(signal_in_restore); /* this library's own calls are not interposed */
+    }
     static atomic_flag taken = ATOMIC_FLAG_INIT;
     if (getenv("LEAN_POSIX_TEST_HOLD_RESTORE") && (t->c_lflag & ICANON) && !atomic_flag_test_and_set(&taken)) {
         unsetenv("LEAN_POSIX_TEST_HOLD_RESTORE"); /* not the next build's too */

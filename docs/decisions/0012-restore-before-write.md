@@ -30,7 +30,8 @@ a group that is not orphaned, stops with nothing written, and tries the write
 once it is continued. A signal that ends the process during the write may leave
 the full screen not left. While the write blocks, the terminal echoes input on
 that screen. The same signal sent again before `tcsetattr` has put the mode back
-still ends the process with the terminal raw.
+still ends the process with the terminal raw. (No longer so for the handler:
+`0022-handler-resets-after-restore.md`.)
 
 ## Undo
 

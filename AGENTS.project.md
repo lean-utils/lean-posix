@@ -256,7 +256,8 @@ Other users, if any, are not known here.
   runs on a controlling terminal (`tests term-job`, `tests --resume`; one job
   has `Tests/exec_signal.c`, the Lake target `lean-posix-exec-signal`, inserted
   to send a signal inside its `execve`, one to send the handled signal again inside
-  the handler's write, one to shorten, interrupt and fail the writes of `enter`
+  the handler's write, one to send it again before the handler's restore of the
+  mode, one to shorten, interrupt and fail the writes of `enter`
   and `reenter`, one to leave the screen during such a write, one to fail the `kqueue` of
   `installHandlers`, one to hold an `enter` after its change of mode while
   another thread calls `leave`, and some to refuse a change to raw or canonical

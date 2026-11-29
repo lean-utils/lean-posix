@@ -3942,6 +3942,13 @@ def handJob (mode : String) : IO UInt32 := do
     report s!"again {← termEnter}"
     discard <| termCtl .leave
     return 0
+  | "not-entered" =>
+    discard <| termCtl .installHandlers
+    let kq ← newKq
+    setupKq kq
+    report "ready"
+    discard <| kqWait kq false -- the harness's SIGTERM
+    return 5
   | "broken-pipe" =>
     -- SIGPIPE, which Lean ignores, back at its default, so that it gets the
     -- handler; stdout a pipe whose reader is closed once the screen is entered.
@@ -4210,6 +4217,8 @@ def termStops (t : T) : IO Unit := do
       ("orphan", "reenter in an orphaned process group gives EIO, and nothing more is written"),
       ("reenter-ignored", "reenter outlives a SIGPIPE sent while the last installHandlers left it ignored, and ends the process for one sent while ignored after the last installHandlers gave it the handler"),
       ("reenter-late-kqueue", "after an installHandlers that got no kqueue, reenter makes one that records the signals given the handler: a later reenter ends the process for one sent while ignored"),
+      ("signal-in-restore", "the same signal sent again before the handler's restore of the mode finds the terminal put back"),
+      ("term-not-entered", "a signal with the handlers installed and no full screen ends the process, nothing written"),
       ("signal-in-leave", "the same signal sent again during the handler's write finds the terminal put back"),
       ("broken-pipe", "a signal with stdout a broken pipe and SIGPIPE caught ends the process by SIGPIPE, the terminal put back"),
       ("handover-term", "a SIGTERM pending across the exec ends the next build in its constructor, the screen left, the terminal as found"),

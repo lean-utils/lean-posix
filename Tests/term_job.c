@@ -462,6 +462,39 @@ static void reenter_late_kqueue(const char *tests) {
     died_restored(SIGPIPE, SIGPIPE);
 }
 
+/* SIGTERM, then SIGTERM again before the handler's restore of the mode
+ * (`Tests/exec_signal.c`): the handler runs again, which puts the terminal
+ * back. */
+static void signal_in_restore(const char *tests) {
+    insert_library(tests);
+    expect(setenv("LEAN_POSIX_TEST_SIGNAL_IN_RESTORE", "15", 1) == 0, "setenv");
+    start(tests, "plain", 0);
+    close(report[1]);
+    fg();
+    entered();
+    expect(kill(job, SIGTERM) == 0, "SIGTERM");
+    await_said("signalled in restore\n");
+    died_restored(SIGTERM, SIGTERM);
+}
+
+/* SIGTERM to a job that has the handlers and no full screen: it ends the job,
+ * nothing written. */
+static void term_not_entered(const char *tests) {
+    start(tests, "not-entered", 0);
+    close(report[1]);
+    fg();
+    await_said("ready\n");
+    expect(kill(job, SIGTERM) == 0, "SIGTERM");
+    int st = next_status();
+    if (!WIFSIGNALED(st) || WTERMSIG(st) != SIGTERM) {
+        fprintf(stderr, "wanted death by SIGTERM, got status 0x%x\n", st);
+        fail("SIGTERM");
+    }
+    expect(drain() == 0, "bytes written");
+    shell = found;
+    expect_shell_modes();
+}
+
 /* SIGTERM, then SIGTERM again during the handler's write of what leaves the
  * screen (`Tests/exec_signal.c`), when its action is the default: the terminal
  * is put back by then. */
@@ -882,6 +915,8 @@ int main(int argc, char **argv) {
     else if (!strcmp(argv[1], "orphan")) orphan(argv[2]);
     else if (!strcmp(argv[1], "reenter-ignored")) reenter_ignored(argv[2]);
     else if (!strcmp(argv[1], "reenter-late-kqueue")) reenter_late_kqueue(argv[2]);
+    else if (!strcmp(argv[1], "signal-in-restore")) signal_in_restore(argv[2]);
+    else if (!strcmp(argv[1], "term-not-entered")) term_not_entered(argv[2]);
     else if (!strcmp(argv[1], "signal-in-leave")) signal_in_leave(argv[2]);
     else if (!strcmp(argv[1], "broken-pipe")) broken_pipe(argv[2]);
     else if (!strncmp(argv[1], "handover-", 9)) handed_scenarios(argv[0], argv[1], argv[2]);

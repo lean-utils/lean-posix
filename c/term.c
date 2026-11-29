@@ -103,14 +103,19 @@ static sigset_t held_set(void) {
  * back as found: 0, or the errno of a failed restore. The screen then stays
  * entered (`on`), so a later call, or a signal in the foreground, restores
  * `saved`, which an `enter` meanwhile does not read again. The mode comes before
- * the write: a signal during the write may end the process at once (the handled
- * one sent again, at its default by then, or the SIGPIPE a broken pipe raises a
- * second time), and the write may block. `on` is cleared after the write, so a
- * handler that interrupts it writes the whole sequence again.
- * Async-signal-safe: `write`, `tcsetattr` and a lock-free atomic only. */
-static int leave(int restore) {
+ * the write: a signal during the write may end the process at once (the one
+ * `dying` names, set to its default between the two, or the SIGPIPE a broken
+ * pipe raises a second time), and the write may block. `dying`, `handler`'s
+ * signal, is 0 for every other caller; it is set to the default only after the
+ * call that changes the mode, where `restore` asks for one, so that until then it
+ * runs `handler` again. `on` is cleared after the write, so a handler that
+ * interrupts it writes the whole sequence again.
+ * Async-signal-safe: `write`, `tcsetattr`, `signal` and a lock-free atomic
+ * only. */
+static int leave(int restore, int dying) {
     if (!entered()) return 0;
     int e = restore && tcsetattr(STDIN_FILENO, TCSANOW, &saved) != 0 ? errno : 0;
+    if (dying != 0) signal(dying, SIG_DFL);
     (void)write(STDOUT_FILENO, leave_seq, sizeof leave_seq - 1);
     if (e == 0) set_entered(0);
     return e;
@@ -130,24 +135,28 @@ static int in_foreground(void) {
     return front < 0 || front == getpgrp();
 }
 
-/* Leaves, then dies of `sig` with its default action, which the handler sets
- * before it raises: SA_RESETHAND resets it as the signal arrives, but not SIGILL
- * or SIGTRAP on macOS, which would run the handler again and again. The signal
- * is unblocked (SA_NODEFER). In the
+/* Leaves, then dies of `sig` with its default action, which `leave` sets between
+ * its restore of the mode and its write; with no screen to leave only the call
+ * here sets it, which also undoes a `forward` that `execResume` installed before
+ * it. Without one the `raise` would run the handler again and again. The
+ * signal is unblocked (SA_NODEFER) and its action is not reset as it arrives
+ * (no SA_RESETHAND): sent again before the default is set, it runs the handler
+ * again, on the same alternate stack when the same thread is given it, which
+ * restores the terminal before it ends the process. So does a fault inside the
+ * handler before then. In the
  * background (stdin is the controlling terminal and another process group holds
  * its foreground) the terminal's modes are another's, so they are left as they
  * are, and SIGTTOU is blocked so that nothing here stops the process instead of
  * ending it (the write, under TOSTOP). `raise` returns only when the signal is
  * ignored or blocked by then; errno is then put back (the mask is, by the return
  * from the handler). Another signal arriving while the terminal is restored
- * restores it again before it ends the process; `sig` sent again before `leave`
- * has put the mode back ends the process there, at its default. */
+ * restores it again before it ends the process. */
 static void handler(int sig) {
     ending_by = sig;
     int e = errno;
     sigset_t ttou = only_ttou();
     pthread_sigmask(SIG_BLOCK, &ttou, NULL);
-    leave(in_foreground());
+    leave(in_foreground(), sig);
     signal(sig, SIG_DFL);
     raise(sig);
     ending_by = 0;
@@ -181,8 +190,8 @@ static void watch_posted(void) {
     record_caught();
 }
 
-/* Whether `sig`, sent, ends this process: not blocked here, and either not yet
- * taken by `handler` or taken, which resets it to the default. */
+/* Whether `sig`, sent, ends this process: not blocked here, and its action
+ * `handler` or the default, which `handler` sets as it ends the process. */
 static int ends(int sig) {
     sigset_t mask;
     struct sigaction a;
@@ -207,7 +216,7 @@ static void end_if_sent(void) {
         if (!ends(sig)) continue;
         sigset_t ttou = only_ttou(), mask;
         pthread_sigmask(SIG_BLOCK, &ttou, &mask);
-        leave(in_foreground());
+        leave(in_foreground(), 0);
         signal(sig, SIG_DFL);
         raise(sig);
         pthread_sigmask(SIG_SETMASK, &mask, NULL); /* another thread changed the signal meanwhile */
@@ -476,7 +485,7 @@ static void set_handlers(void) {
     memset(&a, 0, sizeof a);
     a.sa_handler = handler;
     sigemptyset(&a.sa_mask);
-    a.sa_flags = SA_RESETHAND | SA_NODEFER | SA_ONSTACK;
+    a.sa_flags = SA_NODEFER | SA_ONSTACK;
     /* One found ignored stays ignored, for this process and, past an exec, for
      * the next program. */
     for (size_t i = 0; i < ENDINGS; i++) {
@@ -606,7 +615,7 @@ LEAN_EXPORT lean_obj_res lean_posix_exec_resume(b_lean_obj_arg path, uint8_t tak
     if (by) {
         sigset_t ttou = only_ttou();
         pthread_sigmask(SIG_BLOCK, &ttou, NULL);
-        leave(in_foreground());
+        leave(in_foreground(), 0);
         signal(by, SIG_DFL);
         sigset_t one;
         sigemptyset(&one);
@@ -654,7 +663,7 @@ LEAN_EXPORT lean_obj_res lean_posix_term_ctl(uint32_t op) {
     else if (op == 1008) r = reenter_screen(MOUSE_OFF);
     else if (op == 1009) r = reenter_screen(MOUSE_MOTION);
     else if (op == 1000) {
-        r = (uint32_t)leave(1);
+        r = (uint32_t)leave(1, 0);
         if (r == 0) handed = 0;
     }
     else if (op == 1001) set_handlers();

@@ -190,20 +190,30 @@ inductive TermMouse where
   `kill -TSTP` of that group can stop it and keep `trySpawn` waiting, the terminal
   as it is (`trySpawn`). An
   ending signal arriving leaves the full screen, then ends the process
-  by that signal, as the handler has reset it to the default; so a stack overflow
+  by that signal, which the handler has set to the default; so a stack overflow
   restores the terminal too, on a thread that has an alternate stack: every thread
   of Lean's has one, the calling thread gets one if it has none, and a thread
   something else made without one ends with the terminal as it is. In the
-  foreground the handler puts the mode back before it writes anything. So, where
-  that succeeds, a signal that ends the process during the write finds the mode
-  put back: the one being handled sent again, which is at its default then, or,
+  foreground the handler puts the mode back before it writes anything, and does
+  not set the signal being handled to its default before it has tried to. So that
+  signal delivered again before then runs the handler again, which tries to put
+  the mode back before it ends the process. The handler sets the default before the
+  write, so, where the restore succeeds, a signal that ends the process during the
+  write finds the mode put back: the one being handled sent again, or,
   with stdout a broken pipe and SIGPIPE given this handler, the SIGPIPE that the
   write raises, and its handler's write again; the process then ends by SIGPIPE,
   or, when another thread is given that signal, by it or the one handled. What
   leaves the screen may then be unwritten. Another signal arriving while the
-  terminal is being restored restores it again before it ends the process. Not
-  covered: the signal being handled sent again before the mode is put back ends
-  the process with the terminal as it is. In the
+  terminal is being restored restores it again before it ends the process. A
+  thread given the signal again before the default is set runs the handler on top
+  of the one running, on the same alternate stack; a fault of that signal inside
+  the handler before then runs it again likewise. Not covered: so many such runs,
+  each begun before the one before it has set the default, that the alternate
+  stack overflows, as a fault that recurs or a sender that repeats the signal
+  without pause can cause (the sender observed on macOS 27). The process may then
+  end by another signal (SIGILL there), possibly with the terminal as it is; the
+  stack the calling thread is given here has no guard page, so such an overflow
+  may instead, or first, write over other memory. In the
   background (stdin the controlling terminal, its foreground another process
   group's) it writes what leaves the full screen, with SIGTTOU blocked, and
   leaves the terminal's mode as it is, so the signal ends the process instead of
@@ -296,10 +306,10 @@ separate shape stacks for the _main_ and _alternate_ screens".
 The C is `lean_posix_term_ctl` in `c/term.c`, which keeps the terminal as found
 whether the full screen is entered and the hand-over in statics, so the terminal
 state is process-global. The handler `installHandlers` installs is a `void handler(int)`
-there, with SA_ONSTACK, SA_RESETHAND, which resets it as the signal arrives
-(not SIGILL or SIGTRAP on macOS, so the handler sets the default itself too), and
-SA_NODEFER, which leaves the signal unblocked while it runs, so `raise` ends the
-process at once with the default action. It is plain C that calls nothing of
+there, with SA_ONSTACK and SA_NODEFER, which leaves the signal unblocked while it
+runs. It has no SA_RESETHAND: the handler sets the default itself, never before
+its try to put the mode back where it makes one, and again before `raise`, which
+so ends the process by the default action. It is plain C that calls nothing of
 Lean's, only `write`, `tcsetattr`, `tcgetpgrp`, `getpgrp`, `pthread_sigmask`, the
 signal set operations, `signal` and `raise`, which are async-signal-safe; `raise` returns
 only when the signal is ignored or blocked by then (another thread changing the
