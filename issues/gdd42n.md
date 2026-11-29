@@ -1,7 +1,10 @@
 lean-posix: delete the theorem TermOp.code_no_signal, which guards nothing
 
-Question: should the private theorem `TermOp.code_no_signal` and `_Static_assert(NSIG == 32)` be deleted?
-Options: delete both and the matching clause of AGENTS.project.md | keep them
+Question: what becomes of this proposal?
+Options: drop it and keep the theorem and the assertion | keep it as a proposal
+
+Was asked: should the private theorem `TermOp.code_no_signal` and `_Static_assert(NSIG == 32)` be deleted?
+Offered: delete both and the matching clause of AGENTS.project.md | keep them
 
 Finding A6 of the code audit of 2026-11-29, the part of item umtuc6 its run left out: removing a theorem touches "theorem statements", which AGENTS.project.md and the owner-gated list leave to the owner, and the item asked to check that rule first.
 
