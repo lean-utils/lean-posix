@@ -72,7 +72,9 @@ and, with `dir` (a descriptor from `openEvents`), a write to that directory; `fd
 is made non-blocking, a flag of the open file, which its other descriptors share.
 With `exited`, `pid` had exited already and only `fd` and `dir` are watched.
 
-Or the errno of what failed, no kqueue left open: EBADF (9) for `fd` or `dir`
+Or the errno of what failed, no kqueue left open: EINVAL (22), nothing made or
+changed, when `pid` is 0 or above 2^31-1, which name no one process (the kernel
+would watch 0, its own task, whose exit never comes); EBADF (9) for `fd` or `dir`
 not open, EMFILE (24) when this process has no descriptor left for the kqueue, or
 that of a watch or of the change of `fd`'s flags, which comes last: a failure
 before it leaves them as they were. Of the process watch's failures only ESRCH is
@@ -245,8 +247,10 @@ def kqWaitFor (kq : UInt32) (ms : UInt32) : IO (Except UInt32 KqEvents) :=
 
 /-- Watches the exit of process `pid` on `kq` (from `kqOpen`), once: 0 when it is
 watched, ESRCH (3) when no live process has that pid, one that exited and is not
-reaped yet included, or the errno of another failure. The watch holds the process,
-not its pid: a process that takes the pid after this one exited is not reported. -/
+reaped yet included, EINVAL (22), nothing watched, when `pid` is 0 or above
+2^31-1, which name no one process, or the errno of another failure. The watch
+holds the process, not its pid: a process that takes the pid after this one exited
+is not reported. -/
 @[extern "lean_posix_watch_exit"]
 opaque watchExit (kq pid : UInt32) : IO UInt32
 
@@ -260,7 +264,9 @@ def unwatchExit (kq pid : UInt32) : IO Unit :=
   discard <| unwatchExitRaw kq pid
 
 /-- Blocks until `n` exits watched on `kq` have come: 0 then, or the errno of a
-failed wait. `kq` holds exit watches only; every event it gives counts as one. -/
+failed wait. With 0 it has taken those `n` events and no more: further exits
+stay on `kq` for a later wait. A failure does not put back events already taken.
+`kq` holds exit watches only; every event it gives counts as one. -/
 @[extern "lean_posix_await_exits"]
 opaque awaitExits (kq n : UInt32) : IO UInt32
 
@@ -298,9 +304,10 @@ structure ExitWatch where
   /-- Not watched, each with the errno of why. -/
   failed : Array (UInt32 × UInt32)
 
-/-- Watches the exits of `pids`, each pid once however often it is given. A kqueue
-that cannot be opened fails every pid with the errno of why, which `wait` and
-`waitAny` then give. -/
+/-- Watches the exits of `pids`, each pid once however often it is given. A pid
+that `watchExit` refuses, 0 or above 2^31-1 with EINVAL (22) among them, is in
+`failed`. A kqueue that cannot be opened fails every pid with the errno of why,
+which `wait` and `waitAny` then give. -/
 def watchExits (pids : Array UInt32) : IO ExitWatch := do
   let kq ← match ← kqOpen with
     | .ok kq => pure kq

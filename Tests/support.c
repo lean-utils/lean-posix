@@ -1,8 +1,9 @@
 /*
  * The externs of `Tests/Main.lean` on signal actions and masks, on a
  * descriptor's flags, the lowest free descriptor, a stale `errno`, a child's stop,
- * a process's pid version and the run's watchdog: `struct sigaction`, `sigset_t` and
- * every constant come from the SDK's headers, but `c/uniqid.h`'s; each one's doc comment there is its contract. Linked into
+ * a traced stop, a process's pid version and the run's watchdog: `struct
+ * sigaction`, `sigset_t` and every constant come from the SDK's headers, but
+ * `c/uniqid.h`'s; each one's doc comment there is its contract. Linked into
  * `tests` only.
  */
 #include <errno.h>
@@ -15,6 +16,7 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/ptrace.h>
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
@@ -96,6 +98,11 @@ LEAN_EXPORT lean_obj_res lean_posix_test_wait_stopped(uint32_t pid) {
         r = waitid(P_PID, (id_t)pid, &info, WSTOPPED | WEXITED | WNOWAIT);
     } while (r < 0 && errno == EINTR);
     uint32_t e = r < 0 ? (uint32_t)errno : info.si_code == CLD_STOPPED ? 0u : (uint32_t)EINVAL;
+    return lean_io_result_mk_ok(lean_box_uint32(e));
+}
+
+LEAN_EXPORT lean_obj_res lean_posix_test_trace_stop(void) {
+    uint32_t e = ptrace(PT_TRACE_ME, 0, NULL, 0) != 0 || raise(SIGSTOP) != 0 ? (uint32_t)errno : 0;
     return lean_io_result_mk_ok(lean_box_uint32(e));
 }
 

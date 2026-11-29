@@ -335,19 +335,6 @@ def pipe : IO (UInt32 × UInt32) := do
   if r >>> 63 != 0 then throw (IO.userError s!"pipe: {← strerror r.toUInt32}")
   return (r.toUInt32, (r >>> 32).toUInt32)
 
-/-- Waits for the child `pid` to exit and reaps it, past any EINTR: its exit status,
-or 128 plus the signal that ended it, as Lean's `Child.wait` gives them. Throws
-EINVAL, waiting for and reaping nothing, when `pid` is 0 or above 2^31-1: as a
-`pid_t` those name no one process, and `waitpid(2)` takes 0 and the negative ones
-as any child of a group or of all (-2^31 it refuses itself). Throws also when
-`pid` is no child of this process to wait for, which a child is not once something
-else has reaped it, or when SIGCHLD is ignored or has SA_NOCLDWAIT: the program
-must see to it that neither is so (`trySpawn`). Not for a child of Lean's
-`IO.Process.spawn`, which Lean reaps itself: its `Child.wait` never returns if
-other code reaps the child (Lean's documentation). -/
-@[extern "lean_posix_waitpid"]
-opaque waitpid (pid : UInt32) : IO UInt32
-
 /-- How a child ended: it exited with a code, or a signal ended it. Unlike
 `waitpid`'s number, a child that exits with 130 and one that SIGINT ends are
 told apart. -/
@@ -383,17 +370,33 @@ theorem ExitOutcome.ofStatus_signaled (sig : UInt8) (core : Bool) (h0 : sig ≠ 
 @[extern "lean_posix_wait_status"]
 private opaque waitStatus (pid : UInt32) : IO UInt32
 
-/-- Waits for the child `pid` to exit and reaps it, past any EINTR: whether it
-exited, with its code, or a signal ended it, with the signal. Throws EINVAL,
-waiting for and reaping nothing, for the numbers `waitpid` refuses. Throws also
-when `pid` is no child of this process to wait for, with `waitpid`'s conditions on
-SIGCHLD and on other reapers. `waitpid` gives the same end as one
-number. A stop is reported without WUNTRACED only for a traced child; this wait
-passes such a report by and resumes nothing, so it is not for a child this
-process traces (one that called PT_TRACE_ME), which would stay stopped and the
-wait blocked. -/
+/-- Waits for the child `pid` to exit and reaps it (a traced child excepted, see
+below), past any EINTR: whether it exited, with its code, or a signal ended it,
+with the signal. Throws EINVAL, waiting for and reaping nothing, when `pid` is 0
+or above 2^31-1: as a `pid_t` those name no one process, and `waitpid(2)` takes
+0 and the negative ones as any child of a group or of all (-2^31 it refuses
+itself). Throws also when `pid` is no child of this process to wait for, which a
+child is not once something else has reaped it, or when SIGCHLD is ignored or
+has SA_NOCLDWAIT: the program must see to it that neither is so (`trySpawn`).
+Not for a child of Lean's `IO.Process.spawn`, which Lean reaps itself: its
+`Child.wait` never returns if other code reaps the child (Lean's documentation).
+A stop is reported without WUNTRACED only for a traced child; this wait passes
+such a report by and resumes nothing, so a child this process traces (one that
+called PT_TRACE_ME) stays stopped, the wait blocked, until something else
+continues it. Nor does one call reap such a child: the exit of one that had
+stopped and was continued, and of one that never stopped, was given to two
+waits, the second reaping it (observed on macOS 27.2; a signal's end was not
+tried). `waitpid` gives the same end as one number. -/
 def waitOutcome (pid : UInt32) : IO ExitOutcome :=
   ExitOutcome.ofStatus <$> waitStatus pid
+
+/-- `waitOutcome` as one number: the exit status, or 128 plus the signal that ended
+the child, as Lean's `Child.wait` gives them. It waits, reaps and throws as
+`waitOutcome` does. -/
+def waitpid (pid : UInt32) : IO UInt32 := do
+  match ← waitOutcome pid with
+  | .exited code => return code.toUInt32
+  | .signaled sig => return 128 + sig.toUInt32
 
 /-- Waits for the child `pid` to end, by an exit or a signal, and leaves it
 unreaped (`waitid`'s WEXITED|WNOWAIT), past any EINTR; at once when it has ended
@@ -406,7 +409,7 @@ own for the exit (`EVFILT_PROC`), which no child inherits and which is closed
 before the return. It blocks the calling thread.
 
 Or the errno: EINVAL (22), waiting for nothing, when `pid` is 0 or above 2^31-1,
-as `waitpid` refuses them; ECHILD (10) when `pid` is no child of this process to
+as `waitOutcome` refuses them; ECHILD (10) when `pid` is no child of this process to
 wait for, one already reaped included, or something else reaped it during the
 wait; ECHILD too, once the child has ended, when the kernel reaps this process's
 children itself, because the process set SIGCHLD to be ignored, or SA_NOCLDWAIT

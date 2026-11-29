@@ -1631,6 +1631,60 @@ def exits (t : T) : IO Unit := do
   let after ← watchExit high a
   t.check "watchExit on a closed kqueue gives EBADF" (before == 3 && after == 9) s!"{before} {after}"
 
+/-- The exit watches refuse the numbers that name no one process, and `awaitExits`
+takes no more exits than it is asked for. -/
+def exitWaits (t : T) : IO Unit := do
+  let none_ : Array UInt32 := #[0, 0x80000000, 0xffffffff]
+  let k ← newKq
+  let direct ← none_.mapM (watchExit k)
+  t.check "watchExit refuses pid 0 and above 2^31-1 with EINVAL" (direct == #[22, 22, 22]) s!"{direct}"
+  close k
+  let w ← watchExits none_
+  t.check "watchExits fails pid 0 and above 2^31-1 with EINVAL, watching none"
+    (w.failed == none_.map (·, 22) && w.watching.isEmpty && w.gone.isEmpty) s!"{w.watching} {w.gone} {w.failed}"
+  w.close
+  let (r, wr) ← Posix.pipe
+  let free ← lowestFree
+  let sessions ← none_.mapM fun pid => return sayErrno (← watchSession pid r none)
+  t.check "watchSession refuses pid 0 and above 2^31-1 with EINVAL, nothing left open, the descriptor left blocking"
+    (sessions == #["22", "22", "22"] && (← lowestFree) == free && (← nonblocking r) == 0) s!"{sessions}"
+  close r
+  close wr
+  -- Two exits on the kqueue before the first wait: both children have ended, as
+  -- `waitUnreaped` says, and XNU posts the exit before that. The poll shows what the
+  -- wait for one left, and blocks for nothing.
+  let mut leaves := false
+  for again in [false, true] do
+    let (r, wr) ← Posix.pipe
+    let a ← spawn #["/bin/cat"] #[] r (keep := some #[])
+    let b ← spawn #["/bin/cat"] #[] r (keep := some #[])
+    close r
+    let k ← newKq
+    let watched := (← watchExit k a, ← watchExit k b)
+    close wr
+    let ended := (← waitUnreaped a, ← waitUnreaped b)
+    let ready := watched == (0, 0) && ended == (.ok (), .ok ())
+    -- No wait without both exits on the kqueue: it could block for ever.
+    if !again then
+      let first ← if ready then some <$> awaitExits k 1 else pure none
+      let left ← kqWait k true
+      let n := match left with | .ok e => e.exited.size | .error _ => 0
+      leaves := first == some 0 && n == 1
+      t.check "awaitExits of one of two exits leaves the other on the kqueue" leaves
+        s!"{watched} {repr ended} {first} {repr left}"
+    else if leaves then
+      let waits ← if ready then do
+          let one ← awaitExits k 1
+          let two ← awaitExits k 1
+          pure (some (one, two))
+        else pure none
+      let left ← kqWait k true
+      t.check "and two awaitExits of one each take both" (waits == some (0, 0) && left == .ok {})
+        s!"{watched} {repr ended} {waits} {repr left}"
+    close k
+    discard <| waitpid a
+    discard <| waitpid b
+
 def kqView (t : T) (dir : System.FilePath) : IO Unit := do
   let k ← newKq
   let file := dir / "watched"
@@ -2906,6 +2960,11 @@ errno; EINVAL when it ended instead. -/
 @[extern "lean_posix_test_wait_stopped"]
 opaque waitStopped (pid : UInt32) : IO UInt32
 
+/-- Has this process traced by its parent (PT_TRACE_ME) and stops it with
+SIGSTOP: 0 once continued, or the errno. -/
+@[extern "lean_posix_test_trace_stop"]
+opaque traceStop : IO UInt32
+
 /-- A child, `cat` of a pipe whose write end is this process's descriptor 202
 only: it runs until that is closed. -/
 def catUntil202 : IO UInt32 := do
@@ -2995,6 +3054,36 @@ def unreapedRefused : IO Unit := do
   let same := (← lowestFree) == free
   close 202
   IO.println s!"{repr r} {same} {repr (← waitOutcome pid)}"
+
+/-- `tests traced-stop`: a child its parent traces, which stops itself, and exits
+with 23 once continued. -/
+def tracedStop : IO UInt32 := do
+  if (← traceStop) != 0 then return 9
+  return 23
+
+/-- `tests traced-wait`, run with the hook that continues a traced child whose stop
+a `waitpid` was given. -/
+def tracedWait : IO Unit := do
+  let pid ← spawn #[(← IO.appPath).toString, "traced-stop"]
+  let code ← waitpid pid
+  let again ← try some <$> waitOutcome pid catch _ => pure none
+  -- The errno, 10 (ECHILD) once nothing is left to wait for.
+  let left ← waitUnreaped pid
+  IO.println s!"{code} {repr again} {repr left}"
+
+/-- `waitpid` of a traced child that stops: it waits on for the exit. -/
+def traced (t : T) : IO Unit := do
+  let lib := ((← IO.appPath).parent.getD ".") / "lean-posix-exec-signal.dylib"
+  let out ← IO.Process.output
+    { cmd := (← IO.appPath).toString, args := #["traced-wait"],
+      env := #[("DYLD_INSERT_LIBRARIES", some lib.toString), ("LEAN_POSIX_TEST_CONTINUE_TRACED", some "1")] }
+  t.check "waitpid goes on past a traced child's stop and gives its exit status"
+    (out.exitCode == 0 && out.stdout.startsWith "23 " && out.stderr == "probe: wait given a stop, continued\n")
+    s!"{out.exitCode} {out.stdout.quote} {out.stderr.quote}"
+  -- What `waitOutcome`'s doc comment says of macOS.
+  let want := s!"23 {repr (some (ExitOutcome.exited 23))} {repr (Except.error 10 : Except UInt32 Unit)}\n"
+  t.check "macOS gives a traced child's exit to a second wait too, which reaps it"
+    (out.exitCode == 0 && out.stdout == want) s!"{out.exitCode} {out.stdout.quote}"
 
 /-- `waitUnreaped`: a child's end waited for and left unreaped. -/
 def unreaped (t : T) : IO Unit := do
@@ -3725,6 +3814,8 @@ def main (args : List String) : IO UInt32 := do
     IO.println (text (← drainNow 200))
     return 0
   | ["once-hooks"] => onceHooks; return 0
+  | ["traced-stop"] => tracedStop
+  | ["traced-wait"] => tracedWait; return 0
   | ["fifo-read", fifo] => fifoRead fifo
   | ["fifo-watch", fifo] => fifoWatch fifo
   | ["pread-eintr", file] => preadEintr file; return 0
@@ -4237,6 +4328,7 @@ def main (args : List String) : IO UInt32 := do
        ("locks", locks t dir),
        ("kq", kq t dir),
        ("exits", exits t),
+       ("exitWaits", exitWaits t),
        ("hiddenParts", hiddenParts t),
        ("sessions", sessions t),
        ("sessionLeaders", sessionLeaders t),
@@ -4260,6 +4352,7 @@ def main (args : List String) : IO UInt32 := do
        ("onces", onces t),
        ("terminalPaths", terminalPaths t dir),
        ("unreaped", unreaped t),
+       ("traced", traced t),
        ("term", term t),
        ("termStops", termStops t)]
     for (name, run) in sections do

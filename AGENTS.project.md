@@ -272,8 +272,9 @@ Other users, if any, are not known here.
   before it lets the helper go on, or to hold the helper as it publishes its
   record,
   `tests watch-refused` to
-  fail one of `watchSession`'s registrations and `tests short-pidinfo` to give
-  `processStart` a short `proc_pidinfo` result); the exit status is the number of
+  fail one of `watchSession`'s registrations, `tests short-pidinfo` to give
+  `processStart` a short `proc_pidinfo` result and `tests traced-wait` to continue a
+  traced child once a `waitpid` is given its stop); the exit status is the number of
   failures, at most 255. The run has a deadline (`deadlineSeconds`), past which
   a watchdog thread names the section that was running and ends it with 255
   (most waits in the tests end only when the binding under test works; a

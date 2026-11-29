@@ -78,16 +78,28 @@ static int new_kqueue(void) {
     return kq;
 }
 
+/* Whether `pid` names one process to watch: a positive `pid_t`. EVFILT_PROC
+   takes a watch of 0, the kernel's task, whose exit never comes. */
+static int one_process(uint32_t pid) {
+    return pid > 0 && pid <= INT32_MAX;
+}
+
+/* A watch of the exit of `pid` on `kq`, once: 0 or the errno, EINVAL for a `pid`
+   that names no one process. */
+static int exit_watch(int kq, uint32_t pid) {
+    if (!one_process(pid)) return EINVAL;
+    return change(kq, pid, EVFILT_PROC, EV_ADD | EV_ONESHOT, NOTE_EXIT, NULL) != 0 ? errno : 0;
+}
+
 /* `watchSession`'s registrations on `kq`, and `fd` made non-blocking, the last
  * step, so that a failure before it leaves `fd` as it was: 0 or the errno;
  * `*exited` when the process watch said ESRCH. */
 static int session_watches(int kq, uint32_t pid, int fd, uint8_t has_dir, int dir, int *exited) {
     if (change(kq, (uintptr_t)fd, EVFILT_READ, EV_ADD, 0, NULL) != 0) return errno;
     if (has_dir && change(kq, (uintptr_t)dir, EVFILT_VNODE, EV_ADD | EV_CLEAR, NOTE_WRITE, NULL) != 0) return errno;
-    if (change(kq, pid, EVFILT_PROC, EV_ADD | EV_ONESHOT, NOTE_EXIT, NULL) != 0) {
-        if (errno != ESRCH) return errno;
-        *exited = 1;
-    }
+    int e = exit_watch(kq, pid);
+    if (e == ESRCH) *exited = 1;
+    else if (e != 0) return e;
     int flags = fcntl(fd, F_GETFL);
     if (flags < 0 || fcntl(fd, F_SETFL, flags | O_NONBLOCK) != 0) return errno;
     return 0;
@@ -99,7 +111,9 @@ LEAN_EXPORT lean_obj_res lean_posix_watch_session(uint32_t pid, uint32_t fd, uin
     int e = 0, exited = 0, kq = -1;
     /* Before the kqueue is made: it takes the lowest free number, which a
      * closed `fd` or `dir` may be. */
-    if (fcntl((int)fd, F_GETFD) < 0 || (has_dir && fcntl((int)dir, F_GETFD) < 0))
+    if (!one_process(pid))
+        e = EINVAL;
+    else if (fcntl((int)fd, F_GETFD) < 0 || (has_dir && fcntl((int)dir, F_GETFD) < 0))
         e = errno;
     else if ((kq = new_kqueue()) < 0)
         e = errno;
@@ -244,7 +258,7 @@ LEAN_EXPORT lean_obj_res lean_posix_kq_wait_until(uint32_t kq, uint8_t forever, 
 }
 
 LEAN_EXPORT lean_obj_res lean_posix_watch_exit(uint32_t kq, uint32_t pid) {
-    uint32_t r = change((int)kq, pid, EVFILT_PROC, EV_ADD | EV_ONESHOT, NOTE_EXIT, NULL) != 0 ? (uint32_t)errno : 0;
+    uint32_t r = (uint32_t)exit_watch((int)kq, pid);
     return lean_io_result_mk_ok(lean_box_uint32(r));
 }
 
@@ -258,7 +272,8 @@ LEAN_EXPORT lean_obj_res lean_posix_await_exits(uint32_t kq, uint32_t n) {
     struct kevent e[64];
     uint32_t left = n, r = 0;
     while (left > 0) {
-        int got = kevent((int)kq, NULL, 0, e, 64, NULL);
+        /* Room for no more than are still awaited: what is read is gone from `kq`. */
+        int got = kevent((int)kq, NULL, 0, e, left < 64 ? (int)left : 64, NULL);
         if (got < 0) {
             if (errno == EINTR) continue;
             r = (uint32_t)errno;

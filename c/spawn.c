@@ -57,18 +57,6 @@ static int one_process(uint32_t pid) {
     return pid > 0 && pid <= INT32_MAX;
 }
 
-LEAN_EXPORT lean_obj_res lean_posix_waitpid(uint32_t pid) {
-    if (!one_process(pid)) return lean_io_result_mk_error(lean_decode_io_error(EINVAL, NULL));
-    int s = 0, r;
-    do r = waitpid((pid_t)pid, &s, 0);
-    while (r < 0 && errno == EINTR);
-    if (r < 0) return lean_io_result_mk_error(lean_decode_io_error(errno, NULL));
-    /* A stop report (traced child) has no exit status: its low 7 bits, 0x7f,
-       come back as the signal, 128 + 127, as before. */
-    uint32_t v = WIFEXITED(s) ? (uint32_t)WEXITSTATUS(s) : 128u + (uint32_t)(s & 0x7f);
-    return lean_io_result_mk_ok(lean_box_uint32(v));
-}
-
 /* The raw status of the child's end: a stop or continue report (low 7 bits
    _WSTOPPED) is passed by and the wait goes on. */
 LEAN_EXPORT lean_obj_res lean_posix_wait_status(uint32_t pid) {

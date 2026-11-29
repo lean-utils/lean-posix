@@ -136,7 +136,10 @@
  * a watch of a process's exit first closes descriptor 202 and waits for that
  * process's end (leaving it unreaped, or, where the kernel reaps it, on a kqueue
  * of its own), then makes the watch and says on stderr whether it failed with
- * ESRCH. A hook that cannot do its part ends its
+ * ESRCH. With LEAN_POSIX_TEST_CONTINUE_TRACED set
+ * (`tests traced-wait`), a `waitpid` that is given a stop, a traced child's,
+ * says so on stderr and continues the child (PT_CONTINUE, no signal) before it
+ * returns the stop. A hook that cannot do its part ends its
  * process with status 9.
  */
 #include <errno.h>
@@ -154,6 +157,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/event.h>
+#include <sys/ptrace.h>
 #include <sys/stat.h>
 #include <sys/sysctl.h>
 #include <sys/wait.h>
@@ -265,6 +269,16 @@ static int sized_fstat(int fd, struct stat *st) {
     if (r == 0 && size && S_ISREG(st->st_mode)) {
         st->st_size = (off_t)atoll(size);
         if (!said++) say("probe: size changed\n");
+    }
+    return r;
+}
+
+static pid_t continued_waitpid(pid_t pid, int *status, int options) {
+    pid_t r = waitpid(pid, status, options);
+    if (r > 0 && status && WIFSTOPPED(*status) && getenv("LEAN_POSIX_TEST_CONTINUE_TRACED")) {
+        static const char m[] = "probe: wait given a stop, continued\n";
+        (void)write(STDERR_FILENO, m, sizeof m - 1); /* this library's own calls are not interposed */
+        if (ptrace(PT_CONTINUE, r, (caddr_t)1, 0) != 0) _exit(9);
     }
     return r;
 }
@@ -838,6 +852,11 @@ __attribute__((used, section("__DATA,__interpose"))) static const struct {
     int (*replacement)(int, struct stat *);
     int (*replacee)(int, struct stat *);
 } interposed_fstat = {sized_fstat, fstat};
+
+__attribute__((used, section("__DATA,__interpose"))) static const struct {
+    pid_t (*replacement)(pid_t, int *, int);
+    pid_t (*replacee)(pid_t, int *, int);
+} interposed_waitpid = {continued_waitpid, waitpid};
 
 __attribute__((used, section("__DATA,__interpose"))) static const struct {
     int (*replacement)(idtype_t, id_t, siginfo_t *, int);
