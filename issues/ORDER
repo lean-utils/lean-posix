@@ -3,6 +3,7 @@
 4xdv4g lean-posix: bind non-blocking descriptors, one read and write with errno, open, ttyname and an unreaped wait
 mnbhzw lean-posix: trySpawn leaves the child the parent's ignored signals and mask, unlike Lean's spawn
 ybs2ri lean-posix: killSession leaves running a member whose audit token macOS refuses, such as a setuid program a kill by pid ended
+3mtykk lean-posix: an ExitWatch built by hand, or one whose kq the caller used, can still act on a reused descriptor number
 n77rdd lean-posix: test the exec acknowledgement's failed wait, refused watch of an exited helper and the helper's own watch report
 u3tzui lean-posix: readAt and readFileAt block for ever on a FIFO without a writer
 bohdj3 lean-posix: reads and writes of 2 GiB or more fail or do nothing
@@ -25,7 +26,6 @@ svv533 lean-posix: `enter` and `reenter` spin in the background under TOSTOP whe
 afewcg lean-posix: `leave` does not finish a short or interrupted write of what leaves the screen
 rkrttl lean-posix: AuditToken's retry recipe can give up on, or never end for, a child that execs
 uyrzdg lean-posix: decide the low or unproven audit findings: fix, state or dismiss
-3mtykk lean-posix: an ExitWatch built by hand, or one whose kq the caller used, can still act on a reused descriptor number
 4bzo6s lean-posix: docs claim more than the code does (terminal restore on exit, a failed ctty spawn, the setsid stage, exec after defaultPipe)
 alityj lean-posix: record the owner's accepted limits in DECISIONS.md and state each one where its caller reads it
 
