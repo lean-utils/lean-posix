@@ -32,5 +32,3 @@ rvi6iy lean-posix: other kqueues also set close-on-exec again, clearing close-on
 ct5jjq term: an ending path that does not end the process after a refused restore leaves a left screen counted as entered
 
 ## Needs a decision
-
-jylqfy lean-posix: a `leave` on another thread waits while a `termCtl` call is blocked in a write
