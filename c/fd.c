@@ -23,6 +23,7 @@
 /* The errnos Posix/Fd.lean writes as numbers. */
 _Static_assert(ENOENT == 2, "ENOENT is 2");
 _Static_assert(EINTR == 4, "EINTR is 4");
+_Static_assert(ENXIO == 6, "ENXIO is 6");
 _Static_assert(EBADF == 9, "EBADF is 9");
 _Static_assert(EISDIR == 21, "EISDIR is 21");
 _Static_assert(EINVAL == 22, "EINVAL is 22");
@@ -76,7 +77,7 @@ LEAN_EXPORT lean_obj_res lean_posix_read(uint32_t fd, size_t n) {
     return lean_io_result_mk_ok(b);
 }
 
-/* `pread` of at most `n` bytes from `offset`. No file holds a byte at the largest
+/* `pread` of at most `n` bytes from `offset`, retried past EINTR. No file holds a byte at the largest
    `off_t` or past it, and a larger offset would be negative as an `off_t`: from
    there it reads nothing, by a read of no bytes at 0, which still fails as a read
    of the descriptor does (a directory's EISDIR). */
@@ -87,8 +88,20 @@ static ssize_t read_from(int fd, void *buf, size_t n, uint64_t offset) {
         errno = EINVAL;
         return -1;
     }
-    if (offset >= (uint64_t)INT64_MAX) return pread(fd, buf, 0, 0);
-    return pread(fd, buf, n, (off_t)offset);
+    if (offset >= (uint64_t)INT64_MAX) {
+        n = 0;
+        offset = 0;
+    }
+    ssize_t r;
+    do r = pread(fd, buf, n, (off_t)offset);
+    while (r < 0 && errno == EINTR);
+    return r;
+}
+
+/* The open of a file to `read_from`. Without O_NONBLOCK that of a FIFO waits for
+   a writer, and that of a serial line for its carrier. */
+static int open_to_read(b_lean_obj_arg path) {
+    return open(lean_string_cstr(path), O_RDONLY | O_NONBLOCK | O_CLOEXEC);
 }
 
 /* The most to ask of a read of at most `n` bytes at `offset` of the file `st`
@@ -113,7 +126,7 @@ static lean_object *buffer_for(size_t most) {
 LEAN_EXPORT lean_obj_res lean_posix_read_at(b_lean_obj_arg path, uint64_t offset, size_t n) {
     struct stat st;
     lean_object *b = NULL;
-    int fd = has_nul(path) ? -1 : open(lean_string_cstr(path), O_RDONLY | O_CLOEXEC);
+    int fd = has_nul(path) ? -1 : open_to_read(path);
     if (fd >= 0) {
         if (fstat(fd, &st) == 0) {
             size_t most = most_from(&st, offset, n);
@@ -140,7 +153,7 @@ LEAN_EXPORT lean_obj_res lean_posix_read_file_at_raw(b_lean_obj_arg path, uint64
     lean_object *res = NULL;
     uint32_t e = 0;
     int nul = has_nul(path);
-    int fd = nul ? -1 : open(lean_string_cstr(path), O_RDONLY | O_CLOEXEC);
+    int fd = nul ? -1 : open_to_read(path);
     if (fd < 0) e = nul ? EINVAL : (uint32_t)errno;
     else if (fstat(fd, &st) != 0) {
         e = (uint32_t)errno;

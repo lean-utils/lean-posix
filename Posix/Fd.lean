@@ -45,18 +45,21 @@ opaque read (fd : UInt32) (n : USize) : IO ByteArray
 /-- At most `n` bytes of `path` from `offset`; none past its end (any `offset` of
 2^63-1, the largest `off_t`, or above is past it), with no file, or for a `path`
 with a NUL byte, or on an error. The file is opened and closed again, so nothing
-stays open between reads.
+stays open between reads, and a `pread` that EINTR interrupts is made again. The
+open is non-blocking (O_NONBLOCK): it does not wait for a FIFO's writer, and the
+`pread` of a FIFO fails, with a writer or without one. So does that of a terminal's
+device; another device whose read would wait may fail it instead, which gives none
+too.
 
 Of a regular file it asks for, and allocates, no more than the file holds past
 `offset` by the size `fstat` gives after the open: a file that grows after that
 look gives no more for it, and a file system whose file holds more than its size
 says gives no more than the size. Of a directory or a FIFO, and from an `offset`
-past the end of every file, it allocates no bytes (the open of a FIFO still waits
-for a writer). For anything else, such as a device, whose size bounds nothing, all
-`n` bytes are allocated before the read, as `read` says. A read of more than
-2^31-1 bytes, which macOS refuses, gives none, with nothing allocated for it: of a
-device when `n` is more, of a regular file when both `n` and what it holds past
-`offset` are. -/
+past the end of every file, it allocates no bytes. For anything else, such as a
+device, whose size bounds nothing, all `n` bytes are allocated before the read, as
+`read` says. A read of more than 2^31-1 bytes, which macOS refuses, gives none,
+with nothing allocated for it: of a device when `n` is more, of a regular file
+when both `n` and what it holds past `offset` are. -/
 @[extern "lean_posix_read_at"]
 opaque readAt (path : @& String) (offset : UInt64) (n : USize) : IO ByteArray
 
@@ -80,18 +83,22 @@ for the file's device, inode and size, `pread`s at most `n` bytes from `offset` 
 it and closes it, so all four are of the one file the open found, even when the
 path is renamed over or the file truncated meanwhile. Bytes past the end are none,
 from any `offset` of 2^63-1, the largest `off_t`, or above included;
-the size is the one `fstat` gave just before the read. Of a regular file no more
-than that size implies is asked for or allocated, so one that grows in between
-gives no more for it, and one that shrinks may give fewer; a file system whose
-file holds more than its size says gives no more than the size. Of a directory or
-a FIFO (whose open still waits for a writer), and from those offsets of 2^63-1 or
-above, no bytes are allocated; for anything else, such as a device, all `n` are,
-before the read, as `read` says. A read of more than 2^31-1 bytes, which macOS
-refuses, is EINVAL (22), with nothing allocated for it: of a device when `n` is
-more, of a regular file when both `n` and what it holds past `offset` are. Else
+the size is the one `fstat` gave just before the read. The open is non-blocking
+(O_NONBLOCK), so it does not wait for a FIFO's writer, and a `pread` that EINTR
+interrupts is made again. Of a regular file no more than that size implies is
+asked for or allocated, so one that grows in between gives no more for it, and one
+that shrinks may give fewer; a file system whose file holds more than its size
+says gives no more than the size. Of a directory or a FIFO, and from those offsets
+of 2^63-1 or above, no bytes are allocated; for anything else, such as a device,
+all `n` are, before the read, as `read` says. A read of more than 2^31-1 bytes,
+which macOS refuses, is EINVAL (22), with nothing allocated for it: of a device
+when `n` is more, of a regular file when both `n` and what it holds past `offset`
+are. Else
 the errno of the open, `fstat` or `pread`: `noSuchFile` when nothing is at `path`,
-EISDIR (21) for a directory, at any `offset`; ESPIPE (29) for a FIFO; or EINVAL
-(22), nothing opened, for a `path` with a NUL byte. -/
+EISDIR (21) for a directory, at any `offset`; ESPIPE (29) for a FIFO, with a
+writer or without one; ENXIO (6) from the `pread` of a terminal's device; EAGAIN
+(35) is what another device whose read would wait may give; or EINVAL (22),
+nothing opened, for a `path` with a NUL byte. -/
 def readFileAt (path : System.FilePath) (offset : UInt64) (n : USize) :
     IO (Except UInt32 FileAt) := do
   return (← readFileAtRaw path.toString offset n).map fun (dev, ino, size, bytes) =>

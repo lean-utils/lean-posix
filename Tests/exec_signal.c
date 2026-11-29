@@ -28,7 +28,9 @@
  * first `read` of it is preceded by a read of one byte, as by a second reader
  * that came between the caller's look at the pipe and its `read`; a second
  * `read` of it, which could wait for ever for that byte, ends the process with
- * status 3. With LEAN_POSIX_TEST_KILL_PID set to a pid (`tests kill-faults`),
+ * status 3. With LEAN_POSIX_TEST_EINTR_PREAD set (`tests pread-eintr`), the first
+ * and the third `pread` fail with EINTR, reading nothing, each saying so on
+ * stderr. With LEAN_POSIX_TEST_KILL_PID set to a pid (`tests kill-faults`),
  * LEAN_POSIX_TEST_KILL_FAULT says what meets a `killSession` of it:
  * "signal-eperm" refuses every signal of it by audit token with EPERM, as for a
  * process that is not the caller's, and "signal-eperm-once" and
@@ -216,6 +218,19 @@ static int interrupted(int *done, const char *call) {
     (void)write(STDERR_FILENO, line, (size_t)n); /* this library's own calls are not interposed */
     errno = EINTR;
     return 1;
+}
+
+/* With LEAN_POSIX_TEST_EINTR_PREAD set, the first `pread`, and the third, fail
+   with EINTR: the first try of each of two calls that retry. */
+static ssize_t interrupted_pread(int fd, void *buf, size_t n, off_t offset) {
+    static int calls = 0; /* one thread reads */
+    if (getenv("LEAN_POSIX_TEST_EINTR_PREAD") && calls < 4 && calls++ % 2 == 0) {
+        static const char m[] = "probe: pread interrupted\n";
+        (void)write(STDERR_FILENO, m, sizeof m - 1); /* this library's own calls are not interposed */
+        errno = EINTR;
+        return -1;
+    }
+    return pread(fd, buf, n, offset);
 }
 
 static int interrupted_waitid(idtype_t type, id_t id, siginfo_t *info, int options) {
@@ -777,6 +792,11 @@ __attribute__((used, section("__DATA,__interpose"))) static const struct {
     ssize_t (*replacement)(int, void *, size_t);
     ssize_t (*replacee)(int, void *, size_t);
 } interposed_read = {robbed_read, read};
+
+__attribute__((used, section("__DATA,__interpose"))) static const struct {
+    ssize_t (*replacement)(int, void *, size_t, off_t);
+    ssize_t (*replacee)(int, void *, size_t, off_t);
+} interposed_pread = {interrupted_pread, pread};
 
 __attribute__((used, section("__DATA,__interpose"))) static const struct {
     int (*replacement)(idtype_t, id_t, siginfo_t *, int);

@@ -1,6 +1,5 @@
 ## Next, in order
 
-u3tzui lean-posix: readAt and readFileAt block for ever on a FIFO without a writer
 yn3kcg lean-posix: openEvents and watch block for ever on a FIFO without a writer
 bohdj3 lean-posix: reads and writes of 2 GiB or more fail or do nothing
 enshl2 lean-posix: the file reads trust a regular file's size, which a file system may understate
@@ -34,5 +33,8 @@ loj44w lean-posix: trySpawn's doc comment says an inherited SIGCHLD ignore loses
 ztty7u lean-posix: decide the low findings of the publication audit: fix, state or dismiss
 
 ## Proposed
+
+kvpc6e lean-posix: a leased regular file may fail the non-blocking open of readAt and readFileAt
+irb5rh lean-posix: opening a caller's path to a terminal can make it the controlling terminal
 
 ## Needs a decision

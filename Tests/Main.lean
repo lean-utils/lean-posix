@@ -294,6 +294,48 @@ def hugeReads (t : T) (dir : System.FilePath) : IO Unit := do
   t.check "the end of such a file is read with a huge n"
     (match r with | .ok f => f.bytes.data == #[0, 0, 0] && f.size == size.toUInt64 | .error _ => false)
 
+/-- `tests fifo-read FIFO`: `readAt` and `readFileAt` of a FIFO without a writer
+and of a pty's slave. In a process of its own, whose watchdog ends it when an
+open waits, and which leads no session, so the slave cannot become its
+controlling terminal. -/
+def fifoRead (fifo : String) : IO UInt32 := do
+  watchdogSection "reading a FIFO without a writer"
+  startWatchdog 60 -- delay: test deadline: this child, whose opens wait for ever when they block
+  IO.println s!"{(← readAt fifo 0 8).size} {sayErrno (← readFileAt fifo 0 8)}"
+  let .ok (master, slave) ← openPty | return 2
+  let .ok name ← ttyName slave | return 3
+  IO.println s!"{(← readAt name 0 8).size} {sayErrno (← readFileAt name 0 8)}"
+  close slave; close master
+  return 0
+
+/-- `tests pread-eintr FILE`, run with `Tests/exec_signal.c`'s hooks inserted,
+which interrupt the first `pread` of each of its two reads. -/
+def preadEintr (file : String) : IO Unit := do
+  let r := text (← readAt file 2 3)
+  match ← readFileAt file 2 3 with
+  | .ok f => IO.println s!"{r} {text f.bytes}"
+  | .error e => IO.println s!"{r} errno {e}"
+
+/-- Reads by path that wait for no writer, and go on past EINTR. -/
+def pathReads (t : T) (dir : System.FilePath) : IO Unit := do
+  let self := (← IO.appPath).toString
+  let fifo := (dir / "lonely").toString
+  let made ← IO.Process.output { cmd := "/usr/bin/mkfifo", args := #[fifo] }
+  t.check "a FIFO without a writer is made" (made.exitCode == 0) made.stderr
+  let out ← IO.Process.output { cmd := self, args := #["fifo-read", fifo] }
+  t.check "readAt and readFileAt do not wait for a FIFO's writer: none and ESPIPE; of a terminal, none and ENXIO"
+    (out.exitCode == 0 && out.stdout == "0 29\n0 6\n") s!"{out.exitCode} {out.stdout.quote} {out.stderr.quote}"
+  let file := dir / "interrupted"
+  IO.FS.writeFile file "0123456789"
+  let lib := ((← IO.appPath).parent.getD ".") / "lean-posix-exec-signal.dylib"
+  let out ← IO.Process.output
+    { cmd := self, args := #["pread-eintr", file.toString],
+      env := #[("DYLD_INSERT_LIBRARIES", some lib.toString), ("LEAN_POSIX_TEST_EINTR_PREAD", some "1")] }
+  t.check "readAt and readFileAt go on past EINTR"
+    (out.exitCode == 0 && out.stdout == "234 234\n"
+      && out.stderr == "probe: pread interrupted\nprobe: pread interrupted\n")
+    s!"{out.exitCode} {out.stdout.quote} {out.stderr.quote}"
+
 /-- `appendLine`: a new file, a file whose last line is whole, one whose last line
 is cut, one replaced by rename, a megabyte at once, and what it refuses. -/
 def appends (t : T) (dir : System.FilePath) : IO Unit := do
@@ -3530,6 +3572,8 @@ def main (args : List String) : IO UInt32 := do
     IO.println (text (← drainNow 200))
     return 0
   | ["once-hooks"] => onceHooks; return 0
+  | ["fifo-read", fifo] => fifoRead fifo
+  | ["pread-eintr", file] => preadEintr file; return 0
   | ["unreaped-refused"] => unreapedRefused; return 0
   | ["once-gone"] => onceGone; return 0
   | ["once-emfile"] => onceEmfile
@@ -4022,6 +4066,7 @@ def main (args : List String) : IO UInt32 := do
        ("fds", fds t dir),
        ("fileAt", fileAt t dir),
 ("hugeReads", hugeReads t dir),
+       ("pathReads", pathReads t dir),
        ("appends", appends t dir),
        ("refusals", refusals t dir),
        ("pty", pty t),
