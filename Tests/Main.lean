@@ -1367,8 +1367,8 @@ def kq (t : T) (dir : System.FilePath) : IO Unit := do
     t.check name
       (out.exitCode == 0 && out.stdout == want) s!"{out.exitCode} {out.stdout.quote} {out.stderr.quote}"
   let out ← IO.Process.output { cmd := "/bin/sh", args := #["-c", "ulimit -S -n 64 && exec \"$0\" kq-emfile", self] }
-  t.check "with no descriptor left, watchSession and kqOpen give EMFILE, watchExits fails each pid once with it and its wait gives it"
-    (out.exitCode == 0 && out.stdout == "24 24 true ok 24 24 24\n") s!"{out.exitCode} {out.stdout.quote} {out.stderr.quote}"
+  t.check "with no descriptor left, watchSession, kqOpen and a second watchExit of a pid give EMFILE, the first watch kept, watchExits fails each pid once with it and its wait gives it"
+    (out.exitCode == 0 && out.stdout == "24 24 true ok 24 24 24 0 24 24 true\n") s!"{out.exitCode} {out.stdout.quote} {out.stderr.quote}"
   for (mode, errno_) in [("kq-first", "9"), ("kq-takes-0", "22")] do
     let out ← IO.Process.output { cmd := self, args := #["kq-setup-closed", mode] }
     t.check s!"kqSetup with stdin closed ({mode}) gives {errno_} and still watches SIGWINCH and SIGCONT"
@@ -1684,6 +1684,33 @@ def exitWaits (t : T) : IO Unit := do
     close k
     discard <| waitpid a
     discard <| waitpid b
+  -- A second watch of a pid whose watch is on the kqueue: 0 while it lives, and
+  -- once it has exited, reaped or not, ESRCH, its exit left to be read once.
+  for reaped in [false, true] do
+    let (r, wr) ← Posix.pipe
+    let a ← spawn #["/bin/cat"] #[] r (keep := some #[])
+    close r
+    let k ← newKq
+    let first ← watchExit k a
+    let before ← lowestFree
+    let live ← watchExit k a
+    let between ← lowestFree
+    close wr
+    let ended ← waitUnreaped a
+    if reaped then discard <| waitpid a
+    let then_ ← lowestFree
+    let again ← watchExit k a
+    let after ← lowestFree
+    let left ← kqWait k true
+    let nothing ← kqWait k true
+    let read ← watchExit k a
+    let state := if reaped then "reaped" else "not yet reaped"
+    t.check s!"watchExit again on a live process gives 0, and once it exited ({state}) ESRCH, its unread exit read once after"
+      (first == 0 && live == 0 && before == between && ended == .ok () && again == 3 && then_ == after
+        && left == .ok { exited := #[a] } && nothing == .ok {} && read == 3)
+      s!"{first} {live} {before} {between} {repr ended} {again} {then_} {after} {repr left} {repr nothing} {read}"
+    close k
+    unless reaped do discard <| waitpid a
 
 def kqView (t : T) (dir : System.FilePath) : IO Unit := do
   let k ← newKq
@@ -3922,6 +3949,10 @@ def main (args : List String) : IO UInt32 := do
   | ["kq-emfile"] =>
     let me ← IO.Process.getPID
     let (r, _) ← Posix.pipe
+    let held ← newKq
+    let (input, wr) ← Posix.pipe
+    let child ← spawn #["/bin/cat"] #[] input (keep := some #[])
+    close input
     -- Every descriptor taken, in at most 100 dups under the limit of 64.
     let mut taken : List UInt32 := []
     for _ in [0:100] do
@@ -3934,9 +3965,21 @@ def main (args : List String) : IO UInt32 := do
     let first ← w.wait
     w.close
     let waits := (first, ← w.waitAny, ← (← watchExits #[]).wait)
+    -- A first watch of a pid needs no descriptor, a second one does.
+    let fresh ← watchExit held child
+    let again ← watchExit held child
+    -- The watch the refused call left, not one made anew, reports the exit.
+    close wr
+    let ended ← waitUnreaped child
+    -- The one `wr` left free taken again: of the exited process too, EMFILE.
+    let .ok _ ← dupPrivate r | return 3
+    let exited ← watchExit held child
+    let left ← kqWait held true
+    let kept := ended == .ok () && left == .ok { exited := #[child] }
+    discard <| waitpid child
     let some last := taken.head? | return 1
     close last
-    IO.println s!"{sayErrno session} {sayErrno kq} {failed} {sayErrno (← kqOpen)} {waits.1} {waits.2.1} {waits.2.2}"
+    IO.println s!"{sayErrno session} {sayErrno kq} {failed} {sayErrno (← kqOpen)} {waits.1} {waits.2.1} {waits.2.2} {fresh} {again} {exited} {kept}"
     return 0
   | ["kq-setup-closed", mode] =>
     -- Stdin closed here, before the kqueue takes its number or after.

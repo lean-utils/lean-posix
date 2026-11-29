@@ -257,8 +257,36 @@ LEAN_EXPORT lean_obj_res lean_posix_kq_wait_until(uint32_t kq, uint8_t forever, 
     return lean_io_result_mk_ok(p);
 }
 
+/* `watchExit`. A kqueue holds one watch of a pid, and an EV_ADD of a pid it holds
+ * changes that watch without looking the pid up again: for a process that has
+ * exited, its exit unread, it says 0 (macOS 27.2). So a pid whose watch `kq` holds
+ * is first watched on a kqueue of the call's own, whose answer is a new watch's.
+ *
+ * EV_ENABLE is the question: ENOENT when `kq` holds no watch of the pid. It
+ * changes a held watch as the EV_ADD does, so it names NOTE_EXIT too; no watch
+ * made here is disabled or has other flags or a udata.
+ *
+ * The last EV_ADD runs for a held watch too: another thread may have read the
+ * exit meanwhile, and then no watch is left to answer for.
+ *
+ * Not caught: a pid that a new process took while the old exit is unread, which
+ * the question finds live (the doc comment's known defect). */
+static int exit_watch_again(int kq, uint32_t pid) {
+    if (!one_process(pid)) return EINVAL;
+    if (change(kq, pid, EVFILT_PROC, EV_ENABLE, NOTE_EXIT, NULL) != 0) {
+        if (errno != ENOENT) return errno;
+    } else {
+        int own = new_kqueue();
+        if (own < 0) return errno;
+        int e = exit_watch(own, pid);
+        close(own);
+        if (e != 0) return e;
+    }
+    return exit_watch(kq, pid);
+}
+
 LEAN_EXPORT lean_obj_res lean_posix_watch_exit(uint32_t kq, uint32_t pid) {
-    uint32_t r = (uint32_t)exit_watch((int)kq, pid);
+    uint32_t r = (uint32_t)exit_watch_again((int)kq, pid);
     return lean_io_result_mk_ok(lean_box_uint32(r));
 }
 

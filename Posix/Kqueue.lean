@@ -250,7 +250,20 @@ watched, ESRCH (3) when no live process has that pid, one that exited and is not
 reaped yet included, EINVAL (22), nothing watched, when `pid` is 0 or above
 2^31-1, which name no one process, or the errno of another failure. The watch
 holds the process, not its pid: a process that takes the pid after this one exited
-is not reported. -/
+is not reported.
+
+`kq` holds one watch of a pid. A call for a pid whose watch it still holds, no
+exit of it read, keeps that watch: 0 while the process lives, and ESRCH once it
+has exited, reaped or not, the exit left to be read. Such a call makes a kqueue of
+its own and closes it: when none can be had, it gives the errno of that (EMFILE,
+24, when this process has no descriptor left), whether the process lives or not,
+the watch on `kq` kept.
+
+Known defect (reproduced by a probe on macOS 27.2, not in `lake test`): when a new
+process has taken the pid while the old one's exit is unread, the call gives 0
+and `kq` still holds the old watch. The one event that comes is the old exit,
+under the pid the new process now has, and the new process's exit never comes from
+this watch. -/
 @[extern "lean_posix_watch_exit"]
 opaque watchExit (kq pid : UInt32) : IO UInt32
 
