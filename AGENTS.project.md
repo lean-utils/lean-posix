@@ -148,12 +148,15 @@ Modules, each under `Posix/`, all in `namespace Posix`:
   exits (`kqOpen` and `kqSetup`, each with the errno on failure; `watch`, `watchExit`, `unwatchExit`, `kqWait`,
   `kqWaitFor` and their `KqEvents`); the exits of processes that need not be children
   (`watchExits`, `ExitWatch`, `ExitWatch.forget`, `ExitWatch.wait`,
-  `awaitExits`); catchable signals as events, each caught by a no-op handler
+  `ExitWatch.waitAny`, `ExitWatch.close`, `ExitWatch.standIn` for a consumer's
+  tests, `awaitExits`); catchable signals as events, each caught by a no-op handler
   that exec resets (`catchSignals`, `nextSignal`). Its C is `c/kqueue.c`,
   with `struct kevent`, `struct sigaction` and the constants from the SDK's
-  headers; `ExitWatch`'s bookkeeping is Lean, its kqueue owned by a state
-  under a `Std.Mutex`, so one `wait` closes it
-  (`docs/decisions/0009-exit-watch-taken.md`).
+  headers; `ExitWatch`'s bookkeeping is Lean, its kqueue owned by a private
+  state under a `Std.Mutex`, so one `wait`, `waitAny` or `close` closes it and
+  it gives no consumer its number (`docs/decisions/0009-exit-watch-taken.md`,
+  `0016-exit-watch-hidden.md`; `Tests/MustFail/ExitWatchHidden.lean` must not
+  compile).
 - `Term.lean`: `termCtl` (one entry point by a `TermOp`: enter with a
   `TermMouse` mode, take it again after a stop, leave, install signal handlers,
   hand the terminal across exec, as `LEAN_POSIX_TERMIOS` in the exec's own
@@ -271,7 +274,9 @@ Other users, if any, are not known here.
   a watchdog thread names the section that was running and ends it with 255
   (most waits in the tests end only when the binding under test works; a
   stopped run, and the run's children, it does not end). Some tests run system programs (for
-  example `stat(1)`) to compare results.
+  example `stat(1)`) to compare results. One (`hiddenParts`) runs `lean` on
+  `Tests/MustFail/ExitWatchHidden.lean`, which must give an error on each line
+  it marks and on no other.
 - `lake exe spawnstress ROUNDS SPAWNS THREADS [KIND,...]`
   (`Diag/SpawnStress.lean`): a diagnostic stress run of `trySpawn` in fresh
   processes whose other threads call into libSystem, counting each child's

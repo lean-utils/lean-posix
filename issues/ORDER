@@ -1,6 +1,5 @@
 ## Next, in order
 
-3mtykk lean-posix: an ExitWatch built by hand, or one whose kq the caller used, can still act on a reused descriptor number
 n77rdd lean-posix: test the exec acknowledgement's failed wait, refused watch of an exited helper and the helper's own watch report
 u3tzui lean-posix: readAt and readFileAt block for ever on a FIFO without a writer
 bohdj3 lean-posix: reads and writes of 2 GiB or more fail or do nothing

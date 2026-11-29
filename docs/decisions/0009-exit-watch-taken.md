@@ -2,6 +2,11 @@
 
 Date: 2026-11-29 (item nfixjs)
 
+Superseded in part by `0016-exit-watch-hidden.md`: the descriptor and the
+constructor are private since, so the public parts are gone, and of the limits
+below only that code closing a number it does not own can close the kqueue's.
+The taken state stands.
+
 ## Context
 
 `ExitWatch` was a plain structure. `wait` closed `kq` and left the value usable,
