@@ -40,6 +40,8 @@ extern char **environ;
 #define ENTER SCREEN "\x1b[?1000h\x1b[?1006h"
 #define ENTER_MOTION SCREEN "\x1b[?1003h\x1b[?1006h"
 #define MOUSE_OFF "\x1b[?1006l\x1b[?1003l\x1b[?1000l"
+/* What `reenter` writes before the screen of `enter`. */
+#define AGAIN CANCEL MOUSE_OFF
 #define LEAVE                                                                                                       \
     CANCEL "\x1b[?1006l\x1b[?1003l\x1b[?1000l\x1b]22;\x1b\\\x1b[0m\x1b[?7h\x1b[?25h\x1b[?1049l"
 
@@ -263,7 +265,7 @@ static void read_queued(void) {
 
 /* The screen taken again, and the queued key read. */
 static void reentered(void) {
-    await_tty(CANCEL ENTER);
+    await_tty(AGAIN ENTER);
     await_said("reentered 0\n");
     read_queued();
 }
@@ -305,7 +307,7 @@ static void background(const char *tests) {
     expect(drain() == 0, "bytes written in the background");
     expect_shell_modes();
     fg();
-    await_tty(CANCEL ENTER);
+    await_tty(AGAIN ENTER);
     await_said("reentered 0\n");
     await_said("ttou ignored, blocked\n");
     read_queued();
@@ -623,11 +625,26 @@ static void enter_background(const char *tests) {
     expect_shell_modes();
 }
 
+/* `reenter` into each mouse mode from another: every report `enter` can turn on
+ * goes off before the screen and the reports of the new mode. */
+static void reenter_modes(const char *tests) {
+    static const char all[] = ENTER_MOTION AGAIN SCREEN AGAIN ENTER_MOTION AGAIN ENTER LEAVE;
+    start(tests, "reenter-modes", 0);
+    close(report[1]);
+    fg();
+    await_said("entered 0, reentered 0 0 0\n");
+    exits();
+    drain_keeping();
+    expect(tty_n == sizeof all - 1 && !memcmp(tty, all, tty_n), "not all that enter and reenter write, once and in order");
+    shell = found;
+    expect_shell_modes();
+}
+
 /* Every write of `enter` and `reenter` short or interrupted
  * (`Tests/exec_signal.c`): all they write arrives, once and in order, but what
  * leaves a partial sequence in the second `reenter`, whose write fails (EIO). */
 static void short_writes(const char *tests) {
-    static const char all[] = ENTER MOUSE_OFF ENTER_MOTION CANCEL ENTER ENTER LEAVE;
+    static const char all[] = ENTER MOUSE_OFF ENTER_MOTION AGAIN ENTER MOUSE_OFF ENTER LEAVE;
     insert_library(tests);
     expect(setenv("LEAN_POSIX_TEST_SHORT_WRITES", "1", 1) == 0, "setenv");
     start(tests, "short-writes", 0);
@@ -822,6 +839,7 @@ int main(int argc, char **argv) {
     else if (!strcmp(argv[1], "enter-refused")) enter_refused(argv[2]);
     else if (!strcmp(argv[1], "enter-background")) enter_background(argv[2]);
     else if (!strcmp(argv[1], "short-writes")) short_writes(argv[2]);
+    else if (!strcmp(argv[1], "reenter-modes")) reenter_modes(argv[2]);
     else if (!strcmp(argv[1], "left-in-write")) left_in_write(argv[2]);
     else if (!strcmp(argv[1], "leave-background")) leave_background(argv[2]);
     else if (!strcmp(argv[1], "leave-refused")) leave_refused(argv[2], 0);

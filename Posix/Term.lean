@@ -101,10 +101,12 @@ inductive TermMouse where
 - `reenter mouse` takes the full screen again after the process was stopped: raw
   mode made from the terminal as found (the current mode is never read, as it may
   be the shell's), then the end of a partial escape sequence and of synchronized
-  output (CAN, ST, `ESC [ ? 2026 l`), then what `enter mouse` writes, which clears
-  the screen: the program repaints it all, and then reads with `termRead` until it
-  gives `.nothing`, as input typed while the terminal was in canonical mode raises
-  no event on `Posix.kqSetup`'s kqueue when raw mode makes it readable. The mode is set first, with SIGTTOU at
+  output (CAN, ST, `ESC [ ? 2026 l`), then every mouse report `enter` can turn on
+  turned off, whichever the screen was entered with, then what `enter mouse`
+  writes, which clears the screen: the program repaints it all, and then reads
+  with `termRead` until it gives `.nothing`, as input typed while the terminal
+  was in canonical mode raises no event on `Posix.kqSetup`'s kqueue when raw mode
+  makes it readable. The mode is set first, with SIGTTOU at
   its default action and unblocked (both put back after), so in the background
   the kernel stops the process group there, nothing written, again each time it is
   continued in the background, and the call goes through only in the foreground;

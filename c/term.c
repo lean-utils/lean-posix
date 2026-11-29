@@ -290,6 +290,8 @@ static uint32_t reenter_screen(enum mouse mouse) {
     if (e == EIO) on = 0;
     if (e != 0) return e < 0 ? 1 : (uint32_t)e;
     write_screen(cancel_seq, sizeof cancel_seq - 1);
+    /* Nothing says the reports of the mode before are off: they go off first. */
+    write_screen(mouse_off_seq, sizeof mouse_off_seq - 1);
     write_enter(mouse);
     return 0;
 }

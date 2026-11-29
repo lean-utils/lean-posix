@@ -1,6 +1,5 @@
 ## Next, in order
 
-nqhcol lean-posix: the mouse modes: reenter leaves the old reports on, and .buttons reports no drags
 fm6pjj lean-posix: waits accept pid 0, consume more exits than asked, and read a stop as an exit
 4drocr lean-posix: watchExit again on a reaped pid whose exit is unread returns 0, not ESRCH
 bntbig lean-posix: spawn edge cases: low descriptors, PATH errors, large descriptor numbers, helper writes and environment
@@ -39,5 +38,6 @@ bxe2zk lean-posix: openEvents and watch of a terminal can make it the controllin
 dokptu lean-posix: appendLine of 2 GiB or more writes nothing
 nkz4im lean-posix: rr2 takes one readFileAt result as a journal's whole tail
 ho3nw5 lean-posix: no open item collects the contract breaks for the next publication
+n4tare lean-posix: TermMouse.buttons promises drags it does not report
 
 ## Needs a decision

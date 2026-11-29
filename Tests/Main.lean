@@ -3333,6 +3333,14 @@ def handJob (mode : String) : IO UInt32 := do
     report s!"entered {first}, again {again}, reentered {re} {re2}"
     discard <| termCtl .leave
     return 0
+  | "reenter-modes" =>
+    let first ← termEnter (motion := true)
+    let off ← termCtl (.reenter .off)
+    let motion ← termCtl (.reenter .anyMotion)
+    let buttons ← termCtl (.reenter .buttons)
+    report s!"entered {first}, reentered {off} {motion} {buttons}"
+    discard <| termCtl .leave
+    return 0
   | "left-in-write" =>
     -- The handler leaves the screen during the first write, and returns.
     discard <| termCtl .installHandlers
@@ -3598,6 +3606,7 @@ def termStops (t : T) : IO Unit := do
       ("enter-refused", "an enter whose change of mode fails gives 1 and writes nothing, the screen not entered, or kept with the terminal as found"),
       ("enter-background", "enter in the background stops by SIGTTOU, having written nothing, gives 1 once continued, and goes through when called again in the foreground"),
       ("short-writes", "enter, an enter again and reenter finish short and interrupted writes, all arriving once and in order, and a write that fails otherwise drops the rest of its sequence only"),
+      ("reenter-modes", "reenter turns every mouse report enter can turn on off before the screen and the reports of its mode"),
       ("left-in-write", "nothing of the screen is written once a handler has left it during a write and returned"),
       ("leave-background", "leave in the background stops by SIGTTOU, gives EINTR once continued, and puts the terminal back as found when called again in the foreground"),
       ("leave-refused", "a leave whose restore of the mode fails gives the errno and keeps the terminal as found, which an enter keeps and a later leave puts back"),
