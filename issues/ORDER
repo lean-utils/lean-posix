@@ -24,7 +24,6 @@ ho3nw5 lean-posix: no open item collects the contract breaks for the next public
 ## Proposed
 
 bxe2zk lean-posix: openEvents and watch of a terminal can make it the controlling terminal
-dokptu lean-posix: appendLine of 2 GiB or more writes nothing
 nkz4im lean-posix: rr2 takes one readFileAt result as a journal's whole tail
 n4tare lean-posix: TermMouse.buttons promises drags it does not report
 5w5wur lean-posix: one wait does not reap a child that called PT_TRACE_ME
@@ -46,3 +45,5 @@ xgprov consumers: rr2-view and lean-tui ignore a failed `termCtl .leave`, which 
 ct5jjq term: an ending path that does not end the process after a refused restore leaves a left screen counted as entered
 
 ## Needs a decision
+
+dokptu lean-posix: appendLine of 2 GiB or more writes nothing
