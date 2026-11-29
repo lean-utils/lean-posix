@@ -355,7 +355,8 @@ static void unwatch(int kq, pid_t pid) {
    checked process's or a dead one's (`AuditToken`): the signal reaches a member
    or nothing. It is taken before the watch too: a signal by it that is sent
    finds its process still holding the pid, so that process held it when the
-   watch was made, and the watch is of the process signalled. The round blocks
+   watch was made, and the watch is of the process signalled (as far as a token
+   names one process, `AuditToken`'s 32 bits of pid version). The round blocks
    until the watch of every member the signal was sent to has said its exit,
    counting each one's once and no other event.
 

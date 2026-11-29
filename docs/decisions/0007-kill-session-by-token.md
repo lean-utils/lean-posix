@@ -30,15 +30,18 @@ Changed by item htczpn (2026-11-29, round 20261129-000501-655d, the coordinator
 and the models): the token is taken first, then the exit is watched, then
 `getsid` is checked and the signal sent. A signal by token that is sent means its
 process held the pid from the lookup to the signal, so also when the watch was
-made: the round waits for the process it signalled. Not chosen: keeping the watch
+made: the round waits for the process it signalled (as far as a token names one
+process: `AuditToken`'s 32 bits of pid version). Not chosen: keeping the watch
 first and stating the limit (below). The read of the member's start stays before
-the token. `tests kill-faults` ends a process that watches the member before it
-looked up its token; the reuse of the pid itself is not made to happen in a test.
+the token. `tests kill-faults` ends a process whose lookup, watch and signal of
+the member come in another order; the reuse of the pid itself is not made to
+happen in a test.
 
 ## What was found
 
-Measured on macOS 27.2 arm64 (xnu-13432.41.4) with a C probe in the order above,
-the child executing itself 30 times in a row:
+Measured on macOS 27.2 arm64 (xnu-13432.41.4) with a C probe in the order of
+2026-11-28 (watch, token, `getsid`, signal), the child executing itself 30 times
+in a row:
 
 - A signal by token that returned 0 ended the child in all of about 200 000
   sends; the watch, registered while the child execs, reported each exit.
