@@ -18,7 +18,7 @@
  * (POSIX_SPAWN_SETSIGDEF); every other signal is as after any exec (one the
  * caller ignores stays ignored, one it catches is at its default), and the mask
  * is the calling thread's. It ignores SIGPIPE from its start, so that a write
- * with no reader left, to FD, RECORD or stderr, is an error it handles and not
+ * with no reader left, to FD or RECORD, is an error it handles and not
  * its end, and puts the default back for its execve's, so the program starts with
  * it; after execve's that all failed it ignores it again. The helper makes FD and
  * GO close-on-exec and writes the greeting `lpctty5\n` to FD; then it calls setsid
@@ -38,10 +38,11 @@
  * here: the caller learns of it from the kernel (a kqueue's NOTE_EXEC, which it
  * registers before it writes to GO), and takes an exit without one as a program
  * not run, whether a record is on FD or not.
- * Any other first argument, or a malformed one, is refused with a line on
- * stderr and exit status 127, before any greeting, so the library finds a
- * helper of another version by the greeting's absence. That stderr is the
- * child's already, so the line says there why the program did not start.
+ * Any other first argument, or a malformed one, is refused with exit status 127,
+ * before any greeting, so the library finds a helper of another version by the
+ * greeting's absence. The helper writes nothing then: stderr is the child's
+ * already, and a write to it could block the helper, and so its caller, before it
+ * exits.
  *
  * Single-threaded and linked with libSystem only.
  */
@@ -79,7 +80,11 @@ static int write_all(int fd, const void *buf, size_t n) {
         ssize_t r = write(fd, (const char *)buf + put, n - put);
         if (r > 0) put += (size_t)r;
         else if (r < 0 && errno == EINTR) continue;
-        else return -1;
+        else {
+            /* A write that takes nothing sets no errno. */
+            if (r == 0) errno = EIO;
+            return -1;
+        }
     }
     return 0;
 }
@@ -164,11 +169,8 @@ int main(int argc, char **argv) {
     long n = argc >= 8 ? number(argv[7]) : -1;
     if (argc < 8 || strcmp(argv[1], CTTY_MARKER) != 0 || fd < 3 || go < 3 || go == fd || n < 0 || n > argc - 8
         || !flag(argv[4]) || !flag(argv[5]) || record < 0 || (record > 0 && record < 3) || record == fd
-        || record == go) {
-        static const char msg[] = "lean-posix-ctty: not started by lean-posix with protocol " CTTY_MARKER "\n";
-        write_all(2, msg, sizeof msg - 1);
+        || record == go)
         return 127;
-    }
     int w = (int)fd;
     if (fcntl(w, F_SETFD, FD_CLOEXEC) < 0 || fcntl((int)go, F_SETFD, FD_CLOEXEC) < 0
         || write_all(w, CTTY_GREETING, 8) < 0)
@@ -188,11 +190,14 @@ int main(int argc, char **argv) {
     if (stage == 0) {
         char **paths = argv + 8, **args = argv + 8 + n;
         int seen = 0, stop = 0;
+        /* Looked up on PATH: the name has no `/`, as in c/spawn.c. */
+        int searched = args[0] && !strchr(args[0], '/');
         signal(SIGPIPE, SIG_DFL);
         for (long i = 0; i < n && !stop; i++) {
             execve(paths[i], args, environ);
             if (errno == EACCES) seen = 1;
-            else if (errno != ENOENT && errno != ENOTDIR) {
+            else if (errno != ENOENT && errno != ENOTDIR
+                     && !(searched && (errno == ELOOP || errno == ENAMETOOLONG))) {
                 err = errno;
                 stop = 1;
             }

@@ -38,12 +38,45 @@ static int pipe_cloexec(int p[2]) {
     return -1;
 }
 
-/* Both ends close-on-exec, the read end in the low 32 bits; or the high bit
-   or-ed with the errno. */
+/* `fd`'s file at a descriptor of 3 or above, close-on-exec, `fd` closed; or
+   -1 with errno. */
+static int above2(int fd) {
+    if (fd > 2) return fd;
+    int d = fcntl(fd, F_DUPFD_CLOEXEC, 3);
+    int e = errno;
+    close(fd);
+    errno = e;
+    return d;
+}
+
+/* A pipe in `p`, both ends close-on-exec and above 2: so that no stream of a
+   child's overwrites the end it inherits, so that a 0, 1 or 2 the parent has
+   closed, whose number either end may have taken, stays closed, and so that
+   `trySpawn` takes either end of `Posix.pipe`'s as a stream. 0, or -1 with errno
+   and no end left open. */
+static int pipe_above2(int p[2]) {
+    if (pipe_cloexec(p) != 0) return -1;
+    p[0] = above2(p[0]);
+    if (p[0] >= 0) {
+        p[1] = above2(p[1]);
+        if (p[1] >= 0) return 0;
+        int e = errno;
+        close(p[0]);
+        errno = e;
+        return -1;
+    }
+    int e = errno;
+    close(p[1]);
+    errno = e;
+    return -1;
+}
+
+/* Both ends close-on-exec and above 2, the read end in the low 32 bits; or the
+   high bit or-ed with the errno. */
 LEAN_EXPORT lean_obj_res lean_posix_pipe_raw(void) {
     int p[2];
     uint64_t r;
-    if (pipe_cloexec(p) != 0) {
+    if (pipe_above2(p) != 0) {
         r = (1ULL << 63) | (uint32_t)errno;
     } else {
         r = (uint64_t)(uint32_t)p[0] | ((uint64_t)(uint32_t)p[1] << 32);
@@ -201,38 +234,6 @@ static int add_fchdir(posix_spawn_file_actions_t *fa, int fd) {
 
 static uint64_t failed(int stage, int err) {
     return (1ULL << 63) | ((uint64_t)(stage & 0xff) << 32) | (uint32_t)err;
-}
-
-/* `fd`'s file at a descriptor of 3 or above, close-on-exec, `fd` closed; or
-   -1 with errno. */
-static int above2(int fd) {
-    if (fd > 2) return fd;
-    int d = fcntl(fd, F_DUPFD_CLOEXEC, 3);
-    int e = errno;
-    close(fd);
-    errno = e;
-    return d;
-}
-
-/* A pipe in `p`, both ends close-on-exec and above 2: so that no stream of a
-   child's overwrites the end it inherits, and so that a 0, 1 or 2 the parent has
-   closed, whose number either end may have taken, stays closed in the child. 0,
-   or -1 with errno and no end left open. */
-static int pipe_above2(int p[2]) {
-    if (pipe_cloexec(p) != 0) return -1;
-    p[0] = above2(p[0]);
-    if (p[0] >= 0) {
-        p[1] = above2(p[1]);
-        if (p[1] >= 0) return 0;
-        int e = errno;
-        close(p[0]);
-        errno = e;
-        return -1;
-    }
-    int e = errno;
-    close(p[1]);
-    errno = e;
-    return -1;
 }
 
 /* Reads up to `n` bytes into `buf`, past EINTR and short reads, until the
@@ -438,8 +439,12 @@ LEAN_EXPORT lean_obj_res lean_posix_spawn(b_lean_obj_arg paths, b_lean_obj_arg a
     else if (any_has_nul(argv) || any_has_nul(envs)) res = failed(STAGE_EXEC, EINVAL);
     /* A source or a kept descriptor that is not open is refused before
        anything is made, so that no descriptor made here can take its number. */
-    for (int i = 0; i < 3 && !res; i++)
-        if (fds[i] >= 0 && fcntl(fds[i], F_GETFD) < 0) res = failed(STAGE_DUP2, errno);
+    for (int i = 0; i < 3 && !res; i++) {
+        /* -1 is `inherit`, -2 `devNull`; below them is a number of 2^31 or more,
+           which is no descriptor. */
+        if (fds[i] < -2) res = failed(STAGE_DUP2, EBADF);
+        else if (fds[i] >= 0 && fcntl(fds[i], F_GETFD) < 0) res = failed(STAGE_DUP2, errno);
+    }
     for (size_t i = 0; i < nk && !res; i++)
         if (fcntl((int)lean_unbox_uint32(lean_array_get_core(keep, i)), F_GETFD) < 0) res = failed(STAGE_DUP2, errno);
     if (!res && record != 0 && fcntl((int)record, F_GETFD) < 0) res = failed(STAGE_DUP2, errno);
@@ -555,15 +560,18 @@ LEAN_EXPORT lean_obj_res lean_posix_spawn(b_lean_obj_arg paths, b_lean_obj_arg a
     } else if (!res) {
         int r;
         /* Each path in turn, as execvp tries them: one the kernel finds no file
-           at is passed by; EACCES is said if some path had a file it would not
-           execute and none ran; any other errno ends the search. */
+           at is passed by, and when the name is looked up on PATH (it has no
+           `/`, as `candidates` of Posix/Spawn.lean decides) so is one it gives
+           ELOOP or ENAMETOOLONG; EACCES is said if some path gave it and none ran;
+           any other errno ends the search. */
+        int searched = na > 0 && !strchr(v[0], '/');
         int seen = 0, stop = 0, er = 0;
         pid_t pid = 0;
         for (size_t i = 0; i < nc && !res && !stop; i++) {
             r = posix_spawn(&pid, c[i], &fa, &at, v, e);
             if (r == 0) res = (uint64_t)(uint32_t)pid;
             else if (r == EACCES) seen = 1;
-            else if (r != ENOENT && r != ENOTDIR) {
+            else if (r != ENOENT && r != ENOTDIR && !(searched && (r == ELOOP || r == ENAMETOOLONG))) {
                 er = r;
                 stop = 1;
             }

@@ -24,9 +24,10 @@ libnotify's first calls, children were killed by SIGKILL inside `fork` itself
 (item tuvst2, `lake exe spawnstress`). The parent builds everything first: the
 program's paths from PATH, as `execvp` would try them (an empty entry is the
 current directory; with no PATH, `/usr/bin:/bin`), and its environment, and
-tries each path with `posix_spawn`. Unlike `execvp`, a file the kernel will not
-execute (ENOEXEC, a script with no `#!`) is not run through `/bin/sh`: it is a
-failed exec.
+tries each path with `posix_spawn`: one that gives ENOENT or ENOTDIR is passed
+by, and for a name looked up on PATH so is one that gives ELOOP or ENAMETOOLONG.
+Unlike `execvp`, a file the kernel will not execute (ENOEXEC, a script with no
+`#!`) is not run through `/bin/sh`: it is a failed exec.
 
 macOS's `posix_spawn` has `POSIX_SPAWN_SETSID` but no attribute for a
 controlling terminal, so a spawn with `ctty` starts the helper `lean-posix-ctty`
@@ -128,7 +129,8 @@ watched for or waited for, the child then killed, 7
 adding the change to it) and its errno in
 the low 32 bits; 3 only with `ctty`, since a spawn without it makes the session with
 `POSIX_SPAWN_SETSID`, whose failure comes back as the exec's. A source
-descriptor that is not open is refused at `dup2` before anything is made, so no
+descriptor that is not open, any number of 2^31 or more but `inherit` and
+`devNull` included (EBADF), is refused at `dup2` before anything is made, so no
 descriptor made here can take its number. A child whose setup or exec failed is
 reaped before this returns. A string of `argv`, `env` or `cwd` with a NUL byte is
 refused with EINVAL before anything is made (`trySpawn`). With `ctty`, the child is started through the helper
@@ -221,6 +223,25 @@ without `ctty` it starts there; with `ctty` it starts in this process's session
 and group, `setsid` or not, and with `setsid` makes its own only after its
 greeting.
 
+A name looked up on PATH is tried at each of its paths in turn, in `execvp`'s
+order: one that gives ENOENT, ENOTDIR, ELOOP (a loop of symlinks) or
+ENAMETOOLONG is passed by, any other errno but EACCES ends the search, and when
+none ran the errno is EACCES if some path gave EACCES (a file that would not
+execute, or a directory that cannot be searched; for the latter `execvp` says
+ENOENT), else ENOENT. A name that holds a `/` is one path: its ELOOP or ENAMETOOLONG is the
+errno given, while its ENOTDIR is given as ENOENT.
+
+A stream's descriptor must be open: one that is not, a number of 2^31 or more
+other than `inherit` and `devNull` included, fails the spawn at `dup2` with
+EBADF before anything is made.
+
+The descriptors 0, 1 and 2 are the caller's to leave alone during the call: no
+other thread may change one (close it, or put a descriptor on it with `dup2`) or
+use one that is closed (an `IO.println` to a closed 1 included). A descriptor
+made here can hold a closed one's number for a moment: such a use reaches this
+call's file, a close there closes it, and a file `dup2` puts there is taken for
+this call's own and closed.
+
 The caller's descriptors stay open and its own: close the
 child's ends after the spawn, whatever its result. The pid is the caller's to reap
 (`waitpid`), once. For that the program must not ignore SIGCHLD (an ignored one
@@ -229,6 +250,17 @@ reap its children: otherwise a child that ended may be gone before the caller
 waits, the wait finds no child (ECHILD), with SIGCHLD ignored perhaps only after
 the other children have ended too, and its pid may be another process's by then.
 Nothing here checks this.
+
+With `ctty` or `record` the helper runs with the child's whole environment, `env`
+applied, and nothing is removed from it: the loader reads `DYLD_*` for the helper
+too, under its own rules for each executable. A library `DYLD_INSERT_LIBRARIES`
+names that the helper's loader takes is loaded there, its initializers running
+before the greeting with the child's stderr (where they, and the loader's own
+messages, can block the helper and so this call), and again into the program if
+the program's loader takes it, which macOS's does not for some (such as
+`/usr/bin/true`, with System Integrity Protection on). One that the helper's
+loader takes and that is missing ends the helper before its greeting, and the
+spawn fails.
 
 The environment, PATH included, is read from this process during the call, with no
 lock another's writer would hold: no other thread may change it (`setenv`,
@@ -327,9 +359,13 @@ def spawn (argv : Array String) (env : Array String := #[]) (stdin stdout stderr
 @[extern "lean_posix_pipe_raw"]
 private opaque pipeRaw : IO UInt64
 
-/-- A pipe, its read end and its write end, both close-on-exec: `spawn` makes the
-one given to a child its own 0, 1 or 2. Under `spawn`'s lock, so no spawn here
-leaks it. -/
+/-- A pipe, its read end and its write end, both close-on-exec and above 2:
+`spawn` makes the one given to a child its own 0, 1 or 2. A 0, 1 or 2 the caller
+has closed stays closed, so either end can be given to `trySpawn`. Under
+`spawn`'s lock, so no spawn here leaks it. During the call no other thread may
+change 0, 1 or 2 or use a closed one, as for `trySpawn`: an end can hold a closed
+one's number for a moment. Throws, leaving no end open, when the pipe cannot be
+made or an end cannot be moved above 2 (EMFILE when no number is free there). -/
 def pipe : IO (UInt32 × UInt32) := do
   let r ← spawnLock.atomically do pipeRaw
   if r >>> 63 != 0 then throw (IO.userError s!"pipe: {← strerror r.toUInt32}")

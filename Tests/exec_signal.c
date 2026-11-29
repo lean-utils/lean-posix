@@ -98,7 +98,9 @@
  * with status 9 if it is continued. In the helper too,
  * LEAN_POSIX_TEST_REFUSE_FSYNC and LEAN_POSIX_TEST_REFUSE_KQUEUE, each set to an
  * errno, fail every `fsync` and every `kqueue` with it, the second saying so on
- * stderr. In the caller of a spawn through the helper
+ * stderr. In the helper also, with LEAN_POSIX_TEST_ZERO_WRITE set, the write of
+ * the record's line takes 4 bytes, and the next to that descriptor none, with
+ * `errno` 0, and stderr says so. In the caller of a spawn through the helper
  * (`tests spawn-record`), LEAN_POSIX_TEST_REFUSE_WATCH set to "exec" refuses its
  * watch of the helper's exec, and set to "caller" the helper's watch of it; with
  * LEAN_POSIX_TEST_EXIT_BEFORE_WAIT set, the caller's wait for the exec begins
@@ -742,7 +744,22 @@ static int swallowed_raise(int sig) {
     return raise(sig);
 }
 
+/* With LEAN_POSIX_TEST_ZERO_WRITE set, in the helper: the write of the record's
+   line takes 4 bytes, and every later write to that descriptor takes none, with
+   `errno` 0. */
 static ssize_t signalled_write(int fd, const void *buf, size_t n) {
+    static int zero_fd = -1; /* the helper is single-threaded */
+    if (in_helper() && getenv("LEAN_POSIX_TEST_ZERO_WRITE")) {
+        if (fd == zero_fd) {
+            say("probe: record write of nothing\n");
+            errno = 0;
+            return 0;
+        }
+        if (n > 5 && memcmp(buf, "lpr3 ", 5) == 0) {
+            zero_fd = fd;
+            return write(fd, buf, 4);
+        }
+    }
     static int interrupts = 0;
     if (fd == 201 && interrupted(&interrupts, "write")) return -1;
     static atomic_flag raised = ATOMIC_FLAG_INIT;

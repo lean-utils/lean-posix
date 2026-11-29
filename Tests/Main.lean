@@ -593,20 +593,15 @@ def cttySpawnFrom (dir : System.FilePath) : IO String := do
 
 /-- A `ctty` spawn goes through the helper `lean-posix-ctty` next to
 `IO.appPath`, which Lake builds next to these tests: an exec that fails there
-comes back with its errno, as without `ctty`. The helper refuses a call of
-another protocol version. A copy of this program in a directory without the
-helper, or with one that speaks no protocol, fails its `ctty` spawn at
-`ctty helper`. -/
+comes back with its errno, as without `ctty`. A copy of this program in a
+directory without the helper, or with one that speaks no protocol, fails its
+`ctty` spawn at `ctty helper`. -/
 def cttyHelper (t : T) (dir : System.FilePath) : IO Unit := do
   let (m, s) ← t.pty
   let r ← trySpawn #[(dir / "missing").toString] #[] s s s (setsid := true) (ctty := true)
   let failed := match r with | .error f => f == { stage := "exec", errno := 2 } | .ok _ => false
   t.check "a ctty spawn whose exec fails says so, with its errno" failed s!"{repr r}"
   close s; close m
-  let helper := ((← IO.appPath).parent.getD ".") / cttyHelperName
-  let out ← IO.Process.output { cmd := helper.toString, args := #["--lean-posix-ctty-v4", "3", "4", "0", "0", "0", "0"] }
-  t.check "the helper refuses another protocol version, with exit status 127"
-    (out.exitCode == 127 && contains out.stderr "protocol --lean-posix-ctty-v5") s!"{out.exitCode} {out.stderr.quote}"
   let alone ← cttySpawnFrom (dir / "alone")
   t.check "without the helper next to the program, a ctty spawn fails at ctty helper with ENOENT"
     (alone == "ctty helper 2\n") alone.quote
@@ -953,6 +948,9 @@ def execAcknowledged (t : T) (dir : System.FilePath) : IO Unit := do
        ("watch-late", [("LEAN_POSIX_TEST_REFUSE_FSYNC", "28"), ("LEAN_POSIX_TEST_EXIT_BEFORE_WATCH", "1")],
           "record 28\n", "probe: exec watch, ESRCH\n", false,
           "a helper that has reported and exited before the caller watches for its exec fails the spawn with its report, the program not run"),
+       ("record-nothing", [("LEAN_POSIX_TEST_ZERO_WRITE", "1")], "record 5\n",
+          "probe: record write of nothing\n", false,
+          "a record write that takes nothing fails the spawn at record with EIO, the program not run"),
        ("helper-kqueue", [("LEAN_POSIX_TEST_REFUSE_KQUEUE", "24")], "the result pipe 24\n",
           "probe: helper kqueue refused\n", false,
           "a helper that gets no kqueue fails the spawn at the result pipe with the errno, the program not run")] do
@@ -2766,6 +2764,76 @@ def spawns (t : T) (dir : System.FilePath) : IO Unit := do
   t.check "waitOutcome gives an exit of 0" (r == .exited 0) s!"{repr r}"
   t.check "waitOutcome of no child throws" ((← (waitOutcome 1).toBaseIO) matches .error _)
 
+/-- A PATH entry the kernel gives ELOOP or ENAMETOOLONG for is passed by, as
+`execvp` does, directly and through the helper; a name with a `/` keeps that
+errno. -/
+def spawnPathErrors (t : T) (dir : System.FilePath) : IO Unit := do
+  let root := dir / "path-errors"
+  let bin := root / "bin"
+  IO.FS.createDirAll bin
+  IO.FS.writeFile (bin / "lean-posix-echo") "#!/bin/sh\necho ran\n"
+  let made ← IO.Process.output { cmd := "/bin/chmod", args := #["+x", (bin / "lean-posix-echo").toString] }
+  t.check "the program on PATH is made executable" (made.exitCode == 0) made.stderr
+  let loop := root / "loop"
+  let linked ← IO.Process.output { cmd := "/bin/ln", args := #["-s", "loop", loop.toString] }
+  t.check "a symlink to itself is made" (linked.exitCode == 0) linked.stderr
+  let long := (root / String.ofList (List.replicate 300 'a')).toString
+  let self := (← IO.appPath).toString
+  for record in [false, true] do
+    let how := if record then "through the helper" else "directly"
+    let args (name : String) : Array String :=
+      #[self, "path-name", name] ++ (if record then #[(root / "record").toString] else #[])
+    for (what, entry) in [("a symlink loop", loop.toString), ("a component too long", long)] do
+      let r ← spawned (args "lean-posix-echo") #[s!"PATH={entry}:{bin}"]
+      t.check s!"a PATH entry with {what} is passed by for a later one, {how}" (r == .ok ("ran\n", 0)) s!"{repr r}"
+      let r ← spawned (args "lean-posix-echo") #[s!"PATH={entry}"]
+      t.check s!"a PATH with only {what} fails with ENOENT, {how}" (r == .ok ("exec 2\n", 0)) s!"{repr r}"
+    for (what, name, errno) in
+        [("a symlink loop", s!"{loop}/lean-posix-echo", 62), ("a component too long", s!"{long}/lean-posix-echo", 63)] do
+      let r ← spawned (args name)
+      t.check s!"a name with a / through {what} keeps its errno, {how}" (r == .ok (s!"exec {errno}\n", 0)) s!"{repr r}"
+
+/-- A stream's source of 2^31 or more is refused as one that is not open, before
+the working directory is opened (one that cannot be is not what fails). `pipe`
+gives ends above 2 with the caller's 0, 1 or 2 closed (`tests pipe-low`). The helper
+refuses another protocol version with nothing written, so a full stderr cannot
+hold it; the same arguments with its own marker get its greeting. -/
+def spawnEdges (t : T) (dir : System.FilePath) : IO Unit := do
+  for fd in ([0x80000000, 0xFFFFFFFD] : List UInt32) do
+    for (name, act) in [("stdin", trySpawn #["true"] #[] fd (cwd := some (dir / "edge-missing"))),
+        ("stdout", trySpawn #["true"] #[] inherit fd (cwd := some (dir / "edge-missing"))),
+        ("stderr", trySpawn #["true"] #[] inherit inherit fd (cwd := some (dir / "edge-missing")))] do
+      let r ← act
+      t.check s!"a {name} of {fd} is refused at dup2 with EBADF before the cwd is opened"
+        (r == .error { stage := "dup2", errno := 9 }) s!"{repr r}"
+  let self := (← IO.appPath).toString
+  for (mode, says) in [("0", "above 2, 0 closed, read mm\n"), ("012", "above 2, 012 closed, read mm\n"),
+      ("full", "threw EMFILE, 2 free\n"), ("full-second", "threw EMFILE, 3 free\n")] do
+    let r ← spawned #["/bin/sh", "-c", "ulimit -n 64; exec \"$0\" pipe-low \"$1\"", self, mode]
+    t.check s!"pipe with low descriptors closed ({mode}) gives ends above 2, or throws and leaves none"
+      (r == .ok (says, 0)) s!"{repr r}"
+  let helper := ((((← IO.appPath).parent.getD ".")) / cttyHelperName).toString
+  for version in [4, 5] do
+    let (rr, rw) ← Posix.pipe
+    let (gr, gw) ← Posix.pipe
+    let (er, ew) ← Posix.pipe
+    let pid ← spawn #[helper, s!"--lean-posix-ctty-v{version}", toString rw, toString gr, "0", "0", "0", "0"] #[]
+      inherit inherit ew (keep := some #[rw, gr])
+    -- The go pipe's write end too: a helper that took the marker would wait on it.
+    close rw; close gr; close ew; close gw
+    let said ← readAll er
+    let reported ← readAll rr
+    close er; close rr
+    let end_ ← waitOutcome pid
+    let seen := s!"{(text said).quote} {(text (reported.extract 0 8)).quote} {reported.size} {repr end_}"
+    if version == 4 then
+      t.check "the helper refuses another protocol version, with exit status 127 and nothing written"
+        (said.size == 0 && reported.size == 0 && end_ == .exited 127) seen
+    else
+      -- The control: only the marker differs, so it alone is what was refused.
+      t.check "the same arguments with the helper's own marker get its greeting"
+        (text (reported.extract 0 8) == "lpctty5\n") seen
+
 /-- Adds O_NONBLOCK (4) to `fd`'s file status flags, or takes it off (F_GETFL 3,
 F_SETFL 4 on macOS): whether that failed. -/
 @[extern c inline "({ extern int fcntl(int, int, ...); int f = fcntl(#1, 3, 0); lean_io_result_mk_ok(lean_box(f < 0 || fcntl(#1, 4, #2 ? f | 4 : f & ~4) != 0)); })"]
@@ -3874,6 +3942,70 @@ def main (args : List String) : IO UInt32 := do
     match ← trySpawn #["lean-posix-echo"] with
     | .ok pid => return (← waitpid pid)
     | .error f => IO.println s!"{f.stage} {f.errno}"; return 0
+  | "path-name" :: name :: record =>
+    let fd ← match record with
+      | [path] => match ← lockFile path false with
+        | .ok fd => pure (some fd)
+        | .error _ => return 2
+      | _ => pure none
+    match ← trySpawn #[name] (record := fd) with
+    | .ok pid => return (← waitpid pid)
+    | .error f => IO.println s!"{f.stage} {f.errno}"; return 0
+  | ["pipe-low", mode] =>
+    -- Descriptors closed here, as in `cwd-closed-stdin`; stdout kept for the
+    -- answer, or a copy of it above 2 when 1 is closed too.
+    let closed (fd : UInt32) : IO Bool := return match ← winSizeOf fd with | .error 9 => true | _ => false
+    if mode == "full" || mode == "full-second" then
+      -- Every number taken, in at most 100 dups under a limit of 64; then 0 and
+      -- the last freed, so the pipe takes both and cannot move its first end
+      -- above 2. With 2 freed too it takes 0 and 2, moves the first to the last
+      -- and cannot move the second.
+      let mut taken : List UInt32 := []
+      for _ in [0:100] do
+        let .ok d ← dupPrivate 1 | break
+        taken := d :: taken
+      let some last := taken.head? | return 1
+      let freed : List UInt32 := if mode == "full" then [0, last] else [0, 2, last]
+      for fd in freed do close fd
+      let emfile ← strerror 24
+      let threw ← try
+          discard Posix.pipe
+          pure "made"
+        catch e => pure (if toString e == s!"pipe: {emfile}" then "threw EMFILE" else toString e)
+      let mut got : List UInt32 := []
+      for _ in freed do
+        let .ok d ← dupPrivate 1 | return 2
+        got := got ++ [d]
+      let none_ := (← dupPrivate 1) matches .error 24
+      IO.println s!"{threw}, {if got == freed && none_ then s!"{freed.length} free" else "lost"}"
+      return 0
+    let (outR, outW) ← Posix.pipe
+    let .ok out ← dupPrivate 1 | return 1
+    if out ≤ 2 || outR ≤ 2 || outW ≤ 2 then return 99
+    let low : List UInt32 := if mode == "0" then [0] else [0, 1, 2]
+    for fd in low do close fd
+    let (r, w) ← Posix.pipe
+    let above := r > 2 && w > 2
+    let still ← low.allM closed
+    -- The read end given to a child as its stdin, which `trySpawn` takes only above 2.
+    let said ← match ← trySpawn #["cat"] #[] r outW inherit with
+      | .error f => pure s!"{f.stage} {f.errno}"
+      | .ok pid =>
+        discard <| writeAll w "m".toUTF8
+        close w
+        discard <| waitpid pid
+        pure ""
+    -- And again with `devNull` and `keep`, the child's 0 closed in this process.
+    let again ← match ← trySpawn #["/bin/sh", "-c", "printf m"] #[] devNull outW devNull (keep := some #[]) with
+      | .error f => pure s!"{f.stage} {f.errno}"
+      | .ok pid =>
+        discard <| waitpid pid
+        pure ""
+    -- Read to its end, so a child that wrote nothing shows rather than holds this.
+    close outW
+    let wrote := text (← readAll outR)
+    discard <| writeAll out s!"{if above then "above 2" else "low"}, {mode} {if still then "closed" else "taken"}, read {wrote}{said}{again}\n".toUTF8
+    return 0
   | ["signals"] =>
     let kq ← newKq
     if (← catchSignals kq #[9]) != 22 then IO.println "SIGKILL caught"; return 1
@@ -4165,11 +4297,16 @@ def main (args : List String) : IO UInt32 := do
       close 0
       if (← newKq) != 0 then return 99
     else if case != "inherit" then
+      -- Close-on-exec copies of a pipe's end, put on 0, 1 and 2: each takes the
+      -- lowest free number. The marker's pipe is made once those are taken.
+      let (source, _) ← Posix.pipe
+      if source ≤ 2 then return 99
       close 0; close 1; close 2
-      let (a, b) ← Posix.pipe
-      let (c, d) ← Posix.pipe
-      if a != 0 || b != 1 || c != 2 then return 99
+      for n in ([0, 1, 2] : List UInt32) do
+        let .ok copy ← dupPrivate source | return 99
+        if copy != n then return 99
       if case == "explicit" then
+        let (c, d) ← Posix.pipe
         in_ := devNull
         out := d
         marker := some (c, d)
@@ -4391,6 +4528,8 @@ def main (args : List String) : IO UInt32 := do
        ("spawns", spawns t dir),
        ("spawnCwd", spawnCwd t dir),
        ("spawnSignals", spawnSignals t dir),
+       ("spawnPathErrors", spawnPathErrors t dir),
+       ("spawnEdges", spawnEdges t dir),
        ("drains", drains t),
        ("onces", onces t),
        ("terminalPaths", terminalPaths t dir),

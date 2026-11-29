@@ -122,7 +122,7 @@ Modules, each under `Posix/`, all in `namespace Posix`:
   `waitUnreaped` (a child's end waited for and left unreaped, or the errno;
   `waitid` with WNOWAIT, the wait for a running child on a kqueue,
   `docs/decisions/0013-wait-unreaped-kqueue.md`),
-  `writeAll`. The raw encoding (`spawnRaw`) is private. One
+  `writeAll`. `pipe`'s ends are above 2. The raw encoding (`spawnRaw`) is private. One
   process-wide lock (`spawnLock`) serializes `pipe` and spawn. Its C is
   `c/spawn.c`, with the constants and wait-status macros from the SDK's
   headers.
