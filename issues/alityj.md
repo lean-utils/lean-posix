@@ -39,3 +39,5 @@ Also state what the audit of 2026-11-29 found unclear under the accepted limit s
 Decided by user 2026-11-29 (round 20261129-021553-b066): also accepted, so record it with the others (item adegyi): a signal a Lean program blocks in `main` still ends it through the first thread after `installHandlers`; point the `installHandlers` doc comment to `catchSignals`.
 
 Decided by coordinator 2026-11-29 (round 20261129-023859-f0fa), under the owner's delegation: record also what item afewcg leaves uncovered in the signal handler's write (EAGAIN of a non-blocking stdout, more than 8 interruptions).
+
+Decided by user 2026-11-29: also accept the limit of dropped item htpm6s, so record it with the others: a change of SIGCHLD's action during `waitUnreaped` breaks the precondition its doc comment states (it may then never return or leave the child unreaped).
