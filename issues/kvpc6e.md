@@ -1,7 +1,10 @@
 lean-posix: a leased regular file may fail the non-blocking open of readAt and readFileAt
 
-Question: how should the possible effect of a file lease on `readAt` and `readFileAt` be handled?
-Options: establish what the open gives with a process that may take a lease, then decide | open a regular file again without O_NONBLOCK after EAGAIN | state in the doc comments that a leased file may give EAGAIN
+Question: what becomes of this proposal?
+Options: drop it here, merged into uyrzdg | keep it as a proposal
+
+Was asked: how should the possible effect of a file lease on `readAt` and `readFileAt` be handled?
+Offered: establish what the open gives with a process that may take a lease, then decide | open a regular file again without O_NONBLOCK after EAGAIN | state in the doc comments that a leased file may give EAGAIN
 
 Item u3tzui added `O_NONBLOCK` to both opens (`c/fd.c` `open_to_read`), as its text asked. Diff review round 20261129-080607-315f (fable) raised that an open which has to break a file lease (`fcntl` `F_SETLEASE`) may return EWOULDBLOCK under `O_NONBLOCK` where it waited before; `readAt` would then give no bytes for a regular file, and `readFileAt` `.error 35`. This is NOT established.
 
