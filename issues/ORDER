@@ -32,10 +32,9 @@ ivzwrh lean-posix: killSession trusts the layout of a built audit token unchecke
 ic7rsg lean-posix: setNonblocking is not ordered against another F_SETFL of the same open file
 loj44w lean-posix: trySpawn's doc comment says an inherited SIGCHLD ignore loses children
 5zemt5 lean-posix: SessionKill says empty arrays mean the session ended, which a member that forks and exits during a listing breaks
+ztty7u lean-posix: decide the low findings of the publication audit: fix, state or dismiss
 
 ## Proposed
-
-ztty7u lean-posix: decide the low findings of the publication audit: fix, state or dismiss
 
 ## Needs a decision
 
