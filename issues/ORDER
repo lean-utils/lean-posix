@@ -38,5 +38,3 @@ jylqfy lean-posix: a `leave` on another thread waits while a `termCtl` call is b
 ct5jjq term: an ending path that does not end the process after a refused restore leaves a left screen counted as entered
 
 ## Needs a decision
-
-xgprov consumers: rr2-view and lean-tui ignore a failed `termCtl .leave`, which now leaves the terminal in the full screen
