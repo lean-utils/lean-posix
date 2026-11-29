@@ -28,11 +28,11 @@ rs73lr lean-posix: a failed helper spawn may block while the kernel reaps the pr
 w4g5u6 lean-posix: a SIGTSTP can stop the ctty helper and hang trySpawn in a caller that ignores it
 ivzwrh lean-posix: killSession trusts the layout of a built audit token unchecked at run time
 ic7rsg lean-posix: setNonblocking is not ordered against another F_SETFL of the same open file
+loj44w lean-posix: trySpawn's doc comment says an inherited SIGCHLD ignore loses children
 
 ## Proposed
 
 c6yafn lean-posix: publish main with its breaking changes, after the consumers' adaptations are verified
-loj44w lean-posix: trySpawn's doc comment says an inherited SIGCHLD ignore loses children
 
 ## Needs a decision
 
