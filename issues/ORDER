@@ -31,5 +31,3 @@ qawcgf lean-posix: duplications the audit listed that are left
 rvi6iy lean-posix: other kqueues also set close-on-exec again, clearing close-on-fork
 
 ## Needs a decision
-
-ct5jjq term: an ending path that does not end the process after a refused restore leaves a left screen counted as entered
