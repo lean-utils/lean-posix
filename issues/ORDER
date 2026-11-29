@@ -28,6 +28,7 @@ qgqox3 lean-posix: EINTR retries that still no test interrupts
 n2ma76 term: `enter` and `reenter` give 0 for a screen they did not draw whole
 x723ls term: a `leave` whose write fails still gives the screen up, so it cannot be retried
 m6i6c4 lean-posix: `watch` reports nothing when a watched file is truncated
+m32vhe lean-posix: decide the low findings of the second library audit: fix, state or dismiss
 
 ## Needs a decision
 
