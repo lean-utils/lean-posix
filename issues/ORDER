@@ -16,6 +16,7 @@ ztty7u lean-posix: decide the low findings of the publication audit: fix, state 
 irb5rh lean-posix: opening a caller's path to a terminal can make it the controlling terminal
 2mbwhv lean-posix: a watch of a FIFO is its reader and can swallow a writer's data
 giityd lean-posix: a signal repeated without pause overflows the handler's alternate stack, ending the process by SIGILL
+2fgbws lean-posix: catchSignals accepts fault signals, whose handler returns into the fault
 
 ## Proposed
 
@@ -32,7 +33,6 @@ e4mxto lean-posix: the PATH search reports other errnos than execvp in two cases
 4yvtjh lean-posix: a spawn given a closed descriptor number can hand its child another spawn's temporary descriptor
 2xnejv lean-posix: tests do not pin every part of the spawn lock's scope
 s52j6g lean-posix: a posix_spawn that does not return still blocks every pipe and spawn of the process
-2fgbws lean-posix: catchSignals accepts fault signals, whose handler returns into the fault
 subfao lean-posix: `saved` can be written again while an ending handler on another thread still reads it
 idgwu7 lean-posix: a stop of Lake's whole process group still gets no verdict from `lake test`
 dttbs3 lean-posix: the test supervisor drops output when its caller accepts nothing for a second
