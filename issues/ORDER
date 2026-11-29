@@ -30,5 +30,6 @@ u3tzui lean-posix: readAt and readFileAt block for ever on a FIFO without a writ
 bohdj3 lean-posix: reads and writes of 2 GiB or more fail or do nothing
 nqhcol lean-posix: the mouse modes: reenter leaves the old reports on, and .buttons reports no drags
 fm6pjj lean-posix: waits accept pid 0, consume more exits than asked, and read a stop as an exit
+bntbig lean-posix: spawn edge cases: low descriptors, PATH errors, large descriptor numbers, helper writes and environment
 
 ## Needs a decision
