@@ -33,5 +33,6 @@ fm6pjj lean-posix: waits accept pid 0, consume more exits than asked, and read a
 bntbig lean-posix: spawn edge cases: low descriptors, PATH errors, large descriptor numbers, helper writes and environment
 xsglrt lean-posix: spawnLock is held while the helper is awaited, so one stalled spawn blocks every spawn and pipe
 nvd5tf lean-posix: strerror races on unknown numbers, and catchSignals accepts fault signals
+4bzo6s lean-posix: docs claim more than the code does (terminal restore on exit, a failed ctty spawn, the setsid stage, exec after defaultPipe)
 
 ## Needs a decision
