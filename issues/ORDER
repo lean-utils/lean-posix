@@ -37,4 +37,3 @@ loj44w lean-posix: trySpawn's doc comment says an inherited SIGCHLD ignore loses
 ## Needs a decision
 
 nuwbdp lean-posix: restart the rr2 queue, stopped at the owner's order after wiv7kl
-htpm6s lean-posix: waitUnreaped does not handle a change of SIGCHLD's action during its wait
