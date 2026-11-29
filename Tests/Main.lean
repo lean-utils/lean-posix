@@ -688,6 +688,12 @@ def records (t : T) (dir : System.FilePath) : IO Unit := do
     { cmd := (← IO.appPath).toString, args := #["record-closed-stdin", (dir / "record-closed").toString] }
   t.check "record with the caller's 0 closed and keep: the child's 0 stays closed"
     (out.exitCode == 0 && out.stdout == "0 closed\n") s!"{out.exitCode} {out.stdout.quote} {out.stderr.quote}"
+  -- With the caller's 0 and 1 closed, the result pipe's write end takes no
+  -- number a stream of the child's is put on.
+  let out ← IO.Process.output
+    { cmd := (← IO.appPath).toString, args := #["record-closed-stdout", (dir / "record-closed-out").toString] }
+  t.check "record with the caller's 0 and 1 closed and an explicit stdout: the spawn runs, the record written"
+    (out.exitCode == 0) s!"{out.exitCode} {out.stderr.quote}"
 
 /-- Through the helper the spawn succeeds only on the kernel's word that the
 program was executed: a helper that ends at its exec, killed or of itself, after
@@ -2078,6 +2084,11 @@ def spawns (t : T) (dir : System.FilePath) : IO Unit := do
   t.check "waitpid gives 128 plus the signal that ended the child" (r == .ok ("", 137)) s!"{repr r}"
   let r ← spawned #["cat"] (stdin := devNull)
   t.check "devNull puts a stream on /dev/null" (r == .ok ("", 0)) s!"{repr r}"
+  -- With the caller's 0 closed, the number /dev/null would take is the child's
+  -- stdin's, put there before /dev/null is put on its stdout.
+  let out ← IO.Process.output { cmd := (← IO.appPath).toString, args := #["devnull-closed-stdin"] }
+  t.check "devNull with the caller's 0 closed and an explicit stdin: the child's stdout is /dev/null"
+    (out.exitCode == 0) s!"{out.exitCode} {out.stderr.quote}"
   let r ← spawned #["/bin/sh", "-c", "ps -o pgid= -p $$ | tr -d ' '; echo $$"] (setsid := true)
   let leads := match r with
     | .ok (out, 0) => match out.splitOn "\n" with | [g, p, ""] => g == p | _ => false
@@ -3094,6 +3105,42 @@ def main (args : List String) : IO UInt32 := do
     let code ← waitpid pid
     unlock fd
     return code
+  | ["record-closed-stdout", path] =>
+    -- Its 0 and 1 closed here, as in `cwd-closed-stdin`, once the record's file
+    -- and the stdout pipe are open above them, so that the result pipe is the
+    -- first to find the numbers free. Exits 99 when the descriptors did not take
+    -- such numbers, 100 plus the errno of a spawn that failed, 98 when what the
+    -- child wrote did not arrive on the pipe, 97 when its record is not there.
+    let .ok fd ← lockFile path false | return 99
+    let (r, w) ← Posix.pipe
+    if fd ≤ 2 || r ≤ 2 || w ≤ 2 then return 99
+    close 0; close 1
+    match ← trySpawn #["/bin/sh", "-c", "printf m"] #[] inherit w (record := some fd) with
+    | .error f =>
+      IO.eprintln s!"{repr f}"
+      return 100 + f.errno
+    | .ok pid =>
+      close w
+      let said := text (← read r 8)
+      let code ← waitpid pid
+      unlock fd
+      if said != "m" then return 98
+      match SpawnRecord.parse (← IO.FS.readFile path) with
+      | some (.identity p _) => return if p.pid == pid then code else 97
+      | _ => return 97
+  | ["devnull-closed-stdin"] =>
+    -- Its 0 closed here, as in `cwd-closed-stdin`, once the stdin pipe is open
+    -- above it, so that /dev/null is the first to find the number free. The
+    -- child exits 0 when its stdout is the file `/dev/null` is; 99 and 100 plus
+    -- the errno as in `record-closed-stdout`.
+    let (r, w) ← Posix.pipe
+    if r ≤ 2 || w ≤ 2 then return 99
+    close 0
+    match ← trySpawn #["/bin/sh", "-c", "[ /dev/fd/1 -ef /dev/null ]"] #[] r devNull with
+    | .error f =>
+      IO.eprintln s!"{repr f}"
+      return 100 + f.errno
+    | .ok pid => waitpid pid
   | ["kept-std", case, path] =>
     -- Exits with the bits (1, 2, 4) of the 0, 1 and 2 open in a child spawned
     -- with `keep`; 99 when the descriptors did not take the numbers meant, 100

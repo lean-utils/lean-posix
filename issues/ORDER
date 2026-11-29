@@ -1,6 +1,5 @@
 ## Next, in order
 
-urs4gu lean-posix: test that the spawn's /dev/null and result pipe write end stay above 2
 atkubz lean-posix: test the record barrier with the helper held before it publishes
 n77rdd lean-posix: test the exec acknowledgement's failed wait, refused watch of an exited helper and the helper's own watch report
 mnbhzw lean-posix: trySpawn leaves the child the parent's ignored signals and mask, unlike Lean's spawn
