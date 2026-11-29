@@ -29,7 +29,6 @@ alityj lean-posix: record the owner's accepted limits in DECISIONS.md and state 
 
 c6yafn lean-posix: publish main with its breaking changes, after the consumers' adaptations are verified
 3mtykk lean-posix: an ExitWatch built by hand, or one whose kq the caller used, can still act on a reused descriptor number
-adegyi lean-posix: a signal a Lean program blocks in main still ends it through the first thread after installHandlers
 afewcg lean-posix: `leave` does not finish a short or interrupted write of what leaves the screen
 ktxga4 lean-posix: `enter` and `reenter` do not report a write of the screen that failed
 svv533 lean-posix: `enter` and `reenter` spin in the background under TOSTOP when the program catches SIGTTOU
