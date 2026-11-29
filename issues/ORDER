@@ -36,3 +36,5 @@ dkubuf lean-posix: a read of more than 2^31-1 bytes gives nothing instead of a s
 enshl2 lean-posix: the file reads trust a regular file's size, which a file system may understate
 
 ## Needs a decision
+
+nuwbdp lean-posix: restart the rr2 queue, stopped at the owner's order after wiv7kl
