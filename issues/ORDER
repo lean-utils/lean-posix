@@ -25,5 +25,6 @@ hvhja4 lean-posix: a `leave` whose restore fails has left the screen, which stil
 oobgwq lean-posix: the handled signal sent again before the handler restores the mode still ends the process with the terminal raw
 wp3yc4 lean-posix: no test reaches the kqueue that reenter makes when installHandlers could not
 rkrttl lean-posix: AuditToken's retry recipe can give up on, or never end for, a child that execs
+wiv7kl lean-posix: a failed pid listing reads as an empty session, so killSession reports success with members alive
 
 ## Needs a decision
