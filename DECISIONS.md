@@ -15,6 +15,28 @@ The owner's standing rulings for this repository (AGENTS.md, Rule 5).
   only: rr's `pin/*` tags here are not covered, nor are other consumers'
   (lean-tui), and Rule 6 holds for them.
 
+## Publication
+
+- 2026-11-29, scope: this repository; pushing `main` to
+  `git@github.com:lean-utils/lean-posix.git` and publishing a `pin/<sha12>` tag
+  there. The owner approves both with no per-push go: they consented to push
+  and asked for the consent to be recorded permanently, saying so after the
+  coordinator reported that item ho3nw5 still needed a go for its push
+  (recorded by item wi4gy3). The coordinator applies to this approval the
+  conditions of the owner's standing push approval for registry repositories:
+  - exactly that URL, checked as the effective push URL;
+  - a fast-forward only, with no push options;
+  - the repository's checks passing on that exact head;
+  - every outgoing commit belonging to approved items;
+  - a scan of every outgoing object for secrets, its result reported; a hit
+    stops the push;
+  - the tag annotated, and never moved or deleted;
+  - nothing that starts a release, deployment or paid action;
+  - `rr2 publish` where it is configured.
+
+  The approval does not lift the rule that a library's breaking changes need
+  their consumers verified (`AGENTS.md`, "Libraries and their consumers").
+
 ## C files
 
 - 2026-11-09, scope: where this library's C lives and what building it needs.
