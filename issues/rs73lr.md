@@ -1,7 +1,6 @@
 lean-posix: a failed helper spawn may block while the kernel reaps the process's children
 
-Question: how should the cleanup of a failed helper spawn avoid a wait that may not return when the process set SIGCHLD to be ignored or SA_NOCLDWAIT?
-Options: kill the helper and skip the blocking `waitpid` when `sigaction` reports SA_NOCLDWAIT | keep the code and state in `trySpawn`'s doc comment that such a spawn may block until no child is left
+Decided by user 2026-11-29: kill the helper and skip the blocking `waitpid` when `sigaction` reports SA_NOCLDWAIT. Not chosen: keep the code and state in `trySpawn`'s doc comment that such a spawn may block until no child is left.
 
 Found during item 4xdv4g, at commit ad4d195.
 

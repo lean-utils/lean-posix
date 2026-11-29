@@ -24,6 +24,7 @@ rkrttl lean-posix: AuditToken's retry recipe can give up on, or never end for, a
 uyrzdg lean-posix: decide the low or unproven audit findings: fix, state or dismiss
 4bzo6s lean-posix: docs claim more than the code does (terminal restore on exit, a failed ctty spawn, the setsid stage, exec after defaultPipe)
 alityj lean-posix: record the owner's accepted limits in DECISIONS.md and state each one where its caller reads it
+rs73lr lean-posix: a failed helper spawn may block while the kernel reaps the process's children
 
 ## Proposed
 
@@ -37,4 +38,3 @@ ivzwrh lean-posix: killSession trusts the layout of a built audit token unchecke
 ## Needs a decision
 
 nuwbdp lean-posix: restart the rr2 queue, stopped at the owner's order after wiv7kl
-rs73lr lean-posix: a failed helper spawn may block while the kernel reaps the process's children
