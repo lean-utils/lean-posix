@@ -1,7 +1,10 @@
 lean-posix: one wait does not reap a child that called PT_TRACE_ME
 
-Question: should one `waitOutcome` or `waitpid` call reap a child that called PT_TRACE_ME?
-Options: keep the documented behaviour | wait a second time inside the call and give the exit once it is reaped
+Question: what becomes of this proposal?
+Options: drop it and keep the documented behaviour | keep it as a proposal
+
+Was asked: should one `waitOutcome` or `waitpid` call reap a child that called PT_TRACE_ME?
+Offered: keep the documented behaviour | wait a second time inside the call and give the exit once it is reaped
 
 Seen in item fm6pjj on macOS 27.2: the exit of a child that called PT_TRACE_ME is given to two waits of its parent, and only the second reaps it. This held for a child that stopped and was continued, and for one that never stopped (a standalone C probe with fork and waitpid: two waits succeed, the third gives ECHILD). A signal's end was not tried to completion.
 
