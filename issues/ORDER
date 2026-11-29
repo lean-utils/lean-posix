@@ -10,6 +10,7 @@ bohdj3 lean-posix: reads and writes of 2 GiB or more fail or do nothing
 nqhcol lean-posix: the mouse modes: reenter leaves the old reports on, and .buttons reports no drags
 fm6pjj lean-posix: waits accept pid 0, consume more exits than asked, and read a stop as an exit
 bntbig lean-posix: spawn edge cases: low descriptors, PATH errors, large descriptor numbers, helper writes and environment
+xsglrt lean-posix: spawnLock is held while the helper is awaited, so one stalled spawn blocks every spawn and pipe
 alityj lean-posix: record the owner's accepted limits in DECISIONS.md and state each one where its caller reads it
 
 ## Proposed
@@ -25,7 +26,6 @@ hvhja4 lean-posix: a `leave` whose restore fails has left the screen, which stil
 oobgwq lean-posix: the handled signal sent again before the handler restores the mode still ends the process with the terminal raw
 wp3yc4 lean-posix: no test reaches the kqueue that reenter makes when installHandlers could not
 rkrttl lean-posix: AuditToken's retry recipe can give up on, or never end for, a child that execs
-xsglrt lean-posix: spawnLock is held while the helper is awaited, so one stalled spawn blocks every spawn and pipe
 nvd5tf lean-posix: strerror races on unknown numbers, and catchSignals accepts fault signals
 4bzo6s lean-posix: docs claim more than the code does (terminal restore on exit, a failed ctty spawn, the setsid stage, exec after defaultPipe)
 umtuc6 lean-posix: delete dead code and needless work the audit found
