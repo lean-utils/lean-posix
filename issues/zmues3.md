@@ -8,3 +8,5 @@ Found by the diff review of tt3qat (round 20261129-002301-f91a). The watchdog (`
 Killing direct children: hydrogen and fable recommend it. Its limits: grandchildren survive, and a child reaped between the listing and the kill leaves a pid that could in principle name another process. sol advises against it for those two reasons and prefers containment at launch. Never signal the process group: lake and the caller share it.
 
 Check: `lake test`; extend `tests watchdog` with a child that inherits stderr and never ends, which `watchdogEnds` then reads to end of file.
+
+Queue review of 2026-11-29 (round 20261129-013607-b62b, sol, hydrogen, fable), with item 5ozpjw merged here (a stopped run must also end with a verdict): one supervisor outside the suite that relays its output and learns of a stop from `waitpid`; no signal to a list of pids and none to Lake's process group. Item 5ozpjw's text: `git log --diff-filter=D -p -- issues/5ozpjw.md`.
