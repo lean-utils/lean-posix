@@ -1313,19 +1313,21 @@ EVFILT_SIGNAL does not see it. -/
 opaque signalThread (thread : UInt64) (sig : UInt32) : IO UInt32
 
 /-- Whether the thread `thread` (a `pthread_t`) of this process has entered the
-`flock` system call and waits there in a wait that is not uninterruptible: 1 when
-it does, 0 when it does not, and the high bit set with the Mach error when
-`thread_get_state` or `thread_info` fails. arm64 only: elsewhere flavor 6 is
-another, smaller register set, the buffers start zeroed, and the result is 0.
+system call numbered `call` and waits there in a wait that is not
+uninterruptible: 1 when it does, 0 when it does not, and the high bit set with
+the Mach error when `thread_get_state` or `thread_info` fails. arm64 only:
+elsewhere flavor 6 is another, smaller register set, the buffers start zeroed,
+and the result is 0 for every `call` but 0.
 
 Two reads of the kernel's thread, in this order. `thread_get_state(ARM_THREAD_STATE64
 = 6, 68 words)` gives the user registers saved on entry to the kernel, whose `x16`
-holds the number of the system call the thread made, 131 for `flock`
-(`bsd/kern/syscalls.master` 209; `libsystem_kernel`'s `flock` is `mov x16, #0x83`
-then `svc #0x80`, as lldb disassembles it); so the thread has entered `flock`
-(unless user code left 131 in `x16`, a scratch register, and then faulted into a
-wait), and a caller that knows `flock` cannot have returned knows it is still
-inside. Then
+holds the number of the system call the thread made: 131 for `flock`
+(`bsd/kern/syscalls.master` 209) and 363 for `kevent` (`SYS_kevent` of the SDK's
+`sys/syscall.h`), whose `libsystem_kernel` stubs are `mov x16, #0x83` and
+`mov x16, #0x16b`, each then `svc #0x80`, as lldb disassembles them; so the
+thread has entered `call` (unless user code left that number in `x16`, a scratch
+register, and then faulted into a wait), and a caller that knows the call cannot
+have returned knows it is still inside. Then
 `thread_info(THREAD_BASIC_INFO = 3)` gives its `run_state`, which XNU sets to
 `TH_STATE_WAITING` (3) only for a thread that waits, is not running and is not in
 an uninterruptible wait (`osfmk/kern/thread.c` 2047-2057). It does not tell an
@@ -1334,16 +1336,19 @@ XNU does not export (no `wmesg` in `bsd/kern/kern_sysctl.c` or
 `bsd/kern/proc_info.c`). Reading another thread's state holds and stops it but
 leaves its wait as it is (`osfmk/kern/thread_act.c` `thread_get_state_internal`;
 `thread_stop` and `thread_unstop` only set and clear `TH_SUSP`). -/
-@[extern c inline "({ extern unsigned pthread_mach_thread_np(void*); extern int thread_info(unsigned, int, int*, unsigned*); extern int thread_get_state(unsigned, int, unsigned*, unsigned*); unsigned th = pthread_mach_thread_np((void*)#1); int info[10] = {0}; unsigned n = 10; unsigned long long st[34] = {0}; unsigned m = 68; int kr = thread_get_state(th, 6, (unsigned*)st, &m); if (kr == 0) kr = thread_info(th, 3, info, &n); lean_io_result_mk_ok(lean_box_uint32(kr != 0 ? 0x80000000u | (unsigned)kr : (st[16] == 131 && info[6] == 3) ? 1u : 0u)); })"]
-opaque inFlock (thread : UInt64) : IO UInt32
+@[extern c inline "({ extern unsigned pthread_mach_thread_np(void*); extern int thread_info(unsigned, int, int*, unsigned*); extern int thread_get_state(unsigned, int, unsigned*, unsigned*); unsigned th = pthread_mach_thread_np((void*)#1); int info[10] = {0}; unsigned n = 10; unsigned long long st[34] = {0}; unsigned m = 68; int kr = thread_get_state(th, 6, (unsigned*)st, &m); if (kr == 0) kr = thread_info(th, 3, info, &n); lean_io_result_mk_ok(lean_box_uint32(kr != 0 ? 0x80000000u | (unsigned)kr : (st[16] == (unsigned long long)#2 && info[6] == 3) ? 1u : 0u)); })"]
+opaque inCall (thread : UInt64) (call : UInt32) : IO UInt32
 
-/-- `inFlock thread`, read up to `n` times until it is not 0 (interval: none; each
+/-- `inCall` of `flock`. -/
+def inFlock (thread : UInt64) : IO UInt32 := inCall thread 131
+
+/-- `inCall thread call`, read up to `n` times until it is not 0 (interval: none; each
 read is the next pair of Mach calls, the kernel's thread state being the producer,
 which sends no event): its last result. -/
-def inFlockWithin (thread : UInt64) (n : Nat) : IO UInt32 := do
+def inCallWithin (thread : UInt64) (call : UInt32) (n : Nat) : IO UInt32 := do
   let mut r := 0
   for _ in [0:n] do
-    r ← inFlock thread
+    r ← inCall thread call
     if r != 0 then return r
   return r
 
@@ -1516,6 +1521,45 @@ def locks (t : T) (dir : System.FilePath) : IO Unit := do
   t.check "link links a free name" ((← link (dir / "a").toString (dir / "b").toString) == 0)
   t.check "link refuses a taken name with EEXIST" ((← link (dir / "a").toString (dir / "b").toString) == 17)
 
+/-- `nextEvent` waits past a signal whose handler lacks SA_RESTART (`tests
+next-event-signal DIR`, run with the hook that says a `kevent` failed with
+EINTR). The program catches SIGUSR1 (30) without SA_RESTART and blocks in
+`nextEvent` of a watch of `DIR` whose other events never come: its own exit, and
+a pipe nothing writes to unless the helper fails. Its helper thread waits until `inCall` sees the main
+thread waiting in `kevent`, sends it the signal with `pthread_kill`, and only
+then writes in `DIR` (also when the thread was not seen or signalled, so that the
+wait ends and the report fails the test; a write that fails writes to the pipe
+instead, which ends the wait too). A thread not seen there within the bound
+fails the test. By XNU's published source (the commit `lockDirSignal` cites):
+
+- `pthread_kill` aborts an abort-safe wait before it returns (the chain
+  `lockDirSignal` states).
+- `kqueue_scan` waits THREAD_ABORTSAFE (`bsd/kern/kern_event.c` 8039), and a
+  wait result of THREAD_INTERRUPTED is EINTR with no further look at the events
+  (7967-7969, 8054-8055), so the later write cannot end that `kevent` with an
+  event.
+- So an interrupted wait is EINTR whatever the handler's flags, and `kevent`
+  is not restarted (`kern_event.c` 7759-7761 turns an ERESTART into EINTR too):
+  SA_RESTART would not hide a missing loop.
+
+The hook's line shows that the `kevent` did fail with EINTR. As in
+`lockDirSignal`, that the wait `inCall` sees is that one is not proven: other
+waits on the way (`kqlock`) are taken to be uninterruptible.
+
+With the loop of `c/kqueue.c`'s `next` removed, `nextEvent` gave EINTR (4) here
+in 5 runs of 5, the main thread seen in `kevent` each time. -/
+def nextEventSignal (t : T) (dir : System.FilePath) : IO Unit := do
+  let d := dir / "signalled"
+  IO.FS.createDir d
+  let lib := ((← IO.appPath).parent.getD ".") / "lean-posix-exec-signal.dylib"
+  let out ← IO.Process.output
+    { cmd := (← IO.appPath).toString, args := #["next-event-signal", d.toString],
+      env := #[("DYLD_INSERT_LIBRARIES", some lib.toString), ("LEAN_POSIX_TEST_SAY_EINTR", some "1")] }
+  t.check "nextEvent waits past EINTR from a signal and gives the directory's write that comes after it"
+    (out.exitCode == 0 && out.stdout == s!"seen 1 sent 0 {repr (Except.ok 3 : Except UInt32 UInt32)}\n"
+      && out.stderr == "probe: kevent EINTR\n")
+    s!"{out.exitCode} {out.stdout.quote} {out.stderr.quote}"
+
 def kq (t : T) (dir : System.FilePath) : IO Unit := do
   -- A process and its output: `head` echoes the 3 bytes it is given, then exits.
   let child ← IO.Process.spawn { cmd := "head", args := #["-c", "3"], stdin := .piped, stdout := .piped }
@@ -1614,6 +1658,7 @@ def kq (t : T) (dir : System.FilePath) : IO Unit := do
     (out.exitCode == 0 && out.stdout == "9 false true\n") s!"{out.exitCode} {out.stdout.quote} {out.stderr.quote}"
   let r ← kqSetup 0xffffffff
   t.check "kqSetup on no kqueue gives EBADF" (r == .error 9) s!"{repr r}"
+  nextEventSignal t dir
 
 /-- A `cat` that lives until it is killed: its stdin stays open. -/
 def waiter : IO (UInt32 × IO.Process.Child { stdin := .piped, stdout := .null }) := do
@@ -4123,7 +4168,7 @@ def main (args : List String) : IO UInt32 := do
     let stdout ← IO.getStdout
     let _ ← IO.asTask (prio := .dedicated) do
       discard <| stdin.getLine
-      let seen ← inFlockWithin main_ 1000000
+      let seen ← inCallWithin main_ 131 1000000
       if seen == 1 then
         let r ← signalThread main_ 30
         stdout.putStrLn s!"sent {r}"
@@ -4135,6 +4180,26 @@ def main (args : List String) : IO UInt32 := do
     let r ← lockDir path
     stdout.putStrLn (match r with | .ok _ => "locked" | .error e => s!"gave up: errno {e}")
     stdout.flush
+    return 0
+  | ["next-event-signal", path] =>
+    let signalKq ← newKq
+    if (← catchSignals signalKq #[30]) != 0 then return 2
+    if (← noRestart 30) != 0 then return 3
+    let .ok d ← openEvents path | return 4
+    -- Its write end stays open, unwritten while the directory's write succeeds.
+    let (r, w) ← Posix.pipe
+    let watch ← watched (← IO.Process.getPID) r (some d)
+    let main_ ← thisThread
+    let helper ← IO.asTask (prio := .dedicated) do
+      let seen ← inCallWithin main_ 363 1000000
+      let sent ← if seen == 1 then some <$> signalThread main_ 30 else pure none
+      try IO.FS.writeFile (System.FilePath.mk path / "after") ""
+      catch e =>
+        discard <| writeAll w (bytes "x")
+        throw e
+      return s!"seen {seen} sent {(sent.map toString).getD "none"}"
+    let got ← nextEvent watch.kq
+    IO.println s!"{← IO.ofExcept helper.get} {repr got}"
     return 0
   | ["drain-steal"] =>
     let (r, w) ← Posix.pipe

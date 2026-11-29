@@ -87,6 +87,8 @@
  * descriptor 200, a vnode watch of descriptor 201 or a process watch, as
  * `watchSession`'s are there, fails with ENOMEM; set to "winch"
  * (`tests kq-setup-closed`), one that adds a watch of SIGWINCH. With
+ * LEAN_POSIX_TEST_SAY_EINTR set (`tests next-event-signal`), a `kevent` of no
+ * change that fails with EINTR says so on stderr. With
  * LEAN_POSIX_TEST_SHORT_PIDINFO set (`tests short-pidinfo`), a `proc_pidinfo` of
  * this process gives 0, a short result, and leaves `errno` as it was. The
  * LEAN_POSIX_TEST_KILL_FAULT "refused-pid-reused" refuses the pid's first signal
@@ -704,6 +706,10 @@ static int watched_kevent(int kq, const struct kevent *changes, int nchanges, st
     int late = exec_watch && getenv("LEAN_POSIX_TEST_EXIT_BEFORE_WATCH") != NULL;
     if (late) await_child((pid_t)changes->ident, WEXITED, CLD_EXITED);
     int r = kevent(kq, changes, nchanges, events, nevents, timeout);
+    if (r < 0 && errno == EINTR && nchanges == 0 && getenv("LEAN_POSIX_TEST_SAY_EINTR")) {
+        say("probe: kevent EINTR\n");
+        errno = EINTR;
+    }
     if (late) {
         int e = errno;
         say(r == 1 && (events[0].flags & EV_ERROR) && events[0].data == ESRCH ? "probe: exec watch, ESRCH\n"

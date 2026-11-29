@@ -129,7 +129,8 @@ its end is waited for or before its exit is watched, or refuse that watch, into
 `tests kill-faults`, to fail `killSession`'s calls, into
 `tests exec-no-memory`, to fail `exec`'s allocation, into `tests
 dup-spawn`, to start a child as soon as `dupPrivate`'s copy exists, into `tests
-watch-refused`, to fail one of `watchSession`'s registrations, and into `tests
+watch-refused`, to fail one of `watchSession`'s registrations, into `tests
+next-event-signal`, to say that a `kevent` wait was interrupted, and into `tests
 short-pidinfo`, to give `processStart` a short `proc_pidinfo` result
 (`Tests/exec_signal.c`), for `tests` only. -/
 target «lean-posix-exec-signal» pkg : System.FilePath := do

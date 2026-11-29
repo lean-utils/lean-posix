@@ -278,7 +278,8 @@ Other users, if any, are not known here.
   before it lets the helper go on, or to hold the helper as it publishes its
   record,
   `tests watch-refused` to
-  fail one of `watchSession`'s registrations, `tests short-pidinfo` to give
+  fail one of `watchSession`'s registrations, `tests next-event-signal` to say
+  that a `kevent` wait was interrupted, `tests short-pidinfo` to give
   `processStart` a short `proc_pidinfo` result and `tests traced-wait` to continue a
   traced child once a `waitpid` is given its stop); the exit status is the number of
   failures, at most 255. The run has a deadline (`deadlineSeconds`), past which

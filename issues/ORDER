@@ -1,6 +1,5 @@
 ## Next, in order
 
-7rddq3 lean-posix: no test that a signal leaves nextEvent's wait running
 wp3yc4 lean-posix: no test reaches the kqueue that reenter makes when installHandlers could not
 ymb4dn lean-posix: contracts that no test reaches
 umtuc6 lean-posix: delete dead code and needless work the audit found
