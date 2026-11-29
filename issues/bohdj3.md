@@ -24,3 +24,5 @@ Full code audit of 2026-11-29 at commit 666245b (consult rounds 20261129-013607-
 - Models: S-fable.
 
 Check: `lake test`.
+
+From the dropped item dkubuf: the short result changes what a read of more than 2^31-1 bytes returns, so a caller that takes one result as the whole tail (rr2 `Progress.lastIn`, as read on 2026-11-29) would need to check its length; say so in the doc comments and count it among the breaks of item c6yafn.
