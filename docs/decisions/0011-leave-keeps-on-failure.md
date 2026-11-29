@@ -30,7 +30,8 @@ and exits without a signal still leaves the terminal as it is; a signal handled
 in the background leaves the mode and drops the screen, as before. The leave
 sequence is written by every `leave` of an entered screen, a failed one
 included, so after a failure the screen counts as entered although it has been
-left.
+left. (No longer so for an explicit `leave`:
+`0023-failed-leave-writes-nothing.md`.)
 
 ## Undo
 

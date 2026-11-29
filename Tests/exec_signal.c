@@ -15,7 +15,7 @@
  * LEAN_POSIX_TEST_REFUSE_RAW set to an errno, the next
  * `tcsetattr` to a non-canonical mode fails with it, changing nothing, and unsets
  * the variable; LEAN_POSIX_TEST_REFUSE_COOKED does the same to the next one to a
- * canonical mode. With LEAN_POSIX_TEST_SIGNAL_IN_LEAVE set to a signal's number
+ * canonical mode, and that refusal is said on stderr. With LEAN_POSIX_TEST_SIGNAL_IN_LEAVE set to a signal's number
  * as the library is loaded, the first `write` to stdout that begins with CAN (what
  * leaves the full screen) is made, says so on stderr, and raises that signal on
  * its thread before it returns: the signal arrives again during the write. With
@@ -255,6 +255,10 @@ static int held_tcsetattr(int fd, int when, const struct termios *t) {
     if (refuse) {
         int e = atoi(refuse);
         unsetenv(name);
+        if (t->c_lflag & ICANON) {
+            static const char m[] = "restore refused\n";
+            (void)write(STDERR_FILENO, m, sizeof m - 1);
+        }
         errno = e;
         return -1;
     }

@@ -141,21 +141,24 @@ inductive TermMouse where
   build started by `execResume` does not know how its predecessor entered it),
   and puts the terminal back as found. The mode is put back first, then the
   screen is written away (a failed write is not reported), beginning with what
-  ends a partial escape sequence and synchronized output, as `reenter` does; so,
-  where the restore succeeded, a signal that ends the process during that write,
-  and a write that blocks, find the mode put back. Called in the background it
-  is stopped by SIGTTOU like any change of the terminal's mode; with SIGTTOU at
-  its default and unblocked, in a group that is not orphaned, that happens before
-  anything is written, and on macOS the change then fails (EINTR) once the
-  process is continued, the write being tried after that (under TOSTOP it stops a
-  process still in the background again). 0 on success, and when the full screen
-  is not entered (nothing is then written or changed on the terminal); else the
-  errno of the failed restore of the mode, the write that leaves the screen tried
-  all the same. The full screen then still counts as entered, for
-  every op and for the handler, although the screen has been left (`enter` or
-  `reenter` writes it again): the terminal as found is kept, so a later `leave`,
-  or a signal the handler gets in the foreground, tries to put it back, and an
-  `enter` meanwhile does not read the mode then on the terminal;
+  ends a partial escape sequence and synchronized output, as `reenter` does; so
+  a signal that ends the process during that write, and a write that blocks, find
+  the mode put back. Called in the background it is stopped by SIGTTOU like any
+  change of the terminal's mode; with SIGTTOU at its default and unblocked, in a
+  group that is not orphaned, that happens before anything is written, and on
+  macOS the change then fails (EINTR) once the process is continued. 0 on
+  success, and when the full screen is not entered (nothing is then written or
+  changed on the terminal); else the errno of the failed restore of the mode,
+  nothing written. The full screen then still counts as entered, for every op and
+  for the handler, and has not been left: the terminal as found is kept, so a
+  later `leave`, or a signal the handler gets in the foreground, tries to put it
+  back, an `enter` meanwhile does not read the mode then on the terminal, and
+  `handOver` hands the screen to the next build. After a failed `leave` the
+  screen is left by a later `leave` that succeeds (after the EINTR above, one can
+  once the process is in the foreground; with a lasting errno none does), or as
+  the process is ended by the handler, or by `reenter` or `execResume` where they
+  end it. A program that ends in another way, as by returning from `main`, leaves
+  the terminal in the full screen;
 - `installHandlers` installs a handler of every signal that ends a process and
   can be caught, but one it finds ignored, which stays ignored, in this process
   and, as an ignored signal survives exec, in those it later becomes or starts
@@ -190,11 +193,13 @@ inductive TermMouse where
   `kill -TSTP` of that group can stop it and keep `trySpawn` waiting, the terminal
   as it is (`trySpawn`). An
   ending signal arriving leaves the full screen, then ends the process
-  by that signal, which the handler has set to the default; so a stack overflow
-  restores the terminal too, on a thread that has an alternate stack: every thread
+  by that signal, which the handler has set to the default. Unlike `leave`, the
+  handler, and `reenter` and `execResume` where they end the process, write what
+  leaves the screen even where the restore of the mode fails. A stack overflow
+  runs the handler too, on a thread that has an alternate stack: every thread
   of Lean's has one, the calling thread gets one if it has none, and a thread
   something else made without one ends with the terminal as it is. In the
-  foreground the handler puts the mode back before it writes anything, and does
+  foreground the handler tries to put the mode back before it writes anything, and does
   not set the signal being handled to its default before it has tried to. So that
   signal delivered again before then runs the handler again, which tries to put
   the mode back before it ends the process. The handler sets the default before the

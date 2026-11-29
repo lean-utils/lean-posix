@@ -102,7 +102,10 @@ static sigset_t held_set(void) {
 /* Leaves the full screen if it is entered and, with `restore`, puts the terminal
  * back as found: 0, or the errno of a failed restore. The screen then stays
  * entered (`on`), so a later call, or a signal in the foreground, restores
- * `saved`, which an `enter` meanwhile does not read again. The mode comes before
+ * `saved`, which an `enter` meanwhile does not read again. After a failed restore
+ * nothing is written, so the screen is as entered, unless the process is ending
+ * (`last`): then what leaves the screen is written all the same, as no later
+ * call is sure to. The mode comes before
  * the write: a signal during the write may end the process at once (the one
  * `dying` names, set to its default between the two, or the SIGPIPE a broken
  * pipe raises a second time), and the write may block. `dying`, `handler`'s
@@ -112,9 +115,10 @@ static sigset_t held_set(void) {
  * interrupts it writes the whole sequence again.
  * Async-signal-safe: `write`, `tcsetattr`, `signal` and a lock-free atomic
  * only. */
-static int leave(int restore, int dying) {
+static int leave(int restore, int dying, int last) {
     if (!entered()) return 0;
     int e = restore && tcsetattr(STDIN_FILENO, TCSANOW, &saved) != 0 ? errno : 0;
+    if (e != 0 && !last) return e;
     if (dying != 0) signal(dying, SIG_DFL);
     (void)write(STDOUT_FILENO, leave_seq, sizeof leave_seq - 1);
     if (e == 0) set_entered(0);
@@ -156,7 +160,7 @@ static void handler(int sig) {
     int e = errno;
     sigset_t ttou = only_ttou();
     pthread_sigmask(SIG_BLOCK, &ttou, NULL);
-    leave(in_foreground(), sig);
+    leave(in_foreground(), sig, 1);
     signal(sig, SIG_DFL);
     raise(sig);
     ending_by = 0;
@@ -216,7 +220,7 @@ static void end_if_sent(void) {
         if (!ends(sig)) continue;
         sigset_t ttou = only_ttou(), mask;
         pthread_sigmask(SIG_BLOCK, &ttou, &mask);
-        leave(in_foreground(), 0);
+        leave(in_foreground(), 0, 1);
         signal(sig, SIG_DFL);
         raise(sig);
         pthread_sigmask(SIG_SETMASK, &mask, NULL); /* another thread changed the signal meanwhile */
@@ -615,7 +619,7 @@ LEAN_EXPORT lean_obj_res lean_posix_exec_resume(b_lean_obj_arg path, uint8_t tak
     if (by) {
         sigset_t ttou = only_ttou();
         pthread_sigmask(SIG_BLOCK, &ttou, NULL);
-        leave(in_foreground(), 0);
+        leave(in_foreground(), 0, 1);
         signal(by, SIG_DFL);
         sigset_t one;
         sigemptyset(&one);
@@ -663,7 +667,7 @@ LEAN_EXPORT lean_obj_res lean_posix_term_ctl(uint32_t op) {
     else if (op == 1008) r = reenter_screen(MOUSE_OFF);
     else if (op == 1009) r = reenter_screen(MOUSE_MOTION);
     else if (op == 1000) {
-        r = (uint32_t)leave(1, 0);
+        r = (uint32_t)leave(1, 0, 0);
         if (r == 0) handed = 0;
     }
     else if (op == 1001) set_handlers();

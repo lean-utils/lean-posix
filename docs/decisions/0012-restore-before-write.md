@@ -27,7 +27,7 @@ unnecessary; keeping the order (round 20261129-000501-655d).
 
 `termCtl .leave` in the background, with SIGTTOU at its default and unblocked in
 a group that is not orphaned, stops with nothing written, and tries the write
-once it is continued. A signal that ends the process during the write may leave
+once it is continued (no longer: `0023-failed-leave-writes-nothing.md`). A signal that ends the process during the write may leave
 the full screen not left. While the write blocks, the terminal echoes input on
 that screen. The same signal sent again before `tcsetattr` has put the mode back
 still ends the process with the terminal raw. (No longer so for the handler:

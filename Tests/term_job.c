@@ -626,6 +626,11 @@ static void exits_restored(void) {
     expect_shell_modes();
 }
 
+/* All the job wrote that nothing awaited before is `all`. */
+static void expect_rest(const char *all, const char *what) {
+    expect(tty_n == strlen(all) && !memcmp(tty, all, tty_n), what);
+}
+
 static void enter_twice(const char *tests) {
     start(tests, "enter-twice", 0);
     close(report[1]);
@@ -759,10 +764,12 @@ static void leave_background(const char *tests) {
     await_said("left 4\n"); /* EINTR */
     await_said("again 0\n");
     exits_restored();
+    expect_rest(LEAVE, "the interrupted leave wrote");
 }
 
-/* The restore of the mode refused with EACCES (`Tests/exec_signal.c`): `term`,
- * a signal then puts the terminal back; else the job's own later `leave`. */
+/* The restore of the mode refused with EACCES (`Tests/exec_signal.c`): the
+ * `leave` writes nothing; `term`, a signal then leaves the screen and puts the
+ * terminal back; else the job's own later `leave`. */
 static void leave_refused(const char *tests, int term) {
     insert_library(tests);
     start(tests, term ? "leave-refused-term" : "leave-refused", 0);
@@ -772,13 +779,70 @@ static void leave_refused(const char *tests, int term) {
     await_said("left 13\n");
     if (term) {
         expect((modes().c_lflag & ICANON) == 0, "raw after the refused leave");
-        drain();
+        expect(drain() == 0, "bytes written by the refused leave");
         expect(kill(job, SIGTERM) == 0, "SIGTERM");
         died_restored(SIGTERM, SIGTERM);
+        expect_rest(LEAVE, "more or less than the handler's leave written");
     } else {
         await_said("held 0, entered 0, again 0 0\n");
         exits_restored();
+        expect_rest(MOUSE_OFF ENTER LEAVE, "more than the second enter and one leave written");
     }
+}
+
+/* The screen handed over after a refused `leave`: nothing is written until the
+ * next build leaves it. */
+static void leave_refused_exec(const char *tests) {
+    insert_library(tests);
+    start(tests, "leave-refused-exec", 0);
+    close(report[1]);
+    fg();
+    entered();
+    await_said("left 13\n");
+    await_said("after-refused: took 0, left 0\n");
+    exits_restored();
+    expect_rest(LEAVE, "more or less than the next build's leave written");
+}
+
+/* A path that ends the job whose restore of the mode is refused: what leaves the
+ * screen is written all the same, the last of `rest` (all not yet matched), and
+ * the terminal stays raw. */
+static void died_leaving_raw(int sig, const char *rest) {
+    await_said("restore refused\n");
+    int st = next_status();
+    if (!WIFSIGNALED(st) || WTERMSIG(st) != sig) {
+        fprintf(stderr, "wanted death by %d, got status 0x%x\n", sig, st);
+        fail("signal");
+    }
+    drain_keeping();
+    expect_rest(rest, "not the bytes of one leave at the end");
+    expect((modes().c_lflag & ICANON) == 0, "raw after the refused restore");
+}
+
+/* The first restore of the mode is the handler's. */
+static void term_refused(const char *tests) {
+    insert_library(tests);
+    expect(setenv("LEAN_POSIX_TEST_REFUSE_COOKED", "13", 1) == 0, "setenv");
+    start(tests, "plain", 0);
+    close(report[1]);
+    fg();
+    entered();
+    expect(kill(job, SIGTERM) == 0, "SIGTERM");
+    died_leaving_raw(SIGTERM, LEAVE);
+}
+
+/* The first restore of the mode is the one of the `reenter` that ends the job
+ * (`reenter_ignored`). */
+static void reenter_refused(const char *tests) {
+    insert_library(tests);
+    expect(setenv("LEAN_POSIX_TEST_REFUSE_COOKED", "13", 1) == 0, "setenv");
+    start(tests, "reenter-ignored", 0);
+    close(report[1]);
+    fg();
+    entered();
+    await_said("reentered 0\n");
+    await_said("again 0\n");
+    died_leaving_raw(SIGPIPE, AGAIN ENTER AGAIN ENTER LEAVE);
 }
 
 static void handed_scenarios(const char *self, const char *scenario, const char *tests) {
@@ -837,6 +901,7 @@ static void handed_scenarios(const char *self, const char *scenario, const char 
         hand_over_from(self, "leave-refused", tests);
         await_said("leave-refused: took 0, left 13, took 0, left 0, took 1\n");
         exits_restored();
+        expect_rest(LEAVE, "more or less than the second leave written");
     } else if (!strcmp(scenario, "handover-foreign")) {
         hand_over_from(self, "foreign", tests);
         await_said("foreign: gone true, blocked true, took 0\n");
@@ -909,6 +974,9 @@ int main(int argc, char **argv) {
     else if (!strcmp(argv[1], "leave-background")) leave_background(argv[2]);
     else if (!strcmp(argv[1], "leave-refused")) leave_refused(argv[2], 0);
     else if (!strcmp(argv[1], "leave-refused-term")) leave_refused(argv[2], 1);
+    else if (!strcmp(argv[1], "leave-refused-exec")) leave_refused_exec(argv[2]);
+    else if (!strcmp(argv[1], "term-refused")) term_refused(argv[2]);
+    else if (!strcmp(argv[1], "reenter-refused")) reenter_refused(argv[2]);
     else if (!strcmp(argv[1], "term-ttou")) terminated(argv[2], 1);
     else if (!strcmp(argv[1], "term-stop")) terminated(argv[2], 0);
     else if (!strcmp(argv[1], "term-running")) terminated_running(argv[2]);
@@ -947,13 +1015,21 @@ int main(int argc, char **argv) {
         await_said("took 1\n");
         exits_restored();
     } else if (!strcmp(argv[1], "exec-pending") || !strcmp(argv[1], "exec-blocked") ||
-               !strcmp(argv[1], "exec-handler")) {
+               !strcmp(argv[1], "exec-handler") || !strcmp(argv[1], "exec-handler-refused")) {
+        /* "-refused": the restore of `execResume`, which follows the held one,
+         * is refused. */
+        int refused = !strcmp(argv[1], "exec-handler-refused");
         insert_library(argv[2]);
-        start(argv[2], argv[1], 0);
+        if (refused) expect(setenv("LEAN_POSIX_TEST_REFUSE_COOKED", "13", 1) == 0, "setenv");
+        start(argv[2], refused ? "exec-handler" : argv[1], 0);
         close(report[1]);
         fg();
         entered();
-        if (!strcmp(argv[1], "exec-handler")) {
+        if (refused) {
+            await_said("held\n");
+            key('k');
+            died_leaving_raw(SIGTERM, LEAVE);
+        } else if (!strcmp(argv[1], "exec-handler")) {
             await_said("held\n");
             key('k');
             died_restored(SIGTERM, SIGTERM);
