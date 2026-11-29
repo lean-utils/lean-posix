@@ -23,7 +23,6 @@ ho3nw5 lean-posix: no open item collects the contract breaks for the next public
 
 ## Proposed
 
-kvpc6e lean-posix: a leased regular file may fail the non-blocking open of readAt and readFileAt
 77r67w lean-posix: a non-blocking open may fail openEvents and watch where it waited before
 bxe2zk lean-posix: openEvents and watch of a terminal can make it the controlling terminal
 dokptu lean-posix: appendLine of 2 GiB or more writes nothing
@@ -48,3 +47,5 @@ xgprov consumers: rr2-view and lean-tui ignore a failed `termCtl .leave`, which 
 ct5jjq term: an ending path that does not end the process after a refused restore leaves a left screen counted as entered
 
 ## Needs a decision
+
+kvpc6e lean-posix: a leased regular file may fail the non-blocking open of readAt and readFileAt
