@@ -1,6 +1,5 @@
 ## Next, in order
 
-ymb4dn lean-posix: contracts that no test reaches
 umtuc6 lean-posix: delete dead code and needless work the audit found
 xw3g5g lean-posix: termCtl called from two threads at once is unguarded, so the saved terminal can be rewritten under the handlers
 oobgwq lean-posix: the handled signal sent again before the handler restores the mode still ends the process with the terminal raw
@@ -40,5 +39,7 @@ s52j6g lean-posix: a posix_spawn that does not return still blocks every pipe an
 subfao lean-posix: `saved` can be written again while an ending handler on another thread still reads it
 idgwu7 lean-posix: a stop of Lake's whole process group still gets no verdict from `lake test`
 dttbs3 lean-posix: the test supervisor drops output when its caller accepts nothing for a second
+zeo3im lean-posix: all_pids' buffer size can overflow an int on its last tries
+qgqox3 lean-posix: EINTR retries that still no test interrupts
 
 ## Needs a decision

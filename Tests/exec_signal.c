@@ -62,7 +62,10 @@
  * with a buffer give 0 with EPERM, their "-silent" forms 0 with errno left as it
  * was ("listing-fill-silent" leaving ENOTTY in it after each call without a
  * buffer), and "listing-later" those with a buffer give 0 with EPERM once a signal
- * of it was sent. Whatever the
+ * of it was sent; "listing-full-once" has the first listing with a buffer say it
+ * filled it, giving only zeros, and says on stderr whether the next one's buffer
+ * is larger, and "listing-full" has every one say it filled its buffer, saying
+ * on stderr whether that one is larger than the one before. Whatever the
  * fault, a `kill` of it that sends a signal ends this process with status 4, and
  * a wait of `killSession`'s (a `kevent` for 64 events with no end) while no
  * signal of it was sent, which would never return, with status 5. A watch of its
@@ -151,7 +154,11 @@
  * a watch of a process's exit first closes descriptor 202 and waits for that
  * process's end (leaving it unreaped, or, where the kernel reaps it, on a kqueue
  * of its own), then makes the watch and says on stderr whether it failed with
- * ESRCH. With LEAN_POSIX_TEST_CONTINUE_TRACED set
+ * ESRCH. With LEAN_POSIX_TEST_EINTR_WAITS set (`tests wait-eintr`), the first two
+ * `read`s of descriptor 203, blocking `flock`s, `waitpid`s, caller's watches of
+ * a helper's exec, its waits on such a watch, `kevent` waits for 64 events with
+ * no timeout and such waits with one fail with EINTR, doing nothing, each saying
+ * so on stderr. With LEAN_POSIX_TEST_CONTINUE_TRACED set
  * (`tests traced-wait`), a `waitpid` that is given a stop, a traced child's,
  * says so on stderr and continues the child (PT_CONTINUE, no signal) before it
  * returns the stop. A hook that cannot do its part ends its
@@ -172,6 +179,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/event.h>
+#include <sys/file.h>
 #include <sys/ptrace.h>
 #include <sys/stat.h>
 #include <sys/sysctl.h>
@@ -236,16 +244,30 @@ static int held_tcsetattr(int fd, int when, const struct termios *t) {
 static void say(const char *line);
 static void lock_point(const char *name);
 
-/* Whether this call is one LEAN_POSIX_TEST_EINTR fails: one of the first two
+/* Whether this call is one the variable `var` fails: one of the first two
    counted in `*done`, which one thread makes. */
-static int interrupted(int *done, const char *call) {
-    if (*done >= 2 || !getenv("LEAN_POSIX_TEST_EINTR")) return 0;
+static int interrupted_by(const char *var, int *done, const char *call) {
+    if (*done >= 2 || !getenv(var)) return 0;
     ++*done;
     char line[64];
     int n = snprintf(line, sizeof line, "probe: %s interrupted\n", call);
     (void)write(STDERR_FILENO, line, (size_t)n); /* this library's own calls are not interposed */
     errno = EINTR;
     return 1;
+}
+
+static int interrupted(int *done, const char *call) {
+    return interrupted_by("LEAN_POSIX_TEST_EINTR", done, call);
+}
+
+static int interrupted_wait(int *done, const char *call) {
+    return interrupted_by("LEAN_POSIX_TEST_EINTR_WAITS", done, call);
+}
+
+static int interrupted_flock(int fd, int op) {
+    static int done = 0;
+    if ((op == LOCK_EX || op == LOCK_SH) && interrupted_wait(&done, "flock")) return -1;
+    return flock(fd, op);
 }
 
 /* With LEAN_POSIX_TEST_EINTR_PREAD set, the first `pread`, and the third, fail
@@ -290,6 +312,8 @@ static int sized_fstat(int fd, struct stat *st) {
 }
 
 static pid_t continued_waitpid(pid_t pid, int *status, int options) {
+    static int done = 0;
+    if (interrupted_wait(&done, "waitpid")) return -1;
     pid_t r = waitpid(pid, status, options);
     if (r > 0 && status && WIFSTOPPED(*status) && getenv("LEAN_POSIX_TEST_CONTINUE_TRACED")) {
         static const char m[] = "probe: wait given a stop, continued\n";
@@ -314,6 +338,8 @@ static int interrupted_waitid(idtype_t type, id_t id, siginfo_t *info, int optio
 static ssize_t robbed_read(int fd, void *buf, size_t n) {
     static int interrupts = 0;
     if (fd == 200 && interrupted(&interrupts, "read")) return -1;
+    static int waits = 0;
+    if (fd == 203 && interrupted_wait(&waits, "read")) return -1;
     static int stolen = 0, done = 0; /* one thread reads this descriptor */
     const char *s = getenv("LEAN_POSIX_TEST_STEAL_READ");
     if (!s || fd != atoi(s)) return read(fd, buf, n);
@@ -623,6 +649,10 @@ static int watched_kevent(int kq, const struct kevent *changes, int nchanges, st
     const struct timespec *timeout) {
     const char *killed = getenv("LEAN_POSIX_TEST_KILL_PID");
     if (killed && !sent && nchanges == 0 && nevents == 64 && !timeout) _exit(5);
+    static int endless = 0, timed = 0;
+    if (nchanges == 0 && nevents == 64 &&
+        interrupted_wait(timeout ? &timed : &endless, timeout ? "timed wait" : "endless wait"))
+        return -1;
     if (killed && nchanges == 1 && changes->filter == EVFILT_PROC && (changes->flags & EV_ADD) &&
         (changes->fflags & NOTE_EXIT) && changes->ident == (uintptr_t)atoi(killed)) {
         if (step != LOOKED_UP) _exit(10);
@@ -684,6 +714,9 @@ static int watched_kevent(int kq, const struct kevent *changes, int nchanges, st
     static int exec_kq = -1;
     static pid_t exec_pid = 0;
     int exec_watch = !in_helper() && nchanges == 1 && changes->filter == EVFILT_PROC && (changes->fflags & NOTE_EXEC);
+    static int watches = 0, exec_waits = 0;
+    if (exec_watch && interrupted_wait(&watches, "exec watch")) return -1;
+    if (!in_helper() && nchanges == 0 && kq == exec_kq && interrupted_wait(&exec_waits, "exec wait")) return -1;
     if (w && nchanges == 1 && (changes->flags & EV_ADD) &&
         ((strcmp(w, "read") == 0 && changes->filter == EVFILT_READ && changes->ident == 200) ||
          (strcmp(w, "vnode") == 0 && changes->filter == EVFILT_VNODE && changes->ident == 201) ||
@@ -792,6 +825,22 @@ static kern_return_t faulted_lookup(mach_port_name_t task, int pid, mach_port_na
 
 /* A failed listing is libproc's: 0, with errno. The count call has no buffer. */
 static int faulted_listallpids(void *buffer, int size) {
+    static int last = 0, listings = 0; /* one thread lists */
+    if (buffer && faulted("listing-full")) {
+        say(last && size > last ? "probe: listing full, larger\n" : "probe: listing full\n");
+        last = size;
+        return size / (int)sizeof(pid_t);
+    }
+    if (buffer && faulted("listing-full-once")) {
+        if (++listings == 1) {
+            say("probe: listing full\n");
+            last = size;
+            memset(buffer, 0, (size_t)size);
+            return size / (int)sizeof(pid_t);
+        }
+        if (listings == 2)
+            say(size > last ? "probe: listing again, larger\n" : "probe: listing again, no larger\n");
+    }
     if (faulted(buffer ? "listing-fill" : "listing-count") || (buffer && sent && faulted("listing-later"))) {
         errno = EPERM;
         return 0;
@@ -980,6 +1029,11 @@ __attribute__((used, section("__DATA,__interpose"))) static const struct {
     int (*replacement)(int, struct stat *);
     int (*replacee)(int, struct stat *);
 } interposed_fstat = {sized_fstat, fstat};
+
+__attribute__((used, section("__DATA,__interpose"))) static const struct {
+    int (*replacement)(int, int);
+    int (*replacee)(int, int);
+} interposed_flock = {interrupted_flock, flock};
 
 __attribute__((used, section("__DATA,__interpose"))) static const struct {
     pid_t (*replacement)(pid_t, int *, int);

@@ -2288,6 +2288,11 @@ def processes (t : T) : IO Unit := do
   let out ← IO.Process.output { cmd := "/bin/sh", args := #["-c", "trap '' INT; exec \"$0\" default-pipe", (← IO.appPath).toString] }
   t.check "defaultPipe keeps an ignored SIGINT and puts back SIGPIPE" (out.exitCode == 128 + 13 && out.stdout == "") s!"{out.exitCode} {out.stdout.quote}"
   alarm 0
+  -- In a child, as catching SIGALRM changes its disposition.
+  let out ← IO.Process.output { cmd := (← IO.appPath).toString, args := #["alarm"] }
+  t.check "alarm sends SIGALRM, seen at least 900 ms after a clock read before the call"
+    (out.exitCode == 0 && out.stdout == s!"{repr (Except.ok 14 : Except UInt32 UInt32)} true\n")
+    s!"{out.exitCode} {out.stdout.quote} {out.stderr.quote}"
   t.check "peakRss is positive" ((← peakRss) > 0)
 
 /-- What `fd` gives until its end, closing it. -/
@@ -2532,6 +2537,11 @@ def killFaults (t : T) : IO Unit := do
         | "lookup-refused" => some (built 0)
         | "lookup-refused-version-short" => some "version read short\n"
         | "lookup-refused-version-altered" => some (built 3)
+        | "listing-full-once" => some "probe: listing full\nprobe: listing again, larger\n"
+        -- `sessionMembers`' sixteen tries, then `killSession`'s.
+        | "listing-full" =>
+          let tries := "probe: listing full\n" ++ String.join (List.replicate 15 "probe: listing full, larger\n")
+          some (tries ++ tries)
         | _ => none
       t.check s!"killSession: {what}"
         (out.exitCode == 0 && out.stdout == s!"{reprStr members}\n{reprStr want}\n"
@@ -2560,7 +2570,8 @@ def killFaults (t : T) : IO Unit := do
        ("signal-esrch-once", 100, 1, false, false, "and the next round ends it"),
        ("signal-eperm-once", 1, 1, false, false, "a signal's EPERM is sent once more, which ends it"),
        ("listed-twice", 100, 1, false, false, "a pid the listing gives twice is one member"),
-       ("refused-pid-reused", 100, 1, true, false, "a refused pid that another process then holds is tried, not passed by")] do
+       ("refused-pid-reused", 100, 1, true, false, "a refused pid that another process then holds is tried, not passed by"),
+       ("listing-full-once", 100, 1, false, false, "a listing that fills its buffer is made again with a larger one")] do
     let errno : UInt32 := if fault == "signal-eagain" then 35 else 1
     faulty fault rounds (killed != 0) (fun pid =>
       (.ok #[pid],
@@ -2569,7 +2580,8 @@ def killFaults (t : T) : IO Unit := do
       [("listing-count", 1, "a failed count of the pids is its errno, not an empty session"),
        ("listing-fill", 1, "a failed fill of the pids is its errno, not an empty session"),
        ("listing-count-silent", 5, "a count of no pids with no errno is EIO"),
-       ("listing-fill-silent", 5, "a fill of no pids with no errno is EIO, whatever errno held")] do
+       ("listing-fill-silent", 5, "a fill of no pids with no errno is EIO, whatever errno held"),
+       ("listing-full", 35, "listings that fill every buffer, each larger, end in EAGAIN after sixteen tries")] do
     faulty fault 100 false (fun _ => (.error errno, .error (.errno errno))) what
   faulty "listing-later" 100 true (fun pid => (.ok #[pid], .error (.errno 1)))
     "a listing that fails after a round that killed is its errno"
@@ -3532,6 +3544,61 @@ def signals (t : T) : IO Unit := do
   t.check "catchSignals reports SIGTERM and SIGHUP sent to the process, in either order, which lives on; a child spawned after it dies of SIGINT"
     (out.exitCode == 0 && (out.stdout == "15 1 2\n" || out.stdout == "1 15 2\n"))
     s!"{out.exitCode} {out.stdout.quote} {out.stderr.quote}"
+  let none_ ← nextSignal 0x7fffffff
+  t.check "nextSignal of no descriptor is EBADF" (none_ == .error 9) s!"{repr none_}"
+  -- A kqueue that holds a pipe's end, no signal's watch, whose event is its end.
+  let (r, w) ← Posix.pipe
+  let watch ← watched (← IO.Process.getPID) r
+  close w
+  let other ← nextSignal watch.kq
+  t.check "nextSignal of an event that is no signal's is EINVAL" (other == .error 22) s!"{repr other}"
+  close watch.kq; close r
+  let out ← IO.Process.output { cmd := (← IO.appPath).toString, args := #["sigchld-wait"] }
+  t.check "with SIGCHLD caught by catchSignals, Lean's Child.wait returns for a child started before and one after, and the signal arrives"
+    (out.exitCode == 0 && out.stdout == s!"3 4 {repr (Except.ok 20 : Except UInt32 UInt32)}\n")
+    s!"{out.exitCode} {out.stdout.quote} {out.stderr.quote}"
+
+/-- `tests wait-eintr FILE`, run with the hook that fails the first two calls of
+each kind below with EINTR: what each binding gave once it had asked again. The
+file's event is there before each wait for it. -/
+def waitEintr (file : String) : IO Unit := do
+  let (r, w) ← Posix.pipe
+  unless (← dup2 r 203) == .ok () do throw (IO.userError "dup2")
+  discard <| writeAll w (bytes "abc")
+  IO.println s!"read {text (← read 203 8)}"
+  IO.FS.writeFile file ""
+  let locked ← lockFile file true
+  IO.println s!"lockFile {match locked with | .ok _ => "taken" | .error e => s!"errno {e}"}"
+  let pid ← spawn #["/bin/sh", "-c", "exit 3"]
+  IO.println s!"waitOutcome {repr (← waitOutcome pid)}"
+  let record ← IO.FS.Handle.mk (file ++ ".record") .write
+  let helped ← trySpawn #["/usr/bin/true"] (record := some (← handleFd record))
+  record.flush -- the handle, and so its descriptor, is open until here
+  IO.println s!"record spawn {match helped with | .ok _ => "ran" | .error e => toString (repr e)}"
+  let k ← newKq
+  let .ok d ← watch k file 0 | throw (IO.userError "watch")
+  let said (got : Except UInt32 KqEvents) : String :=
+    if got == .ok { changed := #[d] } then "changed" else toString (repr got)
+  IO.FS.writeFile file "a"
+  IO.println s!"kqWait {said (← kqWait k false)}"
+  IO.FS.writeFile file "b"
+  let timed ← kqWaitFor k 60000 -- delay: test deadline: this wait, whose event is there before it
+  IO.println s!"kqWaitFor {said timed}"
+
+/-- `read`, a blocking `lockFile`, `waitOutcome`, a `record` spawn's watch and
+wait for the exec, `kqWait` and `kqWaitFor` past EINTR. -/
+def interruptedWaits (t : T) (dir : System.FilePath) : IO Unit := do
+  let lib := ((← IO.appPath).parent.getD ".") / "lean-posix-exec-signal.dylib"
+  let out ← IO.Process.output
+    { cmd := (← IO.appPath).toString, args := #["wait-eintr", (dir / "waited").toString],
+      env := #[("DYLD_INSERT_LIBRARIES", some lib.toString), ("LEAN_POSIX_TEST_EINTR_WAITS", some "1")] }
+  let stdout := s!"read abc\nlockFile taken\nwaitOutcome {repr (ExitOutcome.exited 3)}\n\
+    record spawn ran\nkqWait changed\nkqWaitFor changed\n"
+  let stderr := String.join <| ["read", "flock", "waitpid", "exec watch", "exec wait", "endless wait", "timed wait"].map fun call =>
+    s!"probe: {call} interrupted\nprobe: {call} interrupted\n"
+  t.check "read, a blocking lockFile, waitOutcome, a record spawn's waits, kqWait and kqWaitFor go on past EINTR"
+    (out.exitCode == 0 && out.stdout == stdout && out.stderr == stderr)
+    s!"{out.exitCode} {out.stdout.quote} {out.stderr.quote}"
 
 /-- `acc` and what the non-blocking `fd` holds now, read until it gives nothing. -/
 partial def readHeld (fd : UInt32) (acc : ByteArray) : IO ByteArray := do
@@ -3593,6 +3660,25 @@ def term (t : T) : IO Unit := do
     close m
     t.check s!"termRead of {n} bytes of a terminal that is not the controlling one reads what is there and never waits"
       (ready == "ready" && code == .exited 0 && got == "nothing, read z, nothing.") s!"{ready} {repr code} {got.quote}"
+  -- The two ends of a terminal's input: in canonical mode the end-of-file
+  -- character (4) on an empty line, and the close of the pty's other side, a hang up.
+  for (what, hangUp) in [("the end-of-file character on an empty line", false), ("a hang up", true)] do
+    let (m, s) ← t.pty
+    unless hangUp do
+      let set ← waitOutcome (← spawn #["/bin/stty", "icanon"] (stdin := s))
+      t.check "stty makes the pty canonical" (set == .exited 0) s!"{repr set}"
+    let (r, w) ← Posix.pipe
+    let pid ← spawn #[(← IO.appPath).toString, "term-read-other", "16"] (stdin := s) (stdout := w)
+    close w
+    let ready := text (← read r 4096)
+    if hangUp then close m else discard <| writeAll m (ByteArray.mk #[4])
+    let code ← waitOutcome pid
+    let got := text (← read r 4096)
+    close r
+    close s
+    unless hangUp do close m
+    t.check s!"termRead is ended at {what}"
+      (ready == "ready" && code == .exited 0 && got == s!"nothing, ended, {if hangUp then "ended" else "nothing"}.") s!"{ready} {repr code} {got.quote}"
   -- A pipe kept open as stdin, so that no input comes beside the signal.
   let (r, w) ← Posix.pipe
   let code ← waitOutcome (← spawn #[(← IO.appPath).toString, "continued"] (stdin := r))
@@ -4341,6 +4427,38 @@ def main (args : List String) : IO UInt32 := do
     let c := match child with | .signaled s => toString s | .exited e => s!"exit {e}"
     IO.println s!"{say a} {say b} {c}"
     return 0
+  | ["alarm"] =>
+    startWatchdog 30 -- delay: test deadline: this child, for a SIGALRM that never comes
+    let kq ← newKq
+    if (← catchSignals kq #[14]) != 0 then return 2
+    let start ← IO.monoMsNow
+    alarm 1 -- delay: external deadline: alarm's own seconds, which the test is of
+    let got ← nextSignal kq
+    -- A lower bound on when it is seen: 900 ms, under the second by a margin
+    -- between this clock and the timer's. A signal sent at once fails it unless
+    -- this process is held up that long.
+    IO.println s!"{repr got} {decide ((← IO.monoMsNow) - start ≥ 900)}"
+    return 0
+  | ["sigchld-wait"] =>
+    startWatchdog 30 -- delay: test deadline: this child, for a `wait` that never returns
+    let sh (script : String) := IO.Process.spawn
+      { cmd := "/bin/sh", args := #["-c", script], stdin := .piped }
+    let before ← sh "read x; exit 3"
+    let kq ← newKq
+    if (← catchSignals kq #[20]) != 0 then return 2
+    let after ← sh "read x; exit 4"
+    before.stdin.putStrLn ""
+    before.stdin.flush
+    let a ← before.wait
+    after.stdin.putStrLn ""
+    after.stdin.flush
+    let b ← after.wait
+    IO.println s!"{a} {b} {repr (← nextSignal kq)}"
+    return 0
+  | ["wait-eintr", file] =>
+    startWatchdog 30 -- delay: test deadline: this child, for a wait that never returns
+    waitEintr file
+    return 0
   | ["own-session"] =>
     -- Started with `setsid`: the session's id is this process's pid.
     let .ok me ← processIdentity (← IO.Process.getPID) | return 1
@@ -4896,6 +5014,7 @@ def main (args : List String) : IO UInt32 := do
        ("spawnEdges", spawnEdges t dir),
        ("drains", drains t),
        ("onces", onces t),
+       ("interruptedWaits", interruptedWaits t dir),
        ("terminalPaths", terminalPaths t dir),
        ("unreaped", unreaped t),
        ("traced", traced t),

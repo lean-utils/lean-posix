@@ -263,7 +263,9 @@ Other users, if any, are not known here.
   `readAt` and `readFileAt`, `tests size-hint` to change the size their `fstat`
   gives and to shorten or fail their `pread`s, `tests once-hooks` to interrupt `readOnce`'s,
   `writeOnce`'s and `waitUnreaped`'s calls and to end a child only once its end is
-  waited for, `tests once-gone` to end one before its exit is watched,
+  waited for, `tests wait-eintr` to interrupt the waits of `read`, `lockFile`,
+  `waitOutcome`, a `record` spawn, `kqWait` and `kqWaitFor`,
+  `tests once-gone` to end one before its exit is watched,
   `tests kill-faults` to fail the calls `killSession` makes on a member,
   `tests exec-no-memory` to fail `exec`'s allocation, `tests dup-spawn` to
   start a child as soon as `dupPrivate`'s copy exists, a helper spawn to end or

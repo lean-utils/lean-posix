@@ -146,8 +146,8 @@ default, so such a program gets SIGHUP, SIGINT, SIGTERM and the others at their
 default disposition (the child of Lean's `IO.Process.spawn` gets every signal at
 its default, none blocked, whatever this process does). This call does not change
 the signal mask, and a kqueue is not inherited. With SIGCHLD caught so, Lean's
-`Child.wait` still returned, for a child started before the call and one after
-(tried once on nightly-2026-11-19, macOS 27.2; not in `lake test`).
+`Child.wait` still returns, for a child started before the call and one after
+(`lake test` checks it on the toolchain and macOS it runs on).
 
 A wrapper that forwards SIGTERM and SIGHUP to its child calls this before it starts
 the child: a signal before the call ends the wrapper while there is no child to
