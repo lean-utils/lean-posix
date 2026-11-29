@@ -169,11 +169,16 @@ inductive TermMouse where
   held and holds it as its own, the terminal being in the full screen already, so
   nothing is written and nothing cleared, and drops the hand-over. 0 also when the
   constructor or an earlier call took it and it is still held (not left since); an
-  `enter` then keeps the terminal as handed, never reading the raw mode into it. 1
-  when there is none (a variable that could not be read the constructor has dealt
-  with). A successor the constructor could not let take the terminal calls
-  `takeHanded` before `installHandlers`, so that no handler runs before the
-  terminal is held. -/
+  `enter` then keeps the terminal as handed, never reading the raw mode into it,
+  and such a call drops a hand-over held too. 1 when there is none (a variable
+  that could not be read the constructor has dealt with), and while this
+  process's own `enter` holds the full screen (not left since), whether the
+  hand-over held is this process's or another's: the terminal as found stays the
+  one that `enter` read, and the hand-over stays held, as before the call
+  (`execResume` passes it on, `dropHanded` drops it). A successor the constructor could not let
+  take the terminal calls `takeHanded` before `enter`, which would read the mode
+  the predecessor left and have the hand-over refused, and before
+  `installHandlers`, so that no handler runs before the terminal is held. -/
 inductive TermOp where
   | enter (mouse : TermMouse)
   | reenter (mouse : TermMouse)

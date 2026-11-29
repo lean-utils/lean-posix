@@ -424,20 +424,23 @@ static void insert_library(const char *tests) {
 }
 
 /* A build handing its terminal over, as `kind` says: it leaves the terminal raw
- * (not for "cooked"), puts the hand-over in the environment as c/term.c writes it
- * (the pid and mouse mode zero for the "old" kind, another pid for "foreign", no
- * hex at all for "malformed"), blocks the signals (not for the "old" and
- * "foreign-pass" kinds),
+ * (not for "cooked", nor for "foreign-entered", whose hand-over holds modes the
+ * terminal does not have: ECHO off), puts the hand-over in the environment as
+ * c/term.c writes it (the pid and mouse mode zero for the "old" kind, another
+ * pid for the "foreign" ones, no hex at all for "malformed"), blocks the signals
+ * (not for the "old" and "foreign-pass" kinds),
  * ignores SIGHUP for "carry",
  * raises SIGTERM for the kinds that die of it, so that it is pending across the
  * exec, and executes `tests --resume`, which does what LEAN_POSIX_TEST_NEXT
  * says. */
 static int predecessor(const char *kind, const char *tests) {
     int old = !strcmp(kind, "old"), dies = strstr(kind, "term") != NULL;
-    struct termios as_found = modes_of(STDIN_FILENO), raw = as_found;
+    int entered = !strcmp(kind, "foreign-entered");
+    struct termios as_found = modes_of(STDIN_FILENO), raw = as_found, handed = as_found;
     unsigned char wire[128] = {0};
     char hex[257];
-    memcpy(wire, &as_found, sizeof as_found);
+    if (entered) handed.c_lflag &= ~(tcflag_t)ECHO;
+    memcpy(wire, &handed, sizeof handed);
     if (!old) {
         uint32_t pid = (uint32_t)getpid() + (strstr(kind, "foreign") ? 1 : 0);
         for (int i = 0; i < 4; i++) wire[120 + i] = (unsigned char)(pid >> (8 * i));
@@ -445,7 +448,7 @@ static int predecessor(const char *kind, const char *tests) {
     }
     for (int i = 0; i < 128; i++) snprintf(hex + 2 * i, 3, "%02x", wire[i]);
     if (strstr(kind, "malformed")) strcpy(hex, "not a terminal");
-    if (!strstr(kind, "cooked")) {
+    if (!strstr(kind, "cooked") && !entered) {
         cfmakeraw(&raw);
         expect(tcsetattr(STDIN_FILENO, TCSANOW, &raw) == 0, "raw");
     }
@@ -618,6 +621,10 @@ static void handed_scenarios(const char *self, const char *scenario, const char 
         hand_over_from(self, "foreign", tests);
         await_said("foreign: gone true, blocked true, took 0\n");
         exits_restored();
+    } else if (!strcmp(scenario, "handover-foreign-entered")) {
+        hand_over_from(self, "foreign-entered", tests);
+        await_said("foreign-entered: took 1, left 0\n");
+        exits_restored();
     } else if (!strcmp(scenario, "handover-foreign-pass")) {
         hand_over_from(self, "foreign-pass", tests);
         await_said("foreign-pass: exec 2 22, term false\n");
@@ -673,7 +680,7 @@ int main(int argc, char **argv) {
         close(report[1]);
         fg();
         entered();
-        await_said("exec 2, env true true, gone true, took 1\n");
+        await_said("exec 2, env true true, gone true\n");
         await_said("mask []\n");
         await_said("waiting\n");
         expect(kill(job, SIGTERM) == 0, "SIGTERM");
@@ -685,6 +692,7 @@ int main(int argc, char **argv) {
         fg();
         await_said("exec 2, usr1 true, term false\n");
         await_said("mask [30]\n");
+        await_said("took 1\n");
         exits_restored();
     } else if (!strcmp(argv[1], "exec-pending") || !strcmp(argv[1], "exec-blocked") ||
                !strcmp(argv[1], "exec-handler")) {

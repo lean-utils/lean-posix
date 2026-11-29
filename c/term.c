@@ -352,13 +352,18 @@ static void drop_unless_foreign(void) {
 }
 
 /* 0 when the full screen held was taken from a predecessor, by the constructor
- * or an earlier call, or is taken now from the hand-over held. */
+ * or an earlier call, or is taken now from the hand-over held. While the screen
+ * is entered nothing is copied, as `handler` may be reading `saved`: one taken
+ * already drops the hand-over held; one this process entered refuses it, which
+ * stays held. */
 static uint32_t take_handed(void) {
+    if (on) {
+        if (!handed) return 1;
+        drop_handover();
+        return 0;
+    }
     unsigned char wire[WIRE];
-    int there = held_handover(wire, 1);
-    /* One taken already is not copied again: `handler` may be reading it. */
-    if (on && handed) return 0;
-    if (!there) return 1;
+    if (!held_handover(wire, 1)) return 1;
     take(wire);
     return 0;
 }

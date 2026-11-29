@@ -2233,8 +2233,8 @@ def term (t : T) : IO Unit := do
   t.check "termCtl (.enter .buttons) does not turn any-motion reports on, and leaving resets them and the pointer"
     (!contains out motionOn && contains out leaveAll) out.quote
   let (out, code) ← onPty "term-hand-over"
-  t.check "termCtl .handOver leaves the environment, and so a child's, without the hand-over, .dropHanded drops it, and a failed execResume without successorTakes keeps it for .takeHanded"
-    (code == .exited 0 && contains out "handed 0 env true true dropped 1 exec 2 took 0 true." && contains out leaveAll)
+  t.check "termCtl .handOver leaves the environment, and so a child's, without the hand-over, .dropHanded drops it, a failed execResume without successorTakes keeps it, and .takeHanded refuses it in a screen entered here, keeping it for after .leave"
+    (code == .exited 0 && contains out s!"handed 0 env true true dropped 1 exec 2 entered 1 took 0 true.{leaveAll}")
     s!"{repr code} {out.quote}"
   let (out, code) ← onPty "term-motion"
   t.check "termEnter (motion := true) turns SGR any-motion reports on"
@@ -2374,6 +2374,8 @@ def handJob (mode : String) : IO UInt32 := do
     report s!"exec {e}, usr1 {← blocked 30}, term {← blocked 15}"
     reportChildMask
     discard <| termCtl .leave
+    -- Left, so a hand-over still held would be taken.
+    report s!"took {← termCtl .takeHanded}"
     return 0
   | "enter-refused" =>
     -- The change to raw mode fails with EACCES (13, not the 1 `enter` gives;
@@ -2418,7 +2420,7 @@ def handJob (mode : String) : IO UInt32 := do
       let after ← childEnv
       let gone ← handedGone
       let unchanged (now : Option String) := before.isSome && now == before
-      report s!"exec {e}, env {unchanged handed_} {unchanged after}, gone {gone}, took {← termCtl .takeHanded}"
+      report s!"exec {e}, env {unchanged handed_} {unchanged after}, gone {gone}"
       reportChildMask
       report "waiting"
       let kq ← newKq
@@ -2530,6 +2532,13 @@ def resumed : IO UInt32 := do
     report s!"foreign: gone {gone}, blocked {term}, took {← termCtl .takeHanded}"
     discard <| termCtl .leave
     return 0
+  | "foreign-entered" =>
+    if (← termEnter) != 0 then return 3
+    let a ← termCtl .takeHanded
+    discard <| termCtl .leave
+    -- Taking writes nothing: the terminal stays as that leave put it back.
+    report s!"foreign-entered: took {a}, left {← termCtl .takeHanded}"
+    return 0
   | "foreign-pass" =>
     -- A child that inherited the variable passes it on: failed execs first,
     -- which keep it, then one to this program.
@@ -2569,12 +2578,13 @@ def termStops (t : T) : IO Unit := do
       ("handover-adopt", "the constructor takes the terminal, takeHanded succeeds again and again, enter never saves the raw mode, the mouse mode travels on, children start unblocked, and a second build takes it the same way"),
       ("handover-old", "an older build's hand-over is taken, its mouse mode unknown"),
       ("handover-foreign", "another process's hand-over is left to takeHanded, the mask too"),
+      ("handover-foreign-entered", "takeHanded in a screen this process entered refuses another process's hand-over, and leave puts back the terminal that enter found; the hand-over is held still"),
       ("handover-foreign-pass", "execResume with successorTakes passes another process's hand-over on with nothing blocked, and keeps it when the exec fails"),
       ("handover-carry", "a signal ignored over the exec stays ignored by the constructor, and a successor hands the mouse mode it took on to the next build"),
       ("handover-malformed", "a hand-over that cannot be read leaves the screen and cooks the terminal left raw before main, and takeHanded finds none"),
       ("exec-old", "a next build with no constructor gets the hand-over in its environment: 256 hex digits, once, with this pid and the mouse mode, the terminal as found"),
-      ("exec-failed", "a hand-over and a failed execResume leave the environment as it was, as a child gets it; the hand-over is dropped, children are unblocked and the handlers in place"),
-      ("exec-mask", "a failed execResume puts the thread's mask back exactly"),
+      ("exec-failed", "a hand-over and a failed execResume leave the environment as it was, as a child gets it; children are unblocked and the handlers in place"),
+      ("exec-mask", "a failed execResume puts the thread's mask back exactly and drops the hand-over"),
       ("exec-pending", "a SIGTERM sent while execResume holds the signals is sent on to its thread, pends across the exec and ends the next build, the screen left"),
       ("exec-signal", "SIGTERM during repeated failing execResumes ends the process, the screen left"),
       ("exec-blocked", "a signal the exec thread had blocked is not sent on to it: it ends the process inside execResume as outside"),
@@ -2969,11 +2979,16 @@ def main (args : List String) : IO UInt32 := do
     let without := own && before.isSome && !contains (before.getD "") "LEAN_POSIX_TERMIOS="
     let same := (← childEnv) == before
     discard <| termCtl .dropHanded
+    -- Left first each time, as a screen entered here refuses any hand-over.
+    discard <| termCtl .leave
     let dropped ← termCtl .takeHanded
+    if (← termCtl (.enter .buttons)) != 0 then return 3
     discard <| termCtl .handOver
     let nulTakes ← execResume "/usr/bin/false\x00tail" (successorTakes := true)
-    -- 1: the refused call dropped the hand-over.
+    -- 1: the `execResume` that refused the path dropped the hand-over.
+    discard <| termCtl .leave
     let tookTakes ← termCtl .takeHanded
+    if (← termCtl (.enter .buttons)) != 0 then return 3
     unless nulTakes == 22 && tookTakes == 1 do
       IO.print s!"execResume NUL with successorTakes {nulTakes} took {tookTakes}."
       return 5
@@ -2983,9 +2998,17 @@ def main (args : List String) : IO UInt32 := do
     -- Held still after the refused call without `successorTakes`.
     let e ← execResume "/nonexistent/lean-posix"
     let still := (← IO.getEnv "LEAN_POSIX_TERMIOS").isNone
+    let entered ← termCtl .takeHanded
+    discard <| termCtl .leave
     let took ← termCtl .takeHanded
+    -- The screen is the one taken; left and entered here, it refuses again.
+    discard <| termCtl .leave
+    if (← termCtl (.enter .buttons)) != 0 then return 3
+    discard <| termCtl .handOver
+    let again ← termCtl .takeHanded
+    unless again == 1 do return 7
     unless still do return 4
-    IO.print s!"handed {put} env {without} {same} dropped {dropped} exec {e} took {took} {← handedGone}."
+    IO.print s!"handed {put} env {without} {same} dropped {dropped} exec {e} entered {entered} took {took} {← handedGone}."
     (← IO.getStdout).flush
     discard <| termCtl .leave
     return 0
