@@ -37,5 +37,3 @@ jylqfy lean-posix: a `leave` on another thread waits while a `termCtl` call is b
 ct5jjq term: an ending path that does not end the process after a refused restore leaves a left screen counted as entered
 
 ## Needs a decision
-
-5w5wur lean-posix: one wait does not reap a child that called PT_TRACE_ME
