@@ -1,7 +1,6 @@
 lean-posix: killSession trusts the layout of a built audit token unchecked at run time
 
-Question: should killSession check at run time, on the calling process, that flavor 17 and the token's pid and version words agree with the caller's own audit token before it builds a token for another process?
-Options: add the run-time self-check, leaving a member refused when it disagrees | keep the check in lake test only, with the reply's size as the one run-time check
+Decided by user 2026-11-29: add the run-time self-check, leaving a member refused when it disagrees. Not chosen: keep the check in lake test only, with the reply's size as the one run-time check.
 
 Seen at lean-posix commit a575038169c740db8d1ccac457eb591198b66758: `built_token` (`c/process.c`) checks only that `proc_pidinfo` flavor 17 returns the declared size (56 bytes), then writes val[5] and val[7]. That the kernel's reply holds the pid version at offset 32, and that a token holds the pid and version in those words, is compared with `TASK_AUDIT_TOKEN` only by `lake test` (section `pidVersions`), on the macOS the tests run on (`c/uniqid.h`, `docs/decisions/0015-built-audit-token.md`). A consumer built on one macOS and run on a later one gets no such check. XNU compares the pid and version before it signals, so a changed layout is expected, not assured, to leave the member in `left` or `refused` rather than to signal another process.
 
