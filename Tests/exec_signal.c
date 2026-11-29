@@ -30,7 +30,12 @@
  * `read` of it, which could wait for ever for that byte, ends the process with
  * status 3. With LEAN_POSIX_TEST_EINTR_PREAD set (`tests pread-eintr`), the first
  * and the third `pread` fail with EINTR, reading nothing, each saying so on
- * stderr. With LEAN_POSIX_TEST_KILL_PID set to a pid (`tests kill-faults`),
+ * stderr. In `tests size-hint`: with LEAN_POSIX_TEST_FSTAT_SIZE set to a number,
+ * `fstat` of a regular file gives it as the size; with
+ * LEAN_POSIX_TEST_PREAD_AT_MOST set to one, every `pread` asks for no more than
+ * that; with LEAN_POSIX_TEST_PREAD_FAIL set to "CALL:ERRNO", the CALLth `pread`,
+ * from 1, fails with that errno, reading nothing. Each says on stderr, once, that
+ * it changed a call. With LEAN_POSIX_TEST_KILL_PID set to a pid (`tests kill-faults`),
  * LEAN_POSIX_TEST_KILL_FAULT says what meets a `killSession` of it:
  * "signal-eperm" refuses every signal of it by audit token with EPERM, as for a
  * process that is not the caller's, and "signal-eperm-once" and
@@ -149,6 +154,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/event.h>
+#include <sys/stat.h>
 #include <sys/sysctl.h>
 #include <sys/wait.h>
 #include <termios.h>
@@ -208,6 +214,8 @@ static int held_tcsetattr(int fd, int when, const struct termios *t) {
     return r;
 }
 
+static void say(const char *line);
+
 /* Whether this call is one LEAN_POSIX_TEST_EINTR fails: one of the first two
    counted in `*done`, which one thread makes. */
 static int interrupted(int *done, const char *call) {
@@ -221,9 +229,25 @@ static int interrupted(int *done, const char *call) {
 }
 
 /* With LEAN_POSIX_TEST_EINTR_PREAD set, the first `pread`, and the third, fail
-   with EINTR: the first try of each of two calls that retry. */
+   with EINTR: the first try of each of two calls that retry. The two others, of
+   `tests size-hint`, are at the top. */
 static ssize_t interrupted_pread(int fd, void *buf, size_t n, off_t offset) {
     static int calls = 0; /* one thread reads */
+    static int made = 0, shortened = 0;
+    const char *fail = getenv("LEAN_POSIX_TEST_PREAD_FAIL");
+    if (fail) {
+        const char *colon = strchr(fail, ':');
+        if (colon && ++made == atoi(fail)) {
+            say("probe: pread failed\n");
+            errno = atoi(colon + 1);
+            return -1;
+        }
+    }
+    const char *most = getenv("LEAN_POSIX_TEST_PREAD_AT_MOST");
+    if (most && n > (size_t)atoll(most)) {
+        n = (size_t)atoll(most);
+        if (!shortened++) say("probe: pread shortened\n");
+    }
     if (getenv("LEAN_POSIX_TEST_EINTR_PREAD") && calls < 4 && calls++ % 2 == 0) {
         static const char m[] = "probe: pread interrupted\n";
         (void)write(STDERR_FILENO, m, sizeof m - 1); /* this library's own calls are not interposed */
@@ -231,6 +255,18 @@ static ssize_t interrupted_pread(int fd, void *buf, size_t n, off_t offset) {
         return -1;
     }
     return pread(fd, buf, n, offset);
+}
+
+/* LEAN_POSIX_TEST_FSTAT_SIZE, at the top. */
+static int sized_fstat(int fd, struct stat *st) {
+    static int said = 0;
+    int r = fstat(fd, st); /* this library's own calls are not interposed */
+    const char *size = getenv("LEAN_POSIX_TEST_FSTAT_SIZE");
+    if (r == 0 && size && S_ISREG(st->st_mode)) {
+        st->st_size = (off_t)atoll(size);
+        if (!said++) say("probe: size changed\n");
+    }
+    return r;
 }
 
 static int interrupted_waitid(idtype_t type, id_t id, siginfo_t *info, int options) {
@@ -797,6 +833,11 @@ __attribute__((used, section("__DATA,__interpose"))) static const struct {
     ssize_t (*replacement)(int, void *, size_t, off_t);
     ssize_t (*replacee)(int, void *, size_t, off_t);
 } interposed_pread = {interrupted_pread, pread};
+
+__attribute__((used, section("__DATA,__interpose"))) static const struct {
+    int (*replacement)(int, struct stat *);
+    int (*replacee)(int, struct stat *);
+} interposed_fstat = {sized_fstat, fstat};
 
 __attribute__((used, section("__DATA,__interpose"))) static const struct {
     int (*replacement)(idtype_t, id_t, siginfo_t *, int);

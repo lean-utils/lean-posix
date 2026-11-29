@@ -235,9 +235,10 @@ def fileAt (t : T) (dir : System.FilePath) : IO Unit := do
   t.check "readFileAt of a directory is EISDIR"
     (match isDir with | .error e => e == 21 | .ok _ => false)
 
-/-- `readAt` and `readFileAt` asked for more bytes than the process could ever
-allocate: they allocate what a file holds, not what is asked, and still read a
-device, whose size says nothing. Reads that allocate `n` end the run here. -/
+/-- `readAt` and `readFileAt` asked for 2^31 bytes or more: of a small file they
+give what it holds from the offset. Reads of 4 bytes show that a device, whose
+size says nothing, is not bounded by it. `sizeHints` checks the room a read of a
+file allocates. -/
 def hugeReads (t : T) (dir : System.FilePath) : IO Unit := do
   let huge : USize := (1 : USize) <<< 62
   let max : USize := 0 - 1
@@ -256,7 +257,7 @@ def hugeReads (t : T) (dir : System.FilePath) : IO Unit := do
       | t.check "readFileAt of a huge n reads the file" false
     t.check "readFileAt of a huge n reads what the file holds"
       (text a.bytes == "23456789" && a.size == 10) s!"{a.size} {text a.bytes}"
-    for offset in [(20 : UInt64), 0 - 1] do
+    for offset in [(20 : UInt64), 0x4000000000000000, 0x7ffffffffffffffe, 0 - 1] do
       let r ← readFileAt file offset n
       t.check "readFileAt of a huge n past the end is empty"
         (match r with | .ok f => f.bytes.size == 0 && f.size == 10 | .error _ => false)
@@ -269,8 +270,8 @@ def hugeReads (t : T) (dir : System.FilePath) : IO Unit := do
   let z ← readAt "/dev/zero" 0 4
   t.check "readAt of a device is not bounded by its size" (z.data == #[0, 0, 0, 0]) s!"{z.data}"
   let r ← readFileAt "/dev/zero" 0 4
-  t.check "nor is readFileAt of one"
-    (match r with | .ok f => f.bytes.data == #[0, 0, 0, 0] | .error _ => false)
+  t.check "nor is readFileAt of one, whose size is raised to the end of the bytes"
+    (match r with | .ok f => f.bytes.data == #[0, 0, 0, 0] && f.size == 4 | .error _ => false)
   t.check "readAt of a huge n of a device past every end is empty"
     ((← readAt "/dev/zero" (0 - 1) huge).size == 0)
   let r ← readFileAt "/dev/zero" (0 - 1) huge
@@ -350,6 +351,84 @@ def pathReads (t : T) (dir : System.FilePath) : IO Unit := do
     (out.exitCode == 0 && out.stdout == "234 234\n"
       && out.stderr == "probe: pread interrupted\nprobe: pread interrupted\n")
     s!"{out.exitCode} {out.stdout.quote} {out.stderr.quote}"
+
+/-- The bytes of the file `sizeHints` reads: each a hash of its position, so that
+bytes read from the wrong place do not pass for the right ones. -/
+def hintBytes : ByteArray :=
+  ⟨(Array.range 20000).map fun (i : Nat) =>
+    let x : UInt64 := UInt64.ofNat i * 0x9E3779B97F4A7C15
+    (((x ^^^ (x >>> 29)) * 0xBF58476D1CE4E5B9) >>> 56).toUInt8⟩
+
+/-- The room a byte array was allocated with (`Tests/support.c`). -/
+@[extern "lean_posix_test_capacity"]
+opaque capacity (bytes : @& ByteArray) : USize
+
+/-- `tests size-hint at|file FILE OFFSET N`, run with `Tests/exec_signal.c`'s
+hooks inserted: one `readAt`, which says how many bytes it gave, or one
+`readFileAt`, which says the size and that, or its errno; then whether the bytes
+are `hintBytes`' from `OFFSET`, and the room their array has. -/
+def sizeHint (how file : String) (offset n : Nat) : IO Unit := do
+  let said (b : ByteArray) : String :=
+    s!"{b.size} {b.data == (hintBytes.extract offset (offset + b.size)).data} {capacity b}"
+  if how == "at" then
+    IO.println (said (← readAt file offset.toUInt64 n.toUSize))
+  else
+    match ← readFileAt file offset.toUInt64 n.toUSize with
+    | .ok f => IO.println s!"{f.size} {said f.bytes}"
+    | .error e => IO.println s!"errno {e}"
+
+/-- Reads of a regular file whose size, as `fstat` gives it here, may not be what
+it holds, and whose `pread`s are short, interrupted or failed: what they give, and
+the room they allocate for it. -/
+def sizeHints (t : T) (dir : System.FilePath) : IO Unit := do
+  let self := (← IO.appPath).toString
+  let file := (dir / "hinted").toString
+  IO.FS.writeBinFile file hintBytes
+  let lib := ((← IO.appPath).parent.getD ".") / "lean-posix-exec-signal.dylib"
+  let all := 1 <<< 62
+  let sized := "probe: size changed\n"
+  let short := "probe: pread shortened\n"
+  let failed := "probe: pread failed\n"
+  -- The size `fstat` gives, the most a `pread` is asked, the `pread` that fails.
+  let cases : List (Option Nat × Option Nat × Option String × String × Nat × Nat × String × String) := [
+    (some 0, none, none, "at", 0, all, "20000 true 32768", sized),
+    (some 0, none, none, "file", 0, all, "20000 20000 true 32768", sized),
+    (some 0, none, none, "file", 5, all, "20000 19995 true 32768", sized),
+    (some 0, none, none, "at", 0, 10000, "10000 true 10000", sized),
+    (some 0, none, none, "file", 5, 10000, "10005 10000 true 10000", sized),
+    (some 0, none, none, "file", 0, 4096, "4096 4096 true 4096", sized),
+    (some 0, none, none, "file", 0, 4097, "4097 4097 true 4097", sized),
+    (some 19999, none, none, "at", 0, all, "20000 true 39998", sized),
+    (some 19999, none, none, "file", 0, all, "20000 20000 true 39998", sized),
+    (some 19999, none, none, "file", 0, 20000, "20000 20000 true 20000", sized),
+    (some 10, none, none, "file", 30000, all, "10 0 true 4096", sized),
+    (none, none, none, "at", 5000, all, "15000 true 15000", ""),
+    (none, none, none, "file", 5000, all, "20000 15000 true 15000", ""),
+    (none, none, none, "at", 0x7fffffffffffffff, all, "0 true 0", ""),
+    (none, none, none, "file", 0x7fffffffffffffff, all, "20000 0 true 0", ""),
+    (none, some 7, none, "at", 0, all, "20000 true 20000", short),
+    (none, some 7, none, "file", 0, all, "20000 20000 true 20000", short),
+    (none, some 7, none, "file", 3, 100, "20000 100 true 100", short),
+    (none, some 7, some "2:4", "at", 0, all, "20000 true 20000", short ++ failed),
+    (none, some 7, some "2:4", "file", 0, all, "20000 20000 true 20000", short ++ failed),
+    -- The second `pread` here is the one past a full array.
+    (some 0, none, some "2:4", "file", 0, all, "20000 20000 true 32768", sized ++ failed),
+    (none, some 7, some "3:5", "at", 0, all, "14 true 20000", short ++ failed),
+    (none, some 7, some "3:5", "file", 0, all, "20000 14 true 20000", short ++ failed),
+    (some 0, none, some "2:5", "file", 0, all, "4096 4096 true 4096", sized ++ failed),
+    (none, none, some "1:5", "at", 0, all, "0 true 0", failed),
+    (none, none, some "1:5", "file", 0, all, "errno 5", failed)]
+  for (size, most, fail, how, offset, n, out, err) in cases do
+    let r ← IO.Process.output
+      { cmd := self, args := #["size-hint", how, file, toString offset, toString n],
+        env := #[("DYLD_INSERT_LIBRARIES", some lib.toString),
+          ("LEAN_POSIX_TEST_FSTAT_SIZE", size.map toString),
+          ("LEAN_POSIX_TEST_PREAD_AT_MOST", most.map toString),
+          ("LEAN_POSIX_TEST_PREAD_FAIL", fail)] }
+    let name := if how == "at" then "readAt" else "readFileAt"
+    t.check s!"{name} from {offset} of {n}, size {size}, preads of at most {most}, failing {fail}"
+      (r.exitCode == 0 && r.stdout == out ++ "\n" && r.stderr == err)
+      s!"{r.exitCode} {r.stdout.quote} {r.stderr.quote}"
 
 /-- `appendLine`: a new file, a file whose last line is whole, one whose last line
 is cut, one replaced by rename, a megabyte at once, and what it refuses. -/
@@ -3640,6 +3719,7 @@ def main (args : List String) : IO UInt32 := do
   | ["fifo-read", fifo] => fifoRead fifo
   | ["fifo-watch", fifo] => fifoWatch fifo
   | ["pread-eintr", file] => preadEintr file; return 0
+  | ["size-hint", how, file, offset, n] => sizeHint how file offset.toNat! n.toNat!; return 0
   | ["unreaped-refused"] => unreapedRefused; return 0
   | ["once-gone"] => onceGone; return 0
   | ["once-emfile"] => onceEmfile
@@ -4135,6 +4215,7 @@ def main (args : List String) : IO UInt32 := do
        ("fileAt", fileAt t dir),
 ("hugeReads", hugeReads t dir),
        ("pathReads", pathReads t dir),
+       ("sizeHints", sizeHints t dir),
        ("appends", appends t dir),
        ("refusals", refusals t dir),
        ("pty", pty t),

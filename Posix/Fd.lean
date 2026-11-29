@@ -54,23 +54,30 @@ open is non-blocking (O_NONBLOCK): it does not wait for a FIFO's writer, and the
 device; another device whose read would wait may fail it instead, which gives none
 too.
 
-Of a regular file it asks for, and allocates, no more than the file holds past
-`offset` by the size `fstat` gives after the open: a file that grows after that
-look gives no more for it, and a file system whose file holds more than its size
-says gives no more than the size. Of a directory or a FIFO, and from an `offset`
-past the end of every file, it allocates no bytes. For anything else, such as a
-device, whose size bounds nothing, all `n` bytes, at most 2^31-1, are allocated
-before the read, as `read` says.
+A regular file is read with as many `pread`s as it takes, until one gives
+nothing or fails, or `n` bytes are there: a short `pread` is not the end, and the
+size is no bound, so a file system whose file holds more than its size says still
+gives up to `n` bytes. A `pread` that fails after some bytes were read gives those
+bytes. The result is no snapshot: a file that grows during the read gives up to
+`n` bytes, and one written meanwhile may give old and new bytes together.
 
-One `pread`, which asks for at most 2^31-1 bytes (macOS refuses more at once):
-when more are wanted and there, it gives no more than that, so a caller that takes
-the result for all `n` bytes, or all the file holds past `offset`, checks its
-length. -/
+The size `fstat` gives after the open is only a hint for the room allocated: first
+what that size says is past `offset`, or 4096 when that is more, but never above
+`n`; then twice the room, up to `n`, each time the file holds more than the room.
+The array given back keeps the room (an empty one after a first `pread` that
+failed has none). Of a directory or a FIFO, and from an `offset` of 2^63-1 or
+above, no bytes are allocated. Anything else, such as a device, gets
+one `pread`, since a second could wait, with all `n` bytes allocated before it, as
+`read` says.
+
+At most 2^31-1 bytes are given in all (macOS refuses a longer read): when more are
+wanted and there, the result holds that many, so a caller that takes it for all
+`n` bytes, or all the file holds past `offset`, checks its length. -/
 @[extern "lean_posix_read_at"]
 opaque readAt (path : @& String) (offset : UInt64) (n : USize) : IO ByteArray
 
-/-- A file as `readFileAt` found it: its device and inode, its size and the bytes
-read from it, all from one open descriptor. -/
+/-- A file as `readFileAt` found it: its device and inode, its size (as
+`readFileAt` says) and the bytes read from it, all from one open descriptor. -/
 structure FileAt where
   dev : UInt32
   ino : UInt64
@@ -88,19 +95,30 @@ private opaque readFileAtRaw (path : @& String) (offset : UInt64) (n : USize) :
 for the file's device, inode and size, `pread`s at most `n` bytes from `offset` on
 it and closes it, so all four are of the one file the open found, even when the
 path is renamed over or the file truncated meanwhile. Bytes past the end are none,
-from any `offset` of 2^63-1, the largest `off_t`, or above included;
-the size is the one `fstat` gave just before the read. The open is non-blocking
-(O_NONBLOCK), so it does not wait for a FIFO's writer, and a `pread` that EINTR
-interrupts is made again. Of a regular file no more than that size implies is
-asked for or allocated, so one that grows in between gives no more for it, and one
-that shrinks may give fewer; a file system whose file holds more than its size
-says gives no more than the size. Of a directory or a FIFO, and from those offsets
-of 2^63-1 or above, no bytes are allocated; for anything else, such as a device,
-all `n`, at most 2^31-1, are, before the read, as `read` says. One `pread`, which
-asks for at most 2^31-1 bytes (macOS refuses more at once): when more are wanted
-and there, `bytes` holds no more than that, so a caller that takes them for all
-`n` bytes, or all the file holds from `offset` to `size`, checks their length.
-Else the errno of the open, `fstat` or `pread`: `noSuchFile` when nothing is at `path`,
+from any `offset` of 2^63-1, the largest `off_t`, or above included. The open is
+non-blocking (O_NONBLOCK), so it does not wait for a FIFO's writer, and a `pread`
+that EINTR interrupts is made again.
+
+A regular file is read as `readAt` says: until a `pread` gives nothing or fails,
+or `n` bytes are there, its size only a hint for the room allocated, a failure
+after some bytes giving those bytes. `size` is the one `fstat` gave just before
+the read, raised to `offset` plus the length of `bytes` when `bytes` is not empty
+and reaches past it: so `offset + bytes.size ≤ size` whenever `bytes` is not
+empty, and an `offset` past the end of a file truncated before the `fstat` shows
+`size < offset`.
+The result is no snapshot: a file that grows during the read gives up to `n`
+bytes, one that shrinks may give fewer and leave `size` above what is there, and
+one written meanwhile may give old and new bytes together.
+
+Of a directory or a FIFO, and from those offsets of 2^63-1 or above, no bytes are
+allocated; anything else, such as a device, gets one `pread`, with all `n`, at
+most 2^31-1, allocated before it, as `read` says. At most 2^31-1 bytes are given
+in all (macOS refuses a longer read): when more are wanted and there, `bytes`
+holds that many, so a caller that takes them for all `n` bytes, or all the file
+holds from `offset`, checks their length.
+
+Else, with no byte read, the errno of the open, `fstat` or `pread`: `noSuchFile`
+when nothing is at `path`,
 EISDIR (21) for a directory, at any `offset`; ESPIPE (29) for a FIFO, with a
 writer or without one; ENXIO (6) from the `pread` of a terminal's device; EAGAIN
 (35) is what another device whose read would wait may give; or EINVAL (22),

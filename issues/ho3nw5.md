@@ -1,0 +1,6 @@
+lean-posix: no open item collects the contract breaks for the next publication
+
+Question: where are the contract breaks since pin/8c55362cad3b collected until the next publication?
+Options: a queued publication item that lists them and waits for a consumer to need the pin | a publication item run after the audit fixes in "Next, in order" | in each consumer's item that moves its pin
+
+Item c6yafn, which published pin/8c55362cad3b, is finished (`ls issues/c6yafn.md` finds no file; commit e59780d "issues: finish c6yafn ..."), so there is nowhere open to count a later break, although items still ask for that. Two are known: since bohdj3 a read of more than 2^31-1 bytes gives a short result where it gave nothing or EINVAL (see item nkz4im); since enshl2 the size `fstat` gives is only an allocation hint, so `readAt` and `readFileAt` may give more bytes of a regular file than that size said were there, up to `n`, and `FileAt.size` is then raised to cover them (docs/decisions/0017-file-size-hint.md). Other commits after the pin were not examined for breaks. Publication is outward and breaking changes need their consumers verified (AGENTS.md, "Libraries and their consumers"). Checked on the branch of enshl2, whose base is fcb5c6f.

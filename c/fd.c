@@ -100,31 +100,74 @@ static int open_to_read(b_lean_obj_arg path) {
     return open(lean_string_cstr(path), O_RDONLY | O_NONBLOCK | O_CLOEXEC);
 }
 
-/* The most to ask of a read of at most `n` bytes at `offset` of the file `st`
-   describes, never above INT_MAX (macOS refuses a longer read): nothing from the
-   largest `off_t` on (`read_from`), of a directory or of a FIFO, whose `pread`
-   fails whatever the length; what a regular file holds past `offset` by its size;
-   `n` of anything else, such as a device, whose size bounds nothing. */
-static size_t most_from(const struct stat *st, uint64_t offset, size_t n) {
+/* A regular file's least room, and the most one read past a full array asks for. */
+#define READ_ROOM 4096
+
+/* The room to allocate before the first read of at most `n` bytes (at most
+   INT_MAX) at `offset` of the file `st` describes: none from the largest `off_t`
+   on (`read_from`), of a directory or of a FIFO, whose `pread` fails whatever the
+   length; of a regular file what it holds past `offset` by its size, at least
+   READ_ROOM and at most `n`, the size a hint that may be wrong; `n` of anything
+   else, such as a device, whose size says nothing. */
+static size_t first_room(const struct stat *st, uint64_t offset, size_t n) {
     if (offset >= (uint64_t)INT64_MAX || S_ISDIR(st->st_mode) || S_ISFIFO(st->st_mode)) return 0;
-    if (n > INT_MAX) n = INT_MAX;
     if (!S_ISREG(st->st_mode)) return n;
     uint64_t size = (uint64_t)st->st_size;
     uint64_t left = offset < size ? size - offset : 0;
+    if (left < READ_ROOM) left = READ_ROOM;
     return left < n ? (size_t)left : n;
+}
+
+/* At most `n` bytes, never above INT_MAX (macOS refuses a longer read), of the
+   file `fd`, which `st` describes, from `offset`. A regular file is read until a
+   `pread` gives nothing or fails, or `n` bytes are there, whatever its size says:
+   a short `pread` is not its end. Anything else gets one `pread`, since a second
+   could wait. NULL with the errno in `*e` when a read failed before any byte; a
+   later failure gives the bytes read before it. */
+static lean_object *read_bytes(int fd, const struct stat *st, uint64_t offset, size_t n, uint32_t *e) {
+    if (n > INT_MAX) n = INT_MAX;
+    size_t room = first_room(st, offset, n);
+    lean_object *b = lean_alloc_sarray(1, 0, room);
+    ssize_t r = read_from(fd, lean_sarray_cptr(b), room, offset);
+    if (r < 0) {
+        *e = (uint32_t)errno;
+        lean_dec(b);
+        return NULL;
+    }
+    size_t got = (size_t)r;
+    while (S_ISREG(st->st_mode) && r > 0 && got < n) {
+        if (got < room) {
+            r = read_from(fd, lean_sarray_cptr(b) + got, room - got, offset + got);
+        } else {
+            /* Looked at before the room grows: a file that ends where its size
+               says, the common one, gets no second array. */
+            uint8_t more[READ_ROOM];
+            size_t ask = n - got < sizeof more ? n - got : sizeof more;
+            r = read_from(fd, more, ask, offset + got);
+            if (r > 0) {
+                /* `room` is below `n`, so at least READ_ROOM: twice it holds the
+                   `r` bytes. */
+                room = room < n - room ? 2 * room : n;
+                lean_object *grown = lean_alloc_sarray(1, 0, room);
+                memcpy(lean_sarray_cptr(grown), lean_sarray_cptr(b), got);
+                memcpy(lean_sarray_cptr(grown) + got, more, (size_t)r);
+                lean_dec(b);
+                b = grown;
+            }
+        }
+        if (r > 0) got += (size_t)r;
+    }
+    lean_sarray_set_size(b, got);
+    return b;
 }
 
 LEAN_EXPORT lean_obj_res lean_posix_read_at(b_lean_obj_arg path, uint64_t offset, size_t n) {
     struct stat st;
     lean_object *b = NULL;
+    uint32_t e = 0;
     int fd = has_nul(path) ? -1 : open_to_read(path);
     if (fd >= 0) {
-        if (fstat(fd, &st) == 0) {
-            size_t most = most_from(&st, offset, n);
-            b = lean_alloc_sarray(1, 0, most);
-            ssize_t r = read_from(fd, lean_sarray_cptr(b), most, offset);
-            lean_sarray_set_size(b, r > 0 ? (size_t)r : 0);
-        }
+        if (fstat(fd, &st) == 0) b = read_bytes(fd, &st, offset, n, &e);
         close(fd);
     }
     if (b == NULL) b = lean_alloc_sarray(1, 0, 0);
@@ -154,19 +197,15 @@ LEAN_EXPORT lean_obj_res lean_posix_read_file_at_raw(b_lean_obj_arg path, uint64
         e = EISDIR;
         close(fd);
     } else {
-        size_t most = most_from(&st, offset, n);
-        lean_object *b = lean_alloc_sarray(1, 0, most);
-        ssize_t r = read_from(fd, lean_sarray_cptr(b), most, offset);
-        if (r < 0) {
-            e = (uint32_t)errno;
-            lean_dec(b);
-        }
+        lean_object *b = read_bytes(fd, &st, offset, n, &e);
         close(fd);
-        if (r >= 0) {
-            lean_sarray_set_size(b, (size_t)r);
+        if (b != NULL) {
+            /* Bytes read past the size `fstat` gave raise it to their end. */
+            uint64_t size = (uint64_t)st.st_size, got = lean_sarray_size(b);
+            if (got > 0 && offset + got > size) size = offset + got;
             lean_object *p = pair(lean_box_uint32((uint32_t)st.st_dev),
                                   pair(lean_box_uint64((uint64_t)st.st_ino),
-                                       pair(lean_box_uint64((uint64_t)st.st_size), b)));
+                                       pair(lean_box_uint64(size), b)));
             res = except_ok(p);
         }
     }

@@ -257,7 +257,8 @@ Other users, if any, are not known here.
   and `reenter`, one to leave the screen during such a write, and some to refuse a change to raw or canonical mode, as
   `tests drain-steal` has it to take a
   byte before a drain's `read`, `tests pread-eintr` to interrupt the `pread` of
-  `readAt` and `readFileAt`, `tests once-hooks` to interrupt `readOnce`'s,
+  `readAt` and `readFileAt`, `tests size-hint` to change the size their `fstat`
+  gives and to shorten or fail their `pread`s, `tests once-hooks` to interrupt `readOnce`'s,
   `writeOnce`'s and `waitUnreaped`'s calls and to end a child only once its end is
   waited for, `tests once-gone` to end one before its exit is watched,
   `tests kill-faults` to fail the calls `killSession` makes on a member,

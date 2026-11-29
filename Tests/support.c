@@ -168,3 +168,6 @@ LEAN_EXPORT lean_obj_res lean_posix_test_watchdog_start(uint32_t seconds) {
     int restored = pthread_sigmask(SIG_SETMASK, &before, NULL);
     return lean_io_result_mk_ok(lean_box_uint32((uint32_t)(e != 0 ? e : restored)));
 }
+
+/* The room a byte array was allocated with. */
+LEAN_EXPORT size_t lean_posix_test_capacity(b_lean_obj_arg bytes) { return lean_sarray_capacity(bytes); }
