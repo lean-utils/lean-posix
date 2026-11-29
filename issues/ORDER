@@ -39,5 +39,3 @@ xgprov consumers: rr2-view and lean-tui ignore a failed `termCtl .leave`, which 
 ct5jjq term: an ending path that does not end the process after a refused restore leaves a left screen counted as entered
 
 ## Needs a decision
-
-nkz4im lean-posix: rr2 takes one readFileAt result as a journal's whole tail
