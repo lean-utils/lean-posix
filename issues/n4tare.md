@@ -1,7 +1,10 @@
 lean-posix: TermMouse.buttons promises drags it does not report
 
-Question: should the doc comment of `TermMouse.buttons` stop promising drags, or should `.buttons` start reporting them?
-Options: correct the doc comment: clicks and releases, drags need `.anyMotion` | write `?1002h` for `.buttons` and add `?1002l` to `mouse_off_seq` and `leave_seq`
+Question: what becomes of this proposal?
+Options: drop it here, merged into 4bzo6s | keep it as a proposal
+
+Was asked: should the doc comment of `TermMouse.buttons` stop promising drags, or should `.buttons` start reporting them?
+Offered: correct the doc comment: clicks and releases, drags need `.anyMotion` | write `?1002h` for `.buttons` and add `?1002l` to `mouse_off_seq` and `leave_seq`
 
 Owner-gated element: a public contract (AGENTS.md, Human Responsibility). Either option changes it: the first narrows what the doc comment promises, the second changes the bytes every `.buttons` consumer gets. Split from item nqhcol (its finding A3), whose other part (`reenter` turning the mouse reports off) is done.
 
