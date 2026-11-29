@@ -143,19 +143,32 @@ static void handler(int sig) {
     errno = e;
 }
 
-/* A kqueue of this file's own that records the ending signals as they are sent,
+/* A kqueue of this file's own that records, as they are sent, the signals the
+ * last `set_handlers` gave `handler` (`caught`, by their index in `ending`),
  * whichever thread they are then delivered to, a stopped process's included; -1
- * until `watch_posted` made it. */
+ * until `watch_posted` made it. One it found ignored is not recorded: the kernel
+ * records an ignored signal too, and `ends` sees only the action it has later. */
 static int posted = -1;
+static int caught[ENDINGS];
 
+/* Has `posted` record the signals of `caught` and no other. One change a call:
+ * the delete of one not recorded fails (ENOENT), which would leave the changes
+ * after it undone. */
+static void record_caught(void) {
+    for (size_t i = 0; i < ENDINGS; i++) {
+        struct kevent c;
+        EV_SET(&c, ending[i], EVFILT_SIGNAL, caught[i] ? EV_ADD : EV_DELETE, 0, 0, NULL);
+        kevent(posted, &c, 1, NULL, 0, NULL);
+    }
+}
+
+/* Makes `posted`, unless it is there. */
 static void watch_posted(void) {
     if (posted >= 0) return;
     posted = kqueue();
     if (posted < 0) return;
     fcntl(posted, F_SETFD, FD_CLOEXEC);
-    struct kevent c[ENDINGS];
-    for (size_t i = 0; i < ENDINGS; i++) EV_SET(&c[i], ending[i], EVFILT_SIGNAL, EV_ADD, 0, 0, NULL);
-    kevent(posted, c, ENDINGS, NULL, 0, NULL);
+    record_caught();
 }
 
 /* Whether `sig`, sent, ends this process: not blocked here, and either not yet
@@ -173,7 +186,7 @@ static int take_posted(struct kevent e[ENDINGS]) {
     return posted < 0 ? 0 : kevent(posted, NULL, 0, e, ENDINGS, &now);
 }
 
-/* An ending signal sent since the last call ends the process here and now, the
+/* A recorded signal sent since the last call ends the process here and now, the
  * screen left: the thread it was delivered to may not have run its handler yet,
  * and this one must not stop the process again before it did. */
 static void end_if_sent(void) {
@@ -440,11 +453,12 @@ static void set_handlers(void) {
      * the next program. */
     for (size_t i = 0; i < ENDINGS; i++) {
         struct sigaction found;
-        if (sigaction(ending[i], NULL, &found) == 0 && found.sa_handler == SIG_IGN) continue;
-        sigaction(ending[i], &a, NULL);
+        int ignored = sigaction(ending[i], NULL, &found) == 0 && found.sa_handler == SIG_IGN;
+        caught[i] = !ignored && sigaction(ending[i], &a, NULL) == 0;
     }
     signal(SIGTSTP, SIG_IGN);
-    watch_posted();
+    if (posted >= 0) record_caught();
+    else watch_posted();
     struct kevent old[ENDINGS];
     (void)take_posted(old); /* recorded until now: forgotten; a handler ends the process */
 }

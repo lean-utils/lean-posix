@@ -750,6 +750,11 @@ def disposition (sig : UInt32) : IO String := do
   return match ← dispositionRaw sig with
     | 0 => "dfl" | 1 => "ign" | 2 => "caught" | e => s!"errno {e - 1000}"
 
+/-- Sets signal `sig` to ignored (SIG_IGN) in this process: whether that
+failed. -/
+@[extern "lean_posix_test_ignore_signal"]
+opaque ignoreSignal (sig : UInt32) : IO Bool
+
 /-- Whether the calling thread blocks signal `sig`, as its mask says
 (`pthread_sigmask` with no new set). -/
 @[extern "lean_posix_test_blocked"]
@@ -2434,6 +2439,36 @@ def handJob (mode : String) : IO UInt32 := do
     report "ready"
     discard <| kqWait kq false -- the harness's SIGTERM
     return 5
+  | "reenter-ignored" =>
+    -- Whether a write to a pipe with no reader raised SIGPIPE (13), as EPIPE says.
+    let brokenWrite : IO Bool := do
+      let (r, w) ← Posix.pipe
+      close r
+      let e ← writeAll w (bytes "x")
+      close w
+      return e == 32
+    -- Lean's start has ignored SIGPIPE: no handler.
+    discard <| termCtl .installHandlers
+    if (← termEnter) != 0 then return 3
+    report "ready"
+    unless ← brokenWrite do return 4
+    defaultPipe
+    report s!"reentered {← termCtl (.reenter .buttons)}"
+    -- The handler, then found ignored by a later install: no handler any more.
+    discard <| termCtl .installHandlers
+    if ← ignoreSignal 13 then return 2
+    discard <| termCtl .installHandlers
+    unless ← brokenWrite do return 4
+    defaultPipe
+    report s!"again {← termCtl (.reenter .buttons)}"
+    -- The handler again, then ignored with no install after: the documented
+    -- limit, so this `reenter` ends the process.
+    discard <| termCtl .installHandlers
+    if ← ignoreSignal 13 then return 2
+    unless ← brokenWrite do return 4
+    defaultPipe
+    report s!"survived {← termCtl (.reenter .buttons)}"
+    return 5
   | _ =>
     discard <| termCtl .installHandlers
     if (← termEnter) != 0 then return 3
@@ -2631,6 +2666,7 @@ def termStops (t : T) : IO Unit := do
       ("term-stop", "SIGTERM to a background job stopped by SIGSTOP ends it the same way"),
       ("term-running", "SIGTERM to a job running in the background ends it, the screen left, the shell's terminal mode kept"),
       ("orphan", "reenter in an orphaned process group gives EIO, and nothing more is written"),
+      ("reenter-ignored", "reenter outlives a SIGPIPE sent while the last installHandlers left it ignored, and ends the process for one sent while ignored after the last installHandlers gave it the handler"),
       ("signal-in-leave", "the same signal sent again during the handler's write finds the terminal put back"),
       ("broken-pipe", "a signal with stdout a broken pipe and SIGPIPE caught ends the process by SIGPIPE, the terminal put back"),
       ("handover-term", "a SIGTERM pending across the exec ends the next build in its constructor, the screen left, the terminal as found"),

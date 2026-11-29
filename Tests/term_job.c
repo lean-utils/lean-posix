@@ -403,6 +403,19 @@ static void died_restored(int a, int b) {
     expect_shell_modes();
 }
 
+/* A job whose writes raise SIGPIPE while it ignores it: `reenter` goes through
+ * where the last `installHandlers` gave SIGPIPE no handler, and ends the job
+ * where it gave it one (`Tests/Main.lean`, "reenter-ignored"). */
+static void reenter_ignored(const char *tests) {
+    start(tests, "reenter-ignored", 0);
+    close(report[1]);
+    fg();
+    entered();
+    await_said("reentered 0\n");
+    await_said("again 0\n");
+    died_restored(SIGPIPE, SIGPIPE);
+}
+
 /* The signals `execResume` blocks. */
 static sigset_t held(void) {
     static const int sigs[] = {SIGHUP,  SIGINT,  SIGQUIT,   SIGPIPE, SIGALRM, SIGTERM,
@@ -752,6 +765,7 @@ int main(int argc, char **argv) {
     else if (!strcmp(argv[1], "term-stop")) terminated(argv[2], 0);
     else if (!strcmp(argv[1], "term-running")) terminated_running(argv[2]);
     else if (!strcmp(argv[1], "orphan")) orphan(argv[2]);
+    else if (!strcmp(argv[1], "reenter-ignored")) reenter_ignored(argv[2]);
     else if (!strcmp(argv[1], "signal-in-leave")) signal_in_leave(argv[2]);
     else if (!strcmp(argv[1], "broken-pipe")) broken_pipe(argv[2]);
     else if (!strncmp(argv[1], "handover-", 9)) handed_scenarios(argv[0], argv[1], argv[2]);

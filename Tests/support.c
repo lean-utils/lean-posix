@@ -37,6 +37,10 @@ LEAN_EXPORT lean_obj_res lean_posix_test_disposition(uint32_t sig) {
     return lean_io_result_mk_ok(lean_box_uint32(r));
 }
 
+LEAN_EXPORT lean_obj_res lean_posix_test_ignore_signal(uint32_t sig) {
+    return lean_io_result_mk_ok(lean_box(signal((int)sig, SIG_IGN) == SIG_ERR));
+}
+
 LEAN_EXPORT lean_obj_res lean_posix_test_blocked(uint32_t sig) {
     sigset_t m;
     sigemptyset(&m);

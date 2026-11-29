@@ -152,7 +152,7 @@ Modules, each under `Posix/`, all in `namespace Posix`:
   of its own; `TermRead`). Its C is `c/term.c`, which keeps the saved terminal,
   its "entered" and "handed" flags, the mouse mode, the hand-over held (never
   written to the environment) and a kqueue recording the
-  ending signals as they are sent in statics, so the terminal state is
+  signals given its handler as they are sent in statics, so the terminal state is
   process-global; a signal arrives only at its handlers, never through
   `termCtl` (`docs/decisions/0003-reenter-after-stop.md`). A constructor in it
   runs in every program that links it, before Lean's runtime starts: it takes a

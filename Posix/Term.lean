@@ -107,13 +107,17 @@ inductive TermMouse where
   the terminal alone) and the program should end without writing to the terminal.
   The check of the foreground (the kernel's, in the change of mode) and the writes
   after it are not atomic: a process stopped and put in the background between them
-  writes there. An ending signal sent while it is stopped, whichever thread it is
-  delivered to, ends the process here, the screen left, before it would stop again,
-  unless the calling thread blocks that signal. For that, `reenter` and
-  `installHandlers` keep a kqueue that records the ending signals as they are
-  sent; so a signal the program ignored or caught elsewhere and later gave back its
-  default or this handler, with no `installHandlers` or `reenter` between, ends the
-  process at the next `reenter`. Not covered, the process then staying stopped
+  writes there. A signal the last `installHandlers` gave the handler, sent while
+  it is stopped, whichever thread it is delivered to, ends the process here, the
+  screen left, before it would stop again, unless the calling thread blocks that
+  signal or the program has since ignored it or caught it elsewhere. A signal
+  without the handler is left to the kernel. For that, `installHandlers` keeps a
+  kqueue that records those signals, and no other, as they are sent (`reenter`
+  makes it where `installHandlers` could not): one it found ignored is not
+  recorded until a later call gives it the handler, and without
+  `installHandlers` none is. So a recorded signal that the program then ignored or caught elsewhere, was sent, and later gave back its
+  default or this handler, with no `installHandlers` or `reenter` between, ends
+  the process at the next `reenter`. Not covered, the process then staying stopped
   until continued once more: a signal sent between that check and a change of mode
   that stops the process; a kqueue that could not be made; and a process stopped
   inside another call on the terminal (`termRead`, a write under TOSTOP,

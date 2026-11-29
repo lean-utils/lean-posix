@@ -58,6 +58,16 @@ another call on the terminal leave the process stopped until it is continued
 once more. A signal handled on another thread while `reenter` (or `enter`)
 changes the mode or writes may end the process with the terminal raw.
 
+## Which signals the kqueue records (2026-11-29, item gcygzj)
+
+Decided by the coordinator and the models (round 20261129-000501-655d): only
+the signals that got the handler, updated at each `installHandlers`. The kernel
+records an ignored signal too, so a SIGPIPE raised while Lean had it ignored
+ended the process at a `reenter` after `defaultPipe`. Not chosen: keeping that
+as a documented limit. A signal left at its default without the handler is no
+longer recorded: it is left to the kernel, and the check between retries does
+not cover it. Undone by reverting the commit that adds this section.
+
 ## Undo
 
 Revert the commit that adds this file.
