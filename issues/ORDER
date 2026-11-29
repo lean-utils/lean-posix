@@ -1,6 +1,7 @@
 ## Next, in order
 
 atkubz lean-posix: test the record barrier with the helper held before it publishes
+wiv7kl lean-posix: a failed pid listing reads as an empty session, so killSession reports success with members alive
 n77rdd lean-posix: test the exec acknowledgement's failed wait, refused watch of an exited helper and the helper's own watch report
 mnbhzw lean-posix: trySpawn leaves the child the parent's ignored signals and mask, unlike Lean's spawn
 ybs2ri lean-posix: killSession leaves running a member whose audit token macOS refuses, such as a setuid program a kill by pid ended
@@ -19,7 +20,6 @@ hvhja4 lean-posix: a `leave` whose restore fails has left the screen, which stil
 oobgwq lean-posix: the handled signal sent again before the handler restores the mode still ends the process with the terminal raw
 wp3yc4 lean-posix: no test reaches the kqueue that reenter makes when installHandlers could not
 rkrttl lean-posix: AuditToken's retry recipe can give up on, or never end for, a child that execs
-wiv7kl lean-posix: a failed pid listing reads as an empty session, so killSession reports success with members alive
 u3tzui lean-posix: readAt and readFileAt block for ever on a FIFO without a writer
 bohdj3 lean-posix: reads and writes of 2 GiB or more fail or do nothing
 nqhcol lean-posix: the mouse modes: reenter leaves the old reports on, and .buttons reports no drags
