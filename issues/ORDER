@@ -35,5 +35,6 @@ xsglrt lean-posix: spawnLock is held while the helper is awaited, so one stalled
 nvd5tf lean-posix: strerror races on unknown numbers, and catchSignals accepts fault signals
 4bzo6s lean-posix: docs claim more than the code does (terminal restore on exit, a failed ctty spawn, the setsid stage, exec after defaultPipe)
 umtuc6 lean-posix: delete dead code and needless work the audit found
+ymb4dn lean-posix: contracts that no test reaches
 
 ## Needs a decision
