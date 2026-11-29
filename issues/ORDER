@@ -15,6 +15,7 @@ loj44w lean-posix: trySpawn's doc comment says an inherited SIGCHLD ignore loses
 ztty7u lean-posix: decide the low findings of the publication audit: fix, state or dismiss
 irb5rh lean-posix: opening a caller's path to a terminal can make it the controlling terminal
 2mbwhv lean-posix: a watch of a FIFO is its reader and can swallow a writer's data
+giityd lean-posix: a signal repeated without pause overflows the handler's alternate stack, ending the process by SIGILL
 
 ## Proposed
 
@@ -43,7 +44,6 @@ rvi6iy lean-posix: other kqueues also set close-on-exec again, clearing close-on
 jylqfy lean-posix: a `leave` on another thread waits while a `termCtl` call is blocked in a write
 triw75 lean-posix: no test sends the handled signal to a second thread while the handler restores the mode
 qroq6m lean-posix: `ending_by` can read 0 while a handler is still ending the process, so `execResume` may cut it short
-giityd lean-posix: a signal repeated without pause overflows the handler's alternate stack, ending the process by SIGILL
 xgprov consumers: rr2-view and lean-tui ignore a failed `termCtl .leave`, which now leaves the terminal in the full screen
 ct5jjq term: an ending path that does not end the process after a refused restore leaves a left screen counted as entered
 
