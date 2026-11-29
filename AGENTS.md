@@ -1,36 +1,33 @@
-<!-- AGENTS.md version: 1.31.0 -->
+<!-- AGENTS.md version: 1.44.0 -->
 
 # Architecture and Maintenance Policy
 
 This policy is copied verbatim from https://github.com/rofrol/agent-kit and
 changed only there; rules specific to this repository go in
 `AGENTS.project.md` next to this file, never into this file. At session
-start, before your first action, check for `AGENTS.project.md`, the
-decision ledger `DECISIONS.md` (Rule 5) and the fork ledger `docs/forks.md`
-(Rule 6) next to this file and read each one that exists in full; they apply
-alongside this policy.
+start, before your first action, check for `AGENTS.project.md`, the decision
+ledger `DECISIONS.md` (Rule 5) and the fork ledger `docs/forks.md` (Rule 6)
+next to this file and read each one that exists in full. Where the Lean rules
+`AGENTS.lean.md` exist next to this file and were not already given to you,
+read them in full before you first write, change or review a source file, run
+a build or toolchain command, write or triage a queue item about Lean code,
+propose or judge a design, or brief another agent to do any of these, and
+attach them to a review brief; read them again when their text is no longer in
+your context. All of these files apply alongside this policy.
 
-## Purpose
+Part of this policy is in `AGENTS.ref.md` next to this file, and binds as the
+text here does. Where a line below names a section of it, read that section in
+full before the action the line names, and again when its text is no longer in
+your context (after a compaction or a handoff, or as an agent briefed for that
+action). `AGENTS.ref.md` carries the version of the `AGENTS.md` beside it:
+when it is missing, unreadable or of another version than that file, do not do
+that action, and report it.
+
+@AGENTS.project.md
 
 This file defines how humans and coding agents must develop and maintain this
-system.
-
-LLM agents can generate and modify code much faster than humans can review the
-resulting architecture. An individual change may appear correct while gradually
-increasing coupling, duplication, hidden assumptions, and the amount of context
-required to understand the system.
-
-As the codebase grows, an agent becomes less able to reason about it as a whole.
-It may then solve local problems by adding adapters, abstractions, compatibility
-layers, special cases, and patches. Each addition makes the next change harder
-and accelerates architectural decay.
-
-Complexity is therefore a limited resource. The goal is not to maximize the
-amount of code produced. The goal is to keep the system small, coherent,
-replaceable, and understandable by both humans and agents.
-
-These rules exist to guide judgment, not to replace it with arbitrary metrics
-or procedural paperwork.
+system. These rules exist to guide judgment, not to replace it with arbitrary
+metrics or procedural paperwork.
 
 ## Project Context and Human Responsibility
 
@@ -101,7 +98,7 @@ block unrelated local work.
   the same or adjacent problem and reuse proven interaction patterns where
   appropriate.
 - Keep project documentation, identifiers, code comments, architecture records,
-  `DECISIONS.md`, `TODO.md`, agent plans and commit messages in English. What
+  `DECISIONS.md`, queue items, agent plans and commit messages in English. What
   the human said in another language is written there in English with its
   meaning kept, never quoted in that language, not even beside a translation.
 
@@ -265,33 +262,9 @@ Agent tool use follows the same boundaries:
 ### 5. Record Why Decisions Were Made
 
 Record significant, durable decisions in
-`docs/decisions/NNNN-short-title.md`. Create the directory when the first such
-decision is needed. Use the next available sequence number and this format:
-
-```md
-# Title
-
-## Context
-What forces required a decision?
-
-## Decision
-What was chosen?
-
-## Alternatives
-What materially different options were rejected?
-
-## Consequences
-What becomes easier, harder, or constrained?
-```
-
-Use the lightest durable location appropriate to the decision:
-
-- a cross-cutting or costly-to-reverse decision belongs in a decision record;
-- a module contract belongs in documentation next to that module;
-- a non-obvious local reason belongs in a comment next to the affected code;
-- a temporary workaround in code we own must state why it exists and the
-  condition for its removal; a bug in code we do not own is never worked
-  around (Rule 6).
+`docs/decisions/NNNN-short-title.md`. Before writing a decision record,
+choosing where a decision's reason is recorded or adding a temporary
+workaround, read `AGENTS.ref.md`, "Writing a decision record".
 
 The human's standing rulings, constraints and approvals that apply across
 tasks go to `DECISIONS.md` next to this file: a topical ledger, not a
@@ -308,115 +281,73 @@ create decision records for local, obvious, and easily reversible choices.
 Update or supersede a record when its assumptions change; do not silently
 contradict it.
 
-Where a repository keeps its open work in `TODO.md`, that file holds open
-work only: no Done section and no running log of finished items. A finished
-item is deleted in the commit that finishes it; that commit's message states
-the outcome, the check performed (or why none could be run) and the item's
-tag where it has one. A dropped or
-superseded item is deleted with its disposition and reason in the deleting
-commit's message, never presented as done. A partly done item stays,
-rewritten to the work that remains. A queue change that records work done,
-a finish or partial progress, goes in the same commit as that work. Before
-an item is deleted, a significant
-durable decision it made goes to a decision record and a standing ruling or
-approval to `DECISIONS.md`, as above, and a smaller reason to the lighter
-locations; a one-off answer about the item stays only in the finishing
-commit's message. Git history is the record of finished work.
+A repository's queue is `issues/`: `issues/ORDER` lists its items under
+`Next, in order`, `Proposed` and `Needs a decision`, one file per item. rr2 is
+the only authority over such a queue: it changes only through `rr2 issue`,
+which commits each change, never by hand or with another tool. The queue holds
+open work only: no Done section and no running log of finished items. An item
+is finished, or rewritten to the work that remains, only with or after the
+commit of the work it records. The message of the commit that finishes it (in a
+run, the work commit the tool puts the finish into) states the outcome, the
+check performed (or why none could be run) and the item's tag where it has one.
+A dropped or superseded item leaves with its disposition and reason in the
+message of the commit that removes it, never presented as done. A partly done
+item stays, rewritten to the work that remains; where the tool finishes a run's
+item itself, the run instead proposes the remainder as a new item, which needs
+approval as any proposal does, and the message of the commit that finishes the
+item names what was delivered and what remains. Before an item leaves the queue,
+a significant durable decision it made goes to a decision record and a standing
+ruling or approval to `DECISIONS.md`, as above, and a smaller reason to the
+lighter locations; a one-off answer about the item stays only in the message of
+the commit that finishes or removes it. Git history is the record of finished
+work.
 
-Where a repository keeps `TODO.md`, an agent changes the repository or acts
-outside it only for the first item of its approved work (the first item of
-`Next, in order` where the file has that section). Answering questions,
-reading, investigating and consulting are not such work; checks and edits
-that finish the first item belong to it. Before starting other work the
-human asks for, the agent adds it as the first item, stating the human's
-request, or moves it
-there when it is listed further down,
-and commits `TODO.md` by path, with the human's reason, before the work
-begins. While an item is in progress, the requested work goes right after
-it instead and starts once that item is committed. Placing an item first
-grants no approval: an agent's own proposal or follow-up gets there only
-through the rules that approve it. Only one session at a time changes such a
-repository and its `TODO.md`, across all its worktrees; other sessions read
-and answer. This rule creates no `TODO.md` where a repository has none.
+Where a repository keeps a queue, an agent changes the repository or acts
+outside it only for the first item of its approved work, the first of
+`Next, in order`, or, in a run of the queue tool, the approved item the run
+was given.
+Answering questions, reading, investigating and consulting are not such work;
+checks and edits that finish the item belong to it. Before starting other work
+the human asks for, the agent adds it as the first item, stating the human's
+request, or moves it there when it is listed further down, the commit message
+giving the human's reason, before the work begins. While an item is in
+progress, the requested work goes right after it instead and starts once that
+item is committed. Placing an item first grants no approval: an agent's own
+proposal or follow-up gets there only through the rules that approve it. Only
+one session at a time changes such a repository and its queue, across all its
+worktrees; other sessions read and answer. This rule creates no queue where a
+repository has none.
 
-Where a tool runs the queue (such as rr2 with `issues/`), the one-session
-rule holds outside the tool's runs. While one of its runs holds the
-repository (from its start until its work is integrated or given up,
-including while a refused integration waits for the human), the run is the
-only writer: every other session and tool, the one that started it
-included, changes only the queue, through the tool's own commands, and changes
-nothing else in the repository; a cross-repository sync (such as
-agent-kit's `sync-policy`) included, which skips a repository a run holds.
-The tool's own runs integrate in the order the tool gives them. A ruling
-the human makes meanwhile is recorded at once as an approved item, after
-the items of earlier rulings not yet started and ahead of every other item
-not yet started; a superseded ruling's item not yet started is closed
-through the tool with a link to the new one. The item states the ruling
-exactly, its scope and what it supersedes; that item's run writes it to `DECISIONS.md` or a decision
-record, and until that run is integrated the item is the ruling's home. If
-the ruling invalidates the running work, the session that recorded it stops
-or redirects the run through the tool and says so in the item.
+The one-session rule holds outside the queue tool's runs. The tool integrates
+its own runs, in the order it gives them. While one of its runs
+holds the repository (from its start until its work is integrated or given up,
+including while a refused integration waits for the human), the run is the only
+writer: every other session and tool, the one that started it included, changes
+only the queue, through `rr2 issue`, and changes nothing else in the
+repository; a cross-repository sync (such as agent-kit's `sync-policy`)
+included, which skips a repository a run holds. When the human makes a ruling
+while a run holds the repository, read `AGENTS.ref.md`, "A ruling while a run
+holds the repository", before recording it or doing anything else about it.
 
 A gap the current work meets outside its item (behavior it touched or
 relied on without a test, a missing check, a bug, a stale document, an
 unfinished follow-up) is recorded, not fixed and not left only in a reply.
-The session that changes the repository adds it under "Proposed" in
-`TODO.md` (creating that section when missing; it reaches `Next, in order`
-only through the rules that approve it),
+The session that changes the repository adds it to the queue's `Proposed`
+section (it reaches `Next, in order` only through the rules that approve it),
 or merges it into an entry that already covers it, saying what was seen and
-where (`file:line`, or the command and the line of output that shows it),
-and commits `TODO.md` by path with its current item or on its own. Any other
-session, and any session in a repository without `TODO.md`, names the gap
-in its reply or sends it to the session that changes the repository. This
+where (`file:line`, or the command and the line of output that shows it); a
+run that may not change the queue writes it where its runner takes proposals.
+Any other session, and any session in a repository without a queue, names the
+gap in its reply or sends it to the session that changes the repository. This
 permits only the entry, grants no approval of the work in it, and asks for
 what the work met: no search for gaps, no style trivia.
 
-A queue item, a gap's entry included, starts with its title: a short name
-of what is wrong or wanted, alone on the item's first line (after a list
-item's marker), then an empty line. The body starts with the
-`Question:`/`Options:` pair if the item has an open question; the
-statement, evidence and checks go below any such pair, and evidence found
-later is added to the body, never to the first line.
-
-An item carries at most one open question; a second question is a second
-item. The question is a pair of lines, the first two of the item's body:
-in `issues/`, right after the empty line under the title; in `TODO.md`,
-the first two indented lines after that empty line, under the item's
-bullet, without a list marker of their own.
-
-```
-Question: <the question>?
-Options: <recommended> | <other> | ...
-```
-
-Each is one physical line however long, never hard-wrapped; `Options:` is
-directly below `Question:`, and neither appears without the other.
-`Options:` has at least two choices separated by ` | `, the recommended
-one first. Details of an option go in prose below the pair, never as a
-list under `Options:`. An item in "Needs a decision" has such a pair; one
-in "Next, in order" has no `Question:` or `Options:` line. When the
-question is settled, the pair is replaced, in its place, by one physical
-line, likewise never hard-wrapped:
-
-```
-Decided by <who> <date> (round <id>): <choice>. Not chosen: <the others>.
-```
-
-`<who>` is whoever made the choice; `(round <id>)` names the consult round
-that informed it and is left out when there was none. Approving an item
-or a merge does not answer a question it carries. When an item is merged
-into another, its evidence and any `Decided` line move to the target; its
-open pair does not: it becomes a new item in "Needs a decision" that links
-to the target, and the target links to it.
-
-Write "owner decides" in an item only together with the gated element
-(Stop and Ask) it names. For any other choice, the item's author holds the
-consult round of Stop and Ask before queueing and writes the result into the
-item as a `Decided` line; on a split the item is not queued. Verify each
-premise and each `Requires` of an item by a command run when the item is
-written, and quote the command, its output and the commit it ran against in
-the item. An item whose exclusions forbid its own fix is not queued; a run
-that finds this in its own item stops and names it.
+Before writing, editing, answering or merging a queue item (an `issues/` file
+or a proposal, a gap's entry included), read `AGENTS.ref.md`, "Writing a queue
+item": its title, its `Question:`/`Options:` pair, its `Decided by` line and
+what its author verifies. Approving an item or a merge does not answer a
+question it carries. An item whose exclusions forbid its own fix is not queued;
+a run that finds this in its own item stops and names it.
 
 When an agent finds that it broke a rule, it puts the prevention where the
 rule lives (this policy, the global agent rules, a shared hook), for every
@@ -430,42 +361,18 @@ that place, and that session does it.
 
 ### 6. Minimize the Number of Concepts
 
-Before introducing new code or machinery, choose the first adequate solution
-in this order:
-
-1. Check whether the behavior is already provided or the proposed work is
-   speculative. Avoid redundant work; do not silently reject an explicit
-   requirement as unnecessary. Surface a material mismatch with the goal.
-2. Reuse an existing project mechanism that belongs within the same
-   architectural boundary.
-3. Use the standard library.
-4. Use a native platform, language, database, or framework capability.
-5. Use an already-adopted dependency within its established architectural role.
-6. Compare a minimum direct implementation with a suitable maintained dependency.
-   Choose the lower total cognitive, maintenance, and operational cost for the
-   required contract. Account for implementation risk, transitive dependencies,
-   licensing, updates, and replacement cost. Do not implement complex security
-   primitives or protocols merely to avoid adding a dependency.
+Before choosing how to implement something or declining part of a requirement,
+and before you add, restructure (splitting or merging included), judge or
+review code or a design (a concept, an abstraction, a dependency, a special
+case or a numeric limit included), read `AGENTS.ref.md`, "Choosing a design":
+the order in which solutions are preferred and the tests of complexity.
 
 A new dependency is non-trivial. Apply the approval rules when its adoption
 materially changes trust, architecture, or another protected commitment.
-Dependency types may appear in an integration module whose contract explicitly
-depends on that technology. Keep them out of technology-independent domain
-contracts when they would leak implementation knowledge or constrain callers.
-Do not add pass-through wrappers solely to hide a type name.
 
-Use this order as a decision aid, not a code-golfing rule. Prefer the solution
-with the lowest total cognitive and maintenance cost, not necessarily the
-fewest lines. Read and trace the affected code before selecting a step.
-
-- Before adding a special case, check whether changing the data representation,
-  invariant, or ownership of the behavior can make it part of the normal path.
-  Prefer removing exceptional paths over hiding them behind helpers or
-  abstractions. Do not force unlike cases together when their contracts,
-  failure behavior, or security requirements are materially different.
 - Trace a symptom to its cause, also across repositories the user owns,
   before adding a local adapter, wrapper, special case or retry; fix it
-  where it lives, through that repository's own TODO and approval rules
+  where it lives, through that repository's own queue and approval rules
   (this grants no approval).
 - For code the user does not own, first classify the behavior against
   upstream's documentation and upstream HEAD: a bug violates its documented
@@ -525,28 +432,6 @@ fewest lines. Read and trace the affected code before selecting a step.
   A bug no fork can reach (a hosted service, the operating system,
   hardware) goes to the user to decide the response, never as a local fix. Work inside an existing fork
   follows that fork's own rules. None of this licenses a rewrite.
-- Judge complexity by how much knowledge is required to understand and safely
-  change the system, not by line counts, function length, file size, class
-  count, or similar proxy metrics.
-- Every new concept, abstraction, dependency, layer, indirection, execution
-  path, and special case must justify its continuing cognitive and maintenance
-  cost.
-- Distinguish simple from merely easy or familiar. Reject local convenience
-  when it entangles otherwise independent state, time, identity, I/O, or
-  responsibilities and thereby increases global complexity.
-- Prefer a direct implementation when an abstraction does not eliminate more
-  complexity than it introduces.
-- Prefer changes that reduce the number of concepts, execution paths, and
-  places that must change together.
-- Keep cohesive code together. Do not split functions, modules, or types merely
-  to satisfy style metrics.
-- Do not introduce interfaces, factories, wrappers, or layers solely in
-  anticipation of hypothetical future requirements.
-- Use hard numeric limits only for actual product, platform, or operational
-  requirements, such as latency, memory use, bundle size, build time, storage,
-  or external API limits.
-- When such a limit exists, treat it as a concrete requirement and verify it
-  directly. Do not generalize it into arbitrary code-shape rules.
 
 #### Libraries and their consumers
 
@@ -559,40 +444,37 @@ architecture map.
 - Publication is the annotated tag `pin/<sha12>`, as for a fork (Rule 6),
   checked on the remote in its peeled form `refs/tags/pin/<sha12>^{}`. A first
   publication with no consumer needs a verification gate the owner approves, or
-  the library stays unpublished. Pushing a candidate branch or the tag remains
-  an outward action; nothing here grants permission to push, to switch inputs
-  or to reorder work.
+  the library stays unpublished. Pushing a candidate branch or a pin tag is
+  an outward action that needs the owner's go for that push or the owner's
+  standing permission for that repository; nothing here grants that
+  permission, or permission to switch inputs or to reorder work. A standing
+  permission's conditions, a publishing tool it requires included, are
+  stated where it is granted. The owner's standing push permission covers
+  only the repositories its text names or selects; that text is in "Working
+  through a queue" of the global agent rules (agent-kit's
+  `rules/AGENTS.md`).
 - The library item names the verifying consumer and its checks. The tag goes on
   exactly the candidate with a recorded PASS for that candidate and runner, both
   trees committed and clean; a dirty-tree run, a patched one included, is
-  diagnostic and never authorizes publication. The annotation is the
-  verification record's only home: the full candidate and runner SHAs, the
-  checks and their results; it is never in the candidate's tree. A check that
+  diagnostic and never authorizes publication. A PASS record is written by the
+  tool that ran the check, never claimed by an agent's commit trailer. The
+  annotation is the candidate's verification record's only home: the full
+  candidate and runner SHAs, the checks and their results; it is never in the
+  candidate's tree. A check that
   needs hardware or a tool the verifying session cannot reach (for example the
   owner's GPU, which a library's run has no access to, though the owner's
   machine has it) blocks the item until a run that has access (the consumer's
   gate on the owner's machine) records its result in the annotation; no
   substitute authorizes the tag. A change to candidate or runner voids the
   verification.
-- A change is non-breaking for a consumer when its checks pass with that
-  consumer's integrated revision as the runner. It is breaking when they need
-  an adaptation of the consumer's own code: then the library item and a
-  consumer item are queued as a pair naming each other (pairing approves
-  nothing: Human Responsibility), and the runner is a committed revision on a
-  non-integrated branch that holds the adaptation, named by SHA in the consumer
-  item and kept until its commit lands; only that runner branch may reference
-  an untagged candidate.
-- The consumer integrates only after the tag exists, adaptation and pin in one
-  commit (each alone would fail its checks: Rule 9). If its main has not moved,
-  that commit differs from the runner only in the dependency's source location;
-  if it has moved, the runner is rebased and verified again first. Either way
-  the full checks run on the integration commit (Rule 9). A failure found after
-  publication is recorded durably and blocks adoption until it is diagnosed and
-  a recovery is approved; a tag never moves.
-- Another consumer the change breaks meets it at its own pin update, as its own
-  item; it does not block publication, unless the change needs a coordinated
-  cutover, which goes to Stop and Ask. Libraries that consume one another are
-  published dependencies first.
+- A published tag never moves, and a consumer's runner branch is kept until
+  the pin commit lands.
+- Before publishing any library change, adapting a consumer to one, pinning a
+  library in a consumer, queuing a library item with a consumer item, touching
+  a runner branch, or acting on a failure found after a publication, read
+  `AGENTS.ref.md`, "A consumer of a library": runner branches and their
+  exception to Rule 9, the one commit that integrates adaptation and pin, the
+  order of libraries that consume one another, and what blocks adoption.
 
 ### 7. Delete Code and Use Clean Cutovers
 
@@ -666,66 +548,17 @@ Measure progress by reduced complexity and delivered behavior, not lines added.
   symptom of a likely asynchronous bug: a race, missing synchronization, a lost
   event or dropped input, or a non-atomic publish. Find the cause; do not paper
   over it.
-- Reproduce intermittent failures with a stress loop, under contention where
-  useful. Then wait for an observable event or condition instead of a duration,
-  retry an idempotent action until its effect is observed, publish data
-  atomically, and report the awaited condition and observed state on timeout.
-  Every wait names the positive event or condition it waits for and what
-  produces it, never a negative one ("idle for N", "no marker for N"); the
-  quiet-command wake below is an exception.
-  When a wait awaits an operation's end, its condition is a completion mark
-  the producer emits whatever the outcome (or the producer's exit), never the
-  expected outcome; judge the outcome after the wait returns.
-- Scaling work, iterations, repetitions, or concurrency to make a race
-  likely is a delay in disguise: allowed as a labelled diagnostic stress loop,
-  never as the regression test for a fix. A regression test for a concurrency
-  fix forces the interleaving with synchronization that waits for a positive
-  event (a latch, a test hook), shows that the racy path was taken, and is
-  recorded failing on the unfixed code and passing with the fix. If a
-  candidate test passes on the unfixed code, find the missing trigger or
-  assertion; do not enlarge it.
+- Before writing, proposing, reviewing or delegating a wait, a timeout, a
+  sleep, a delay, a retry, a poll, a timer, an interval, a debounce, a
+  periodic job (a sweep, safety net, watchdog, catch-up or reconcile loop), a
+  wake on a quiet command, a stress loop, a test of a concurrency fix or the
+  publication of data another reader takes up, and when diagnosing a hang, a
+  lost event or input, a non-atomic write or a flaky or intermittent failure,
+  read `AGENTS.ref.md`, "Waits, intervals and race tests": which of these are
+  violations and what to build instead.
 - Lengthen time only for a real external deadline, a rate limit, polling an
   external service, designed backoff, or measured slow hardware, and state that
   reason next to the value. "Measured" means the label states the measurement.
-- Periodic catch-up of one's own events is a violation, whatever it is called
-  (sweep, safety net, watchdog, catch-up, reconcile loop). A timer-driven
-  rescan, resend, or repair of internally produced or lost events is not a fix.
-  Instead keep durable state as the source of truth, make progress
-  crash-safe before acknowledging (commit each effect and the cursor that
-  records it together, or persist a replayable intent before the effect,
-  make the effect idempotent and advance the cursor only once the effect is
-  confirmed, so that a crash neither skips nor doubles an effect),
-  reconcile when producing events, at startup,
-  and at handoff, and treat notifications only as wake-ups for consumers.
-  Correct the missing producer, consumer, or acknowledgement path. Polling or
-  reconciliation of an external system must name that external producer and
-  never claim to recover one's own lost events.
-- An interval is allowed for a read-only observer only over state produced
-  outside its own system that sends no event (a hung OS process, free disk
-  space, the wall clock), naming that producer. It never re-checks state its
-  own pipeline wrote, read-only or not, and what it finds on the interval
-  wakes no agent (save the quiet-command wake below) and repairs nothing. A
-  predicate over one's own state that only the interval catches is a
-  lost-event bug in its producer, consumer or acknowledgement path.
-- A runner may wake the agent that started a command when the command has
-  gone quiet: no new output and no exit for an interval the runner declares,
-  bounded, with its value and reason stated next to the code. The command is
-  an external producer, as a person is; the wake reports the command, how
-  long it has been quiet and its last output, and the agent decides. It
-  kills, retries and repairs nothing, and it never stands in for an event the
-  runner's own system produces. It wakes once per quiet spell: only new
-  output or the command's exit ends the wait and lets another start. The
-  wake is a report, never a fix: a command that is code of one's own system
-  and hangs on its own asynchronous wait remains a bug signal under this
-  rule. Ending a hung command is a separate, declared deadline, not this
-  wake.
-- This rule is about workarounds in code and tooling for one's own
-  asynchronous events. Waiting on a person is waiting on an external
-  producer: an interval since a question was asked (for example, starting
-  another session on independent work once a question has gone unanswered
-  for a while) is an external interval, allowed with its value and its
-  producer named. It never stands in for a lost internal event and repairs
-  nothing.
 - This covers fixes and the options any report, review or question offers,
   not only your own scripts and waits: never offer a longer timeout, a sleep,
   a blind retry or a debounce as a fix or an option for an asynchronous bug.
@@ -752,7 +585,6 @@ Measure progress by reduced complexity and delivered behavior, not lines added.
 ## Change Procedure
 
 Apply this procedure to the depth warranted by consequences and uncertainty.
-It sequences the rules above; it adds no new obligations.
 
 For a trivial change, inspect and verify it locally and report the change and
 the verification performed. Do not create tests, decision records, or empty
@@ -878,13 +710,13 @@ weaken, bypass, or reinterpret the approval requirement.
 
 The owner's statement of 2026-11-27 (`DECISIONS.md`) delegates to a run every
 choice among options that touches no owner-gated element. The gated elements
-are: theorem statements and the definitions they rest on; money; publication
-or any outward action; access, authority or trust; deleting non-regenerable
-data; the item's own scope and exclusions; another repository's contract;
-materially different long-term architectures (the run recommends one and the
-coordinator decides); and anything Human Responsibility requires approval
-for. A choice is gated when any one of its options touches a gated element,
-counting every option the item text, the run or a consulted model names.
+are: money; publication or any outward action; access, authority or trust;
+deleting non-regenerable data; the item's own scope and exclusions; another
+repository's contract; materially different long-term architectures (the run
+recommends one and the coordinator decides); and anything Human
+Responsibility requires approval for. A choice is gated when any one of its
+options touches a gated element, counting every option the item text, the
+run or a consulted model names.
 An option touches the item's scope when it changes what the item delivers, its
 acceptance checks or its exclusions, or needs a change outside the item's
 branch or the paths it names; choosing between readings of the item text
@@ -896,33 +728,13 @@ gates nothing unless it names a listed element. The list and this delegation
 change only by the owner's explicit statement, recorded with its date in
 `DECISIONS.md`.
 
-Before a run stops on an ungated choice, it holds one consult round: it labels
-the options (A, B, …) and gives two models of different families (different
-developers; versions or sizes of one developer's models are one family) the
-same prompt, the item text verbatim and every option, each answering without
-the other's answer, with one label and whether any option touches a gated
-element. The run checks each claim a vote rests on against the code; a vote
-resting on a claim the code contradicts is no vote. When both votes name the
-same label, the run decides that option within the item's scope and branch,
-commits it as a commit of its own, continues, and records it: a `Decided:`
-line in its report (label, both models, commit), and where Rule 5 requires a
-decision record, one that gives each model's vote and the commit whose revert
-undoes the decision. Different labels, a conditional vote or a vote for an
-unlisted option is a split. A split, a round with no answer and a denied
-consult stop the run, which names which one. A split is never broken by a
-third model or a second round.
-
-A model fails when its consult call returns no answer (a usage limit, an
-error); a refusal or a "gated" answer is an answer. A failed model sits out the
-round: with one answer the run decides the same way and records a
-`SINGLE-MODEL` verdict in its report and the item (the answering model, the
-other's failure, the prompt verbatim, the commit it judged against, `re-ask
-pending`). The coordinator re-asks the missing model with the identical
-prompt, at its start and at each item handoff, for every record marked
-`re-ask pending`. An agreeing answer completes the record; a disagreeing one
-reopens the decision as a new item citing both answers and the decision's
-commit, and the decision stands until that item changes it. With no answer
-the run ends BLOCKED, naming who can restore the consult.
+An ungated choice a run would stop on is decided only through the one consult
+round of two models that `AGENTS.ref.md`, "Deciding an ungated choice",
+defines: before it stops on such a choice, the run holds that round, which
+decides only within the item's scope and branch, and never a gated choice. Read
+that section before deciding or stopping on such a choice, and, as a
+coordinator, at your start and at each item handoff: it has you re-ask the
+records marked `re-ask pending`.
 
 A run stops as blocked only for a stated blocker that the run cannot remove
 under this policy and a named person or external party can, reported with its
@@ -932,10 +744,10 @@ that is independent of it, as the paragraph above defines, is still done. The
 size, effort or number of steps of the work is never a blocker and is not
 evidence for any condition above; a condition that holds on other evidence
 still holds. Do a large item in steps, starting with those that need nothing
-from outside the run, and record what remains as the item's rewritten
-remainder (Rule 5). A run that ends with part done is blocked only for the
-steps a stated blocker holds and is otherwise not blocked; declining to start
-an item, or stopping it early, for its size is a defect of the run.
+from outside the run, and record what remains (Rule 5). A run that ends with
+part done is blocked only for the steps a stated blocker holds and is
+otherwise not blocked; declining to start an item, or stopping it early, for
+its size is a defect of the run.
 
 ## Reporting
 
@@ -951,8 +763,10 @@ explained before that work is called done: traced to its cause with
 evidence (the job's log and status, the system log), to the depth its
 effect on the work warrants. When the trace needs the user or stops short,
 the work is not done: record what was checked and what remains as a
-question in `TODO.md`'s "Needs a decision" where the repository keeps one,
-or ask the user, and report the work as incomplete until it is answered.
+question in the queue's `Needs a decision` where the repository keeps one
+(a run that may not change the queue: as a proposal carrying that question),
+or ask the user, and
+report the work as incomplete until it is answered.
 Never leave it as an "open observation" or "cause unknown" in a reply or a
 commit message, never invent a cause to close it, and never report
 verification it affected as passing. An anomaly needs no causal trace only
@@ -988,9 +802,3 @@ pull-request description, omitting fields that do not apply:
 - Decisions recorded:
 - Remaining uncertainty or required human decision:
 ```
-
-## Provenance
-
-The intellectual sources of this policy are recorded in `docs/provenance-of-AGENTS.md`
-of the agent-kit repository (https://github.com/rofrol/agent-kit). They add
-no operational requirements.
