@@ -20,12 +20,12 @@ xw3g5g lean-posix: termCtl called from two threads at once is unguarded, so the 
 oobgwq lean-posix: the handled signal sent again before the handler restores the mode still ends the process with the terminal raw
 hvhja4 lean-posix: a `leave` whose restore fails has left the screen, which still counts as entered
 svv533 lean-posix: `enter` and `reenter` spin in the background under TOSTOP when the program catches SIGTTOU
+afewcg lean-posix: `leave` does not finish a short or interrupted write of what leaves the screen
 rkrttl lean-posix: AuditToken's retry recipe can give up on, or never end for, a child that execs
 uyrzdg lean-posix: decide the low or unproven audit findings: fix, state or dismiss
 3mtykk lean-posix: an ExitWatch built by hand, or one whose kq the caller used, can still act on a reused descriptor number
 4bzo6s lean-posix: docs claim more than the code does (terminal restore on exit, a failed ctty spawn, the setsid stage, exec after defaultPipe)
 alityj lean-posix: record the owner's accepted limits in DECISIONS.md and state each one where its caller reads it
-afewcg lean-posix: `leave` does not finish a short or interrupted write of what leaves the screen
 
 ## Proposed
 
