@@ -28,3 +28,5 @@ qgqox3 lean-posix: EINTR retries that still no test interrupts
 n2ma76 term: `enter` and `reenter` give 0 for a screen they did not draw whole
 
 ## Needs a decision
+
+zrkzbj lean-posix: restart the rr2 queue, stopped at the owner's order after wi4gy3
