@@ -50,9 +50,11 @@ The deployment target is the compiler's default (none is set), or
 `MACOSX_DEPLOYMENT_TARGET`. The C picks between an API and its older `_np` name
 by it where macOS renamed one (`posix_spawn_file_actions_addfchdir`, macOS 26;
 `_np` from 10.15), and the SDK's availability attributes, every warning an
-error, fail the build for a target that has neither. The lakefile adds the
-variable to the trace of what it compiles from `c/`, `helper/` and the tests' C,
-so changing it builds those again. One call has no such
+error, fail the build for a target that has neither. Without the variable, the
+compiler's default can follow the host's macOS version. The lakefile adds the
+target the compiler reports to the trace of what it compiles from `c/`, `helper/`
+and the tests' C, so another target, whatever sets it, builds those again. One
+call has no such
 attribute, `proc_signal_with_audittoken` (macOS 14.2): it is linked weakly, and
 `signalAuditToken` says ENOSYS where it is missing (not tried on such a macOS).
 

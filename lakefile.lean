@@ -8,17 +8,26 @@ package «lean-posix»
 lean_lib Posix
 
 /-- The macOS SDK's path, from `xcrun --show-sdk-path`, and a trace of it, its
-build version and `MACOSX_DEPLOYMENT_TARGET` (the deployment target the compiler
-reads from the environment), so another SDK or target compiles and links again. -/
+build version and the effective deployment target, so another SDK or target
+compiles and links again. The target is asked of the compiler (the macro
+`__ENVIRONMENT_MAC_OS_X_VERSION_MIN_REQUIRED__` it predefines for that SDK, in
+this environment), so it covers `MACOSX_DEPLOYMENT_TARGET` and, when that is
+unset, the default the compiler derives from the SDK and the host's macOS
+version. Fails when the compiler predefines no such macro. -/
 def macSdk : JobM (String × JobM BuildTrace) := do
+  let lean ← getLeanInstall
   let xcrun (arg : String) : JobM String := do
     return (← captureProc { cmd := "xcrun", args := #[arg] }).trimAscii.toString
   let sdk ← xcrun "--show-sdk-path"
   let sdkBuild ← xcrun "--show-sdk-build-version"
-  let deploymentTarget ← IO.getEnv "MACOSX_DEPLOYMENT_TARGET"
+  let macros ← captureProc
+    { cmd := lean.cc.toString, args := #["-isysroot", sdk, "-dM", "-E", "-x", "c", "/dev/null"] }
+  let some deploymentTarget := (macros.splitOn "\n").find?
+      (·.startsWith "#define __ENVIRONMENT_MAC_OS_X_VERSION_MIN_REQUIRED__ ")
+    | error s!"{lean.cc} predefines no macOS deployment target for the SDK {sdk}"
   return (sdk, do
     addPureTrace s!"{sdk} {sdkBuild}" "macOS SDK"
-    addPureTrace s!"{repr deploymentTarget}" "MACOSX_DEPLOYMENT_TARGET"
+    addPureTrace deploymentTarget "macOS deployment target"
     getLeanTrace)
 
 /-- `c/*.c`, compiled with the Lean toolchain's clang against the macOS SDK (Xcode
@@ -28,10 +37,10 @@ Lean's headers, every warning an error: `c/term.c`, `c/kqueue.c`, `c/pty.c`,
 `Posix/Term.lean`, `Posix/Kqueue.lean`, `Posix/Pty.lean`, `Posix/Fd.lean`,
 `Posix/Lock.lean`, `Posix/Process.lean` and `Posix/Spawn.lean`. Their
 `_Static_assert`s of the errnos `Posix/` writes as numbers fail the build when
-the SDK's differ. The SDK's path and build version and `MACOSX_DEPLOYMENT_TARGET`
-are part of each object's trace (`macSdk`), so another SDK or deployment target
-compiles and checks them again; so is every header of `c/`, so a changed one
-compiles them again too. A default target, so `lake build` checks them
+the SDK's differ. The SDK's path and build version and the effective deployment
+target are part of each object's trace (`macSdk`), so another SDK or deployment
+target compiles and checks them again; so is every header of `c/`, so a changed
+one compiles them again too. A default target, so `lake build` checks them
 too; Lake links this library into every executable of a package that requires
 lean-posix. -/
 @[default_target]
