@@ -1,6 +1,5 @@
 ## Next, in order
 
-htczpn lean-posix: killSession's exit watch can hold another process than the one signalled when a pid passes between the watch and the token
 dl6pfd lean-posix: signalAuditToken can say EPERM for a signal that meets an exec, which its doc and AuditToken's retry recipe do not allow for
 dszbfy lean-posix: `enter` and `reenter` report success when writing the screen fails
 bzwy6h lean-posix: the reads allocate the whole requested size before knowing a byte can be read

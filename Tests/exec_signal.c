@@ -34,10 +34,12 @@
  * fault, a `kill` of it that sends a signal ends this process with status 4, and
  * a wait of `killSession`'s (a `kevent` for 64 events with no end) while no
  * signal of it was sent, which would never return, with status 5. A watch of its
- * exit that does not follow a `task_name_for_pid` of it, or a signal of it by
- * token that does not follow such a watch made after the last lookup, ends it
- * with status 10: the watch could then be of another process than the one
- * signalled, had the pid passed on between the calls. With
+ * exit (a `kevent` of that one change) with no `task_name_for_pid` of it since
+ * the one before, or a signal of it by token with no such watch since its last
+ * lookup, ends it with status 10: the watch could then be of another process
+ * than the one signalled, had the pid passed on between the calls. Only the
+ * order of the calls is checked, not what they answered nor which token or
+ * queue they used. With
  * LEAN_POSIX_TEST_GUARD_PIDS set (`tests refused-pids`), a `kill` of 0, -1 or
  * INT32_MIN ends this process with status 7 before it reaches the kernel, so a
  * library that does not refuse them signals nothing, and `kill(INT32_MAX, 0)`,
@@ -216,8 +218,8 @@ extern int proc_signal_with_audittoken(audit_token_t *, int);
 /* One thread calls killSession: whether a signal of the pid was sent, and
    whether its refused one is to be sent again. */
 static int sent = 0, resend = 0, reused_after = 0;
-/* How far `killSession` is with the pid: its token looked up, then its exit
-   watched, after which it may be signalled. A later lookup starts over. */
+/* The calls `killSession` has made on the pid: its token looked up, then its
+   exit watched, after which it may be signalled. A later lookup starts over. */
 static enum { UNSEEN, LOOKED_UP, WATCHED } step = UNSEEN;
 
 static int faulted_signal(audit_token_t *t, int sig) {
