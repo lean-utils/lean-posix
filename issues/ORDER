@@ -30,5 +30,3 @@ qawcgf lean-posix: duplications the audit listed that are left
 rvi6iy lean-posix: other kqueues also set close-on-exec again, clearing close-on-fork
 
 ## Needs a decision
-
-gdd42n lean-posix: delete the theorem TermOp.code_no_signal, which guards nothing
