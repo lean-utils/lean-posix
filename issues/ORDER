@@ -33,6 +33,8 @@ loj44w lean-posix: trySpawn's doc comment says an inherited SIGCHLD ignore loses
 
 ## Proposed
 
+yn3kcg lean-posix: openEvents and watch block for ever on a FIFO without a writer
+
 ## Needs a decision
 
 nuwbdp lean-posix: restart the rr2 queue, stopped at the owner's order after wiv7kl
