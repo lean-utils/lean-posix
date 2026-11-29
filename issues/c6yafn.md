@@ -11,3 +11,7 @@ Breaking results already on main: `dupPrivate : IO (Except UInt32 UInt32)` and `
 Seen with `git grep` on 2026-11-28: callers of the changed results in rr2 (at 044928815d44: `Rr2/Agent.lean`, `Rr2/Run.lean`, `Rr2/Viewer/Driver.lean`, tests) and `kqSetup` in lean-tui (at 5d4fdd54f57a, `Tui/Term.lean:59`); none in ffprogress. `Rr2/Agent.lean:2296` relies on a thrown error from `dupPrivate`, and `Rr2/Agent.lean:1020` calls `kqOpen` in a `try` that the new `.error` does not reach.
 
 Steps for the first option: on the integrated candidate run `lake build` and `lake test`, review `git diff origin/main..main` for secrets, verify the consumers against it, then tag `pin/<sha12>` and push the tag and `main` fast-forward only. The consumers' adaptations are items in their own repositories.
+
+Queue review of 2026-11-29 (round 20261129-013607-b62b, sol, hydrogen, fable), with item ke4lq5 merged here: the list of breaks above is incomplete. Before publishing, inventory signatures and behaviour from the last public pin to the candidate, including `nextEvent` (4uft6y; rr2's callers include its tests), `trySpawn`'s SIGPIPE and SIGTSTP defaults (mnbhzw), `killSession`'s `refused` (ybs2ri) and the terminal changes; build and test rr2, lean-tui and ffprogress on that exact commit from a clean build.
+
+Item ke4lq5's text: `git log --diff-filter=D -p -- issues/ke4lq5.md`.
