@@ -88,7 +88,16 @@ inductive TermMouse where
   process group that is not orphaned, with SIGTTOU at its default and unblocked,
   the kernel stops the group in that change, and on macOS the call fails (EINTR)
   once the process is continued, so `enter` gives 1 even if the process is in the
-  foreground by then. A failed write of the screen is not reported;
+  foreground by then. A write of the screen, here and in `reenter`, that is short
+  or that a signal interrupts (EINTR) is followed by writes of what is left; any
+  other failure of a write drops the rest of that sequence, is not reported, and
+  the next sequence is still written. No write is begun after a check finds that
+  the screen no longer counts as entered; a signal handled between that check and
+  the write is not held off. With SIGTTOU caught by a handler of the program's
+  and not blocked, in a background process group under TOSTOP that is not
+  orphaned, a write interrupted by that signal is made again at once, so the call
+  keeps making it, SIGTTOU sent to the group each time, for as long as that
+  lasts;
 - `reenter mouse` takes the full screen again after the process was stopped: raw
   mode made from the terminal as found (the current mode is never read, as it may
   be the shell's), then the end of a partial escape sequence and of synchronized

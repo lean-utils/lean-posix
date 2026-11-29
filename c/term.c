@@ -210,11 +210,27 @@ enum mouse { MOUSE_OFF, MOUSE_BUTTONS, MOUSE_MOTION };
  * hand-over carries it; 0 when it was taken from a build that did not say. */
 static unsigned char mouse_wire = 0;
 
+/* Writes the `n` bytes at `s`, a sequence of `enter` or `reenter`, to stdout:
+ * after a short write, or one a signal interrupted (EINTR), what is left is
+ * written. Nothing is once the screen no longer counts as entered (a handler that
+ * returned has written what leaves it). Any other failure drops the rest,
+ * unreported. */
+static void write_screen(const char *s, size_t n) {
+    while (n > 0 && on) {
+        ssize_t w = write(STDOUT_FILENO, s, n);
+        if (w == 0 || (w < 0 && errno != EINTR)) return;
+        if (w > 0) {
+            s += w;
+            n -= (size_t)w;
+        }
+    }
+}
+
 static void write_enter(enum mouse mouse) {
     mouse_wire = (unsigned char)(mouse + 1);
-    (void)write(STDOUT_FILENO, enter_seq, sizeof enter_seq - 1);
-    if (mouse == MOUSE_BUTTONS) (void)write(STDOUT_FILENO, mouse_seq, sizeof mouse_seq - 1);
-    if (mouse == MOUSE_MOTION) (void)write(STDOUT_FILENO, motion_seq, sizeof motion_seq - 1);
+    write_screen(enter_seq, sizeof enter_seq - 1);
+    if (mouse == MOUSE_BUTTONS) write_screen(mouse_seq, sizeof mouse_seq - 1);
+    if (mouse == MOUSE_MOTION) write_screen(motion_seq, sizeof motion_seq - 1);
 }
 
 /* While the screen is entered, `saved` is the terminal as first found (or as
@@ -236,7 +252,7 @@ static uint32_t enter_screen(enum mouse mouse) {
     }
     on = 1;
     /* Entered already: the reports of the mode before go off first. */
-    if (again) (void)write(STDOUT_FILENO, mouse_off_seq, sizeof mouse_off_seq - 1);
+    if (again) write_screen(mouse_off_seq, sizeof mouse_off_seq - 1);
     write_enter(mouse);
     return 0;
 }
@@ -272,7 +288,7 @@ static uint32_t reenter_screen(enum mouse mouse) {
     sigaction(SIGTTOU, &before, NULL);
     if (e == EIO) on = 0;
     if (e != 0) return e < 0 ? 1 : (uint32_t)e;
-    (void)write(STDOUT_FILENO, cancel_seq, sizeof cancel_seq - 1);
+    write_screen(cancel_seq, sizeof cancel_seq - 1);
     write_enter(mouse);
     return 0;
 }

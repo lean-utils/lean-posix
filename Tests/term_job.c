@@ -31,7 +31,10 @@
 extern char **environ;
 
 #define CANCEL "\x18\x1b\\\x1b[?2026l"
-#define ENTER "\x1b[?1049h\x1b[?25l\x1b[?7l\x1b[2J\x1b[?1000h\x1b[?1006h"
+#define SCREEN "\x1b[?1049h\x1b[?25l\x1b[?7l\x1b[2J"
+#define ENTER SCREEN "\x1b[?1000h\x1b[?1006h"
+#define ENTER_MOTION SCREEN "\x1b[?1003h\x1b[?1006h"
+#define MOUSE_OFF "\x1b[?1006l\x1b[?1003l\x1b[?1000l"
 #define LEAVE                                                                                                       \
     CANCEL "\x1b[?1006l\x1b[?1003l\x1b[?1000l\x1b]22;\x1b\\\x1b[0m\x1b[?7h\x1b[?25h\x1b[?1049l"
 
@@ -615,6 +618,42 @@ static void enter_background(const char *tests) {
     expect_shell_modes();
 }
 
+/* Every write of `enter` and `reenter` short or interrupted
+ * (`Tests/exec_signal.c`): all they write arrives, once and in order, but what
+ * leaves a partial sequence in the second `reenter`, whose write fails (EIO). */
+static void short_writes(const char *tests) {
+    static const char all[] = ENTER MOUSE_OFF ENTER_MOTION CANCEL ENTER ENTER LEAVE;
+    insert_library(tests);
+    expect(setenv("LEAN_POSIX_TEST_SHORT_WRITES", "1", 1) == 0, "setenv");
+    start(tests, "short-writes", 0);
+    close(report[1]);
+    fg();
+    await_said("writes shortened\n");
+    await_said("entered 0, again 0, reentered 0 0\n");
+    exits();
+    drain_keeping();
+    expect(tty_n == sizeof all - 1 && !memcmp(tty, all, tty_n), "not all that enter and reenter write, once and in order");
+    shell = found;
+    expect_shell_modes();
+}
+
+/* A handler that leaves the screen during `enter`'s first write and returns
+ * (`Tests/exec_signal.c`): nothing of the screen is written after it. */
+static void left_in_write(const char *tests) {
+    static const char all[] = "\x1b" LEAVE;
+    insert_library(tests);
+    expect(setenv("LEAN_POSIX_TEST_LEAVE_IN_WRITE", "15", 1) == 0, "setenv");
+    start(tests, "left-in-write", 0);
+    close(report[1]);
+    fg();
+    await_said("entered 0\n");
+    exits();
+    drain_keeping();
+    expect(tty_n == sizeof all - 1 && !memcmp(tty, all, tty_n), "written after the screen was left");
+    shell = found;
+    expect_shell_modes();
+}
+
 /* `leave` in the background: the kernel stops the job in the restore of the
  * mode, which fails (EINTR) once it is continued; the next one, in the
  * foreground, puts back the terminal as found. */
@@ -758,6 +797,8 @@ int main(int argc, char **argv) {
     else if (!strcmp(argv[1], "enter-twice")) enter_twice(argv[2]);
     else if (!strcmp(argv[1], "enter-refused")) enter_refused(argv[2]);
     else if (!strcmp(argv[1], "enter-background")) enter_background(argv[2]);
+    else if (!strcmp(argv[1], "short-writes")) short_writes(argv[2]);
+    else if (!strcmp(argv[1], "left-in-write")) left_in_write(argv[2]);
     else if (!strcmp(argv[1], "leave-background")) leave_background(argv[2]);
     else if (!strcmp(argv[1], "leave-refused")) leave_refused(argv[2], 0);
     else if (!strcmp(argv[1], "leave-refused-term")) leave_refused(argv[2], 1);

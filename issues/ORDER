@@ -1,6 +1,5 @@
 ## Next, in order
 
-dszbfy lean-posix: `enter` and `reenter` report success when writing the screen fails
 bzwy6h lean-posix: the reads allocate the whole requested size before knowing a byte can be read
 oxhcpy lakefile: with no MACOSX_DEPLOYMENT_TARGET, the host's macOS version is in no trace of the C objects
 urs4gu lean-posix: test that the spawn's /dev/null and result pipe write end stay above 2
@@ -35,5 +34,8 @@ nvd5tf lean-posix: strerror races on unknown numbers, and catchSignals accepts f
 umtuc6 lean-posix: delete dead code and needless work the audit found
 ymb4dn lean-posix: contracts that no test reaches
 uyrzdg lean-posix: decide the low or unproven audit findings: fix, state or dismiss
+afewcg lean-posix: `leave` does not finish a short or interrupted write of what leaves the screen
+ktxga4 lean-posix: `enter` and `reenter` do not report a write of the screen that failed
+svv533 lean-posix: `enter` and `reenter` spin in the background under TOSTOP when the program catches SIGTTOU
 
 ## Needs a decision

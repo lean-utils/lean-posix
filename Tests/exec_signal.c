@@ -15,6 +15,15 @@
  * as the library is loaded, the first `write` to stdout that begins with CAN (what
  * leaves the full screen) is made, says so on stderr, and raises that signal on
  * its thread before it returns: the signal arrives again during the write. With
+ * LEAN_POSIX_TEST_SHORT_WRITES set as the library is loaded, while the last
+ * `tcsetattr` that went through set a non-canonical mode, every other `write` to
+ * stdout fails with EINTR, writing nothing, from the first on, and the ones
+ * between write one, two or three bytes in turn, but the second of those that
+ * begins with CAN fails with EIO; the first call says so on stderr. With
+ * LEAN_POSIX_TEST_LEAVE_IN_WRITE set to a signal's number as the library is
+ * loaded, the first such `write` writes one byte, then raises that signal on its
+ * thread, and the next `raise` of it does nothing, so its handler returns, as when
+ * another thread has ignored the signal meanwhile. With
  * LEAN_POSIX_TEST_STEAL_READ set to a descriptor, the
  * first `read` of it is preceded by a read of one byte, as by a second reader
  * that came between the caller's look at the pipe and its `read`; a second
@@ -122,6 +131,9 @@ static int signalled_execve(const char *path, char *const argv[], char *const en
     return r;
 }
 
+/* Whether the last mode set was not canonical. */
+static atomic_int raw_mode = 0;
+
 static int held_tcsetattr(int fd, int when, const struct termios *t) {
     static atomic_flag taken = ATOMIC_FLAG_INIT;
     if (getenv("LEAN_POSIX_TEST_HOLD_RESTORE") && (t->c_lflag & ICANON) && !atomic_flag_test_and_set(&taken)) {
@@ -137,7 +149,9 @@ static int held_tcsetattr(int fd, int when, const struct termios *t) {
         errno = e;
         return -1;
     }
-    return tcsetattr(fd, when, t);
+    int r = tcsetattr(fd, when, t);
+    if (r == 0) atomic_store(&raw_mode, !(t->c_lflag & ICANON));
+    return r;
 }
 
 static ssize_t robbed_read(int fd, void *buf, size_t n) {
@@ -396,8 +410,53 @@ __attribute__((constructor)) static void read_signal_in_leave(void) {
     if (s) signal_in_leave = atoi(s);
 }
 
+/* Read once, likewise. */
+static int short_writes = 0, leave_in_write = 0;
+
+__attribute__((constructor)) static void read_short_writes(void) {
+    short_writes = getenv("LEAN_POSIX_TEST_SHORT_WRITES") != NULL;
+    const char *s = getenv("LEAN_POSIX_TEST_LEAVE_IN_WRITE");
+    if (s) leave_in_write = atoi(s);
+}
+
+/* The signal whose next `raise` does nothing, or 0. */
+static atomic_int swallowed = 0;
+
+static int swallowed_raise(int sig) {
+    int expected = sig;
+    if (atomic_compare_exchange_strong(&swallowed, &expected, 0)) return 0;
+    return raise(sig);
+}
+
 static ssize_t signalled_write(int fd, const void *buf, size_t n) {
     static atomic_flag raised = ATOMIC_FLAG_INIT;
+    if (short_writes && fd == STDOUT_FILENO && n > 0 && atomic_load(&raw_mode)) {
+        static atomic_uint calls = 0;
+        unsigned call = atomic_fetch_add(&calls, 1);
+        if (call == 0) {
+            static const char m[] = "writes shortened\n";
+            (void)write(STDERR_FILENO, m, sizeof m - 1);
+        }
+        if (call % 2 == 0) {
+            errno = EINTR;
+            return -1;
+        }
+        static atomic_int cancels = 0;
+        if (*(const char *)buf == '\x18' && atomic_fetch_add(&cancels, 1) == 1) {
+            errno = EIO;
+            return -1;
+        }
+        size_t some = 1 + (call / 2) % 3;
+        return write(fd, buf, n < some ? n : some);
+    }
+    static atomic_flag left = ATOMIC_FLAG_INIT;
+    if (leave_in_write != 0 && fd == STDOUT_FILENO && n > 0 && atomic_load(&raw_mode) &&
+        !atomic_flag_test_and_set(&left)) {
+        ssize_t one = write(fd, buf, 1);
+        atomic_store(&swallowed, leave_in_write);
+        raise(leave_in_write); /* this library's own calls are not interposed */
+        return one;
+    }
     ssize_t r = write(fd, buf, n);
     if (signal_in_leave != 0 && fd == STDOUT_FILENO && n > 0 && *(const char *)buf == '\x18' &&
         !atomic_flag_test_and_set(&raised)) {
@@ -417,6 +476,11 @@ __attribute__((used, section("__DATA,__interpose"))) static const struct {
     int (*replacement)(int);
     int (*replacee)(int);
 } interposed_dup = {probed_dup, dup};
+
+__attribute__((used, section("__DATA,__interpose"))) static const struct {
+    int (*replacement)(int);
+    int (*replacee)(int);
+} interposed_raise = {swallowed_raise, raise};
 
 __attribute__((used, section("__DATA,__interpose"))) static const struct {
     int (*replacement)(int, int, ...);

@@ -237,7 +237,8 @@ Other users, if any, are not known here.
   runs on a controlling terminal (`tests term-job`, `tests --resume`; one job
   has `Tests/exec_signal.c`, the Lake target `lean-posix-exec-signal`, inserted
   to send a signal inside its `execve`, one to send the handled signal again inside
-  the handler's write, and some to refuse a change to raw or canonical mode, as
+  the handler's write, one to shorten, interrupt and fail the writes of `enter`
+  and `reenter`, one to leave the screen during such a write, and some to refuse a change to raw or canonical mode, as
   `tests drain-steal` has it to take a
   byte before a drain's `read`, `tests kill-faults` to fail the calls `killSession` makes on a member,
   `tests exec-no-memory` to fail `exec`'s allocation, `tests dup-spawn` to
