@@ -15,3 +15,5 @@ Steps for the first option: on the integrated candidate run `lake build` and `la
 Queue review of 2026-11-29 (round 20261129-013607-b62b, sol, hydrogen, fable), with item ke4lq5 merged here: the list of breaks above is incomplete. Before publishing, inventory signatures and behaviour from the last public pin to the candidate, including `nextEvent` (4uft6y; rr2's callers include its tests), `trySpawn`'s SIGPIPE and SIGTSTP defaults (mnbhzw), `killSession`'s `refused` (ybs2ri) and the terminal changes; build and test rr2, lean-tui and ffprogress on that exact commit from a clean build.
 
 Item ke4lq5's text: `git log --diff-filter=D -p -- issues/ke4lq5.md`.
+
+Also a break to adapt: item 3mtykk hides `ExitWatch`'s descriptor and constructor.
