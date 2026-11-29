@@ -1,7 +1,6 @@
 lean-posix: `leave` does not finish a short or interrupted write of what leaves the screen
 
-Question: should the writes that leave the screen finish a short or interrupted (EINTR) write, as those of `enter` and `reenter` now do?
-Options: finish it in `termCtl .leave` and the constructor's repair, one write in the signal handler | finish it everywhere, the handler included | keep one write everywhere | stale: drop or merge it, settled by a listed commit
+Decided by coordinator 2026-11-29 (round 20261129-023408-5a2c): finish it in `termCtl .leave` and the constructor's repair, one write in the signal handler. Not chosen: a finishing loop in the signal handler, which could keep the process from ending; one write everywhere.
 
 Written by a run based on ffeeee40a4df, before queue commits on main (item linfms): its claims may already be false, so rely on none of them until this is decided, and name the commit that settled it when the decision is to merge or drop it, after the queue commits listed here:
 - d4ca63b37a48 issues: add wiv7kl lean-posix: a failed pid listing reads as an empty session, so killSession reports success with members alive
