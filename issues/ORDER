@@ -35,7 +35,8 @@ gdd42n lean-posix: delete the theorem TermOp.code_no_signal, which guards nothin
 qawcgf lean-posix: duplications the audit listed that are left
 rvi6iy lean-posix: other kqueues also set close-on-exec again, clearing close-on-fork
 jylqfy lean-posix: a `leave` on another thread waits while a `termCtl` call is blocked in a write
-xgprov consumers: rr2-view and lean-tui ignore a failed `termCtl .leave`, which now leaves the terminal in the full screen
 ct5jjq term: an ending path that does not end the process after a refused restore leaves a left screen counted as entered
 
 ## Needs a decision
+
+xgprov consumers: rr2-view and lean-tui ignore a failed `termCtl .leave`, which now leaves the terminal in the full screen
