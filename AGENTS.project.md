@@ -123,7 +123,9 @@ Modules, each under `Posix/`, all in `namespace Posix`:
   `waitid` with WNOWAIT, the wait for a running child on a kqueue,
   `docs/decisions/0013-wait-unreaped-kqueue.md`),
   `writeAll`. `pipe`'s ends are above 2. The raw encoding (`spawnRaw`) is private. One
-  process-wide lock (`spawnLock`) serializes `pipe` and spawn. Its C is
+  process-wide lock in `c/spawn.c` keeps the making of pipes and every
+  `posix_spawn` here apart, never held over a wait for a helper or a child
+  (`docs/decisions/0019-spawn-lock-scope.md`). The module's C is
   `c/spawn.c`, with the constants and wait-status macros from the SDK's
   headers.
 - `helper/ctty.c`: the executable `lean-posix-ctty`, the Lake target of that
@@ -174,7 +176,7 @@ Modules, each under `Posix/`, all in `namespace Posix`:
   (`docs/decisions/0004-hand-over-signals.md`).
 
 Allowed dependency directions: `Spawn` and `Kqueue` may import `Fd`
-(`Spawn` also imports `Std.Sync.Mutex` and `Std.Tactic.BVDecide`, `Kqueue`
+(`Spawn` also imports `Std.Tactic.BVDecide`, `Kqueue`
 `Std.Sync.Mutex`); no other
 module imports another; nothing here imports a consumer. The tests import
 `Posix` only.
@@ -264,7 +266,11 @@ Other users, if any, are not known here.
   `tests kill-faults` to fail the calls `killSession` makes on a member,
   `tests exec-no-memory` to fail `exec`'s allocation, `tests dup-spawn` to
   start a child as soon as `dupPrivate`'s copy exists, a helper spawn to end or
-  stop the helper at its `execve`, `tests spawn-record` to refuse the watch of the exec or the helper's watch of
+  stop the helper at its `execve`, `tests spawn-held` to hold a helper before
+  its greeting or as it publishes its record while the same process makes a pipe
+  and spawns, `tests spawn-lock` to hold a `pipe`, a `posix_spawn` or a
+  `kqueue` and see another thread wait for the lock,
+  `tests spawn-record` to refuse the watch of the exec or the helper's watch of
   its caller, to hold the caller's wait until the program has exited or its
   watch until the helper has, to fail that wait, or to fail the helper's
   `fsync` of its record or its `kqueue`,

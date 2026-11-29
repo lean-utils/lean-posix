@@ -123,7 +123,16 @@
  * it makes for that, before it writes, and at its first `fsync`, after the line
  * is written and before it closes the descriptor. Each time it says "held PID"
  * or "written PID" on stdout, its own pid, and goes on once it has read a byte
- * from stdin. With LEAN_POSIX_TEST_EINTR set (`tests once-hooks`), the first two
+ * from stdin. With LEAN_POSIX_TEST_HOLD_START set (`tests spawn-held`), the helper
+ * is held likewise as this library is loaded into it, before its greeting, and
+ * says "started PID". With LEAN_POSIX_TEST_SPAWN_LOCK set to "pipe" or "spawn"
+ * or "kqueue" (`tests spawn-lock`), once descriptor 200 is open, the first call of
+ * that name outside the helper (`pipe` and `kqueue`, once the call has returned;
+ * `posix_spawn`, before it makes the child) writes a line to
+ * descriptor 201 and is held until another thread is found waiting for the mutex
+ * the held thread holds (one at most: with more the process ends), or calls `pipe`,
+ * `posix_spawn` or `kqueue` itself; stderr says "probe: contended" or "probe: intruded". With
+ * LEAN_POSIX_TEST_EINTR set (`tests once-hooks`), the first two
  * `read`s of descriptor 200, the first two `write`s of descriptor 201, the first
  * two `waitid`s and the first two waits for an exit (as below) fail with EINTR,
  * doing nothing, each saying so on stderr; a `waitid` without WNOHANG made while
@@ -221,6 +230,7 @@ static int held_tcsetattr(int fd, int when, const struct termios *t) {
 }
 
 static void say(const char *line);
+static void lock_point(const char *name);
 
 /* Whether this call is one LEAN_POSIX_TEST_EINTR fails: one of the first two
    counted in `*done`, which one thread makes. */
@@ -446,10 +456,10 @@ __attribute__((constructor)) static void block_for_lost_caller(void) {
     pthread_sigmask(SIG_BLOCK, &set, NULL);
 }
 
-/* The helper's wait at one point of its publication, once (`*held`), when
-   LEAN_POSIX_TEST_HOLD_PUBLISH is set. */
-static void hold_publish(const char *said, int *held) {
-    if (!getenv("LEAN_POSIX_TEST_HOLD_PUBLISH") || !in_helper() || *held) return;
+/* The helper's wait at one point, once (`*held`), when the variable `name` is
+   set. */
+static void hold_helper(const char *name, const char *said, int *held) {
+    if (!getenv(name) || !in_helper() || *held) return;
     *held = 1;
     if (dprintf(STDOUT_FILENO, "%s %d\n", said, (int)getpid()) < 0) _exit(9);
     char c;
@@ -459,15 +469,20 @@ static void hold_publish(const char *said, int *held) {
     if (r != 1) _exit(9);
 }
 
+__attribute__((constructor)) static void hold_start(void) {
+    static int held = 0; /* the helper is single-threaded */
+    hold_helper("LEAN_POSIX_TEST_HOLD_START", "started", &held);
+}
+
 static pid_t held_getsid(pid_t pid) {
     static int held = 0; /* the helper is single-threaded */
-    hold_publish("held", &held);
+    hold_helper("LEAN_POSIX_TEST_HOLD_PUBLISH", "held", &held);
     return getsid(pid);
 }
 
 static int held_fsync(int fd) {
     static int held = 0;
-    hold_publish("written", &held);
+    hold_helper("LEAN_POSIX_TEST_HOLD_PUBLISH", "written", &held);
     const char *refuse = getenv("LEAN_POSIX_TEST_REFUSE_FSYNC");
     if (refuse && in_helper()) {
         errno = atoi(refuse);
@@ -483,7 +498,11 @@ static int refused_kqueue(void) {
         errno = atoi(refuse);
         return -1;
     }
-    return kqueue();
+    int kq = kqueue();
+    int e = errno;
+    lock_point("kqueue");
+    errno = e;
+    return kq;
 }
 
 /* Waits for the child `pid`, leaving it unreaped, in a state `options` names,
@@ -498,6 +517,81 @@ static void await_child(pid_t pid, int options, int code) {
     if (r != 0 || (code != 0 && info.si_code != code)) _exit(9);
 }
 
+/* LEAN_POSIX_TEST_SPAWN_LOCK, at the top; read once, as this library is loaded,
+   never in `pthread_mutex_lock`. */
+static const char *lock_hold = NULL;
+
+__attribute__((constructor)) static void read_lock_hold(void) { lock_hold = getenv("LEAN_POSIX_TEST_SPAWN_LOCK"); }
+
+enum { MUTEXES = 16 };
+/* The mutexes this thread holds; then the held thread's, set before `holding`. */
+static __thread pthread_mutex_t *own[MUTEXES];
+static __thread int nown = 0, is_holder = 0;
+static pthread_mutex_t *holders[MUTEXES];
+static atomic_int nholders = 0, holding = 0, contended = 0, intruded = 0;
+
+static int tracked_lock(pthread_mutex_t *m) {
+    if (!lock_hold) return pthread_mutex_lock(m); /* this library's own calls are not interposed */
+    int r = pthread_mutex_trylock(m);
+    if (r == EBUSY) {
+        if (atomic_load(&holding))
+            for (int i = 0; i < atomic_load(&nholders); i++)
+                if (holders[i] == m) atomic_store(&contended, 1);
+        r = pthread_mutex_lock(m);
+    }
+    if (r == 0) {
+        if (nown == MUTEXES) {
+            say("probe: too many mutexes\n");
+            _exit(9);
+        }
+        own[nown++] = m;
+    }
+    return r;
+}
+
+static int tracked_unlock(pthread_mutex_t *m) {
+    if (lock_hold)
+        for (int i = nown - 1; i >= 0; i--)
+            if (own[i] == m) {
+                own[i] = own[--nown];
+                break;
+            }
+    return pthread_mutex_unlock(m);
+}
+
+/* A `pipe`, `posix_spawn` or `kqueue` (`name`) of the process: the one held, or one that
+   got in while it is held. */
+static void lock_point(const char *name) {
+    static atomic_flag taken = ATOMIC_FLAG_INIT;
+    if (!lock_hold || in_helper() || fcntl(200, F_GETFD) < 0) return;
+    if (atomic_load(&holding)) {
+        if (!is_holder) atomic_store(&intruded, 1);
+        return;
+    }
+    if (strcmp(lock_hold, name) != 0 || atomic_flag_test_and_set(&taken)) return;
+    is_holder = 1;
+    /* One: a wait for it is then a wait for the lock this call holds. */
+    if (nown > 1) {
+        say("probe: more than one mutex held\n");
+        _exit(9);
+    }
+    for (int i = 0; i < nown; i++) holders[i] = own[i];
+    atomic_store(&nholders, nown);
+    atomic_store(&holding, 1);
+    if (write(201, "held\n", 5) != 5) _exit(9);
+    while (!atomic_load(&contended) && !atomic_load(&intruded)) sched_yield();
+    atomic_store(&holding, 0);
+    say(atomic_load(&intruded) ? "probe: intruded\n" : "probe: contended\n");
+}
+
+static int held_pipe(int p[2]) {
+    int r = pipe(p);
+    int e = errno;
+    lock_point("pipe");
+    errno = e;
+    return r;
+}
+
 static int held_posix_spawn(pid_t *pid, const char *path, const posix_spawn_file_actions_t *fa,
     const posix_spawnattr_t *at, char *const argv[], char *const env[]) {
     if (getenv("LEAN_POSIX_TEST_LOSE_CALLER") && !in_helper()) {
@@ -509,6 +603,7 @@ static int held_posix_spawn(pid_t *pid, const char *path, const posix_spawn_file
         if (holder < 0) _exit(9);
         dprintf(STDOUT_FILENO, "holder %d\n", (int)holder);
     }
+    lock_point("spawn");
     return posix_spawn(pid, path, fa, at, argv, env);
 }
 
@@ -896,6 +991,21 @@ __attribute__((used, section("__DATA,__interpose"))) static const struct {
     pid_t (*replacement)(pid_t);
     pid_t (*replacee)(pid_t);
 } interposed_getsid = {held_getsid, getsid};
+
+__attribute__((used, section("__DATA,__interpose"))) static const struct {
+    int (*replacement)(int *);
+    int (*replacee)(int *);
+} interposed_pipe = {held_pipe, pipe};
+
+__attribute__((used, section("__DATA,__interpose"))) static const struct {
+    int (*replacement)(pthread_mutex_t *);
+    int (*replacee)(pthread_mutex_t *);
+} interposed_lock = {tracked_lock, pthread_mutex_lock};
+
+__attribute__((used, section("__DATA,__interpose"))) static const struct {
+    int (*replacement)(pthread_mutex_t *);
+    int (*replacee)(pthread_mutex_t *);
+} interposed_unlock = {tracked_unlock, pthread_mutex_unlock};
 
 __attribute__((used, section("__DATA,__interpose"))) static const struct {
     int (*replacement)(int);

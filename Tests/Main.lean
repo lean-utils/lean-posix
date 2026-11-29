@@ -981,6 +981,99 @@ def execAcknowledged (t : T) (dir : System.FilePath) : IO Unit := do
       (alive && said.drop 1 == ["ran", ""] && end_ == ended) s!"{said} alive {alive} {repr end_}"
     close r
 
+/-- `tests spawn-held HOOK RECORD OTHER`, run with `Tests/exec_signal.c`'s
+hooks inserted: a `record` spawn on a thread of its own, its helper held where
+`HOOK` says, and meanwhile a pipe, a direct spawn and a second `record` spawn
+on this thread; then the helper is let go on. A spawn that blocks the others ends
+this process by its watchdog. -/
+def spawnHeld (hook record other : String) : IO UInt32 := do
+  watchdogSection "a pipe and spawns beside a held helper"
+  startWatchdog 60 -- delay: test deadline: this child, whose calls wait for ever when the held spawn blocks them
+  let (ir, iw) ← Posix.pipe
+  let (r, w) ← Posix.pipe
+  let .ok fd ← lockFile record false | return 2
+  let held ← IO.asTask (prio := .dedicated)
+    (trySpawn #["/bin/echo", "ran"] #[s!"{hook}=1"] ir w (record := some fd))
+  let said ← linesOf r 1
+  IO.println ((said.splitOn " ").headD "")
+  let (a, b) ← Posix.pipe
+  close a; close b
+  let .ok direct ← trySpawn #["/usr/bin/true"] | return 3
+  let .ok fd' ← lockFile other false | return 4
+  let .ok helped ← trySpawn #["/usr/bin/true"] (record := some fd') | return 5
+  IO.println s!"others {← waitpid direct} {← waitpid helped}"
+  IO.println s!"returned {← IO.hasFinished held}"
+  -- A hold at the publication is two: before the line is written and after.
+  discard <| writeAll iw (bytes "g")
+  if hook == "LEAN_POSIX_TEST_HOLD_PUBLISH" then
+    discard <| linesOf r 1
+    discard <| writeAll iw (bytes "g")
+  let .ok pid ← IO.ofExcept held.get | return 6
+  close ir; close iw; close w
+  IO.print (← linesOf r 1)
+  IO.println s!"held {← waitpid pid}"
+  return 0
+
+/-- `tests spawn-lock KIND RECORD`, run with `Tests/exec_signal.c`'s hooks
+inserted, which hold a thread inside a `pipe` (`pipe`), a direct spawn at its
+`posix_spawn` (`spawn`), or a `record` spawn at its first pipe (`helper`) or at
+its kqueue (`kqueue`), while this thread spawns, or for `spawn` makes a pipe,
+and say whether it waited for the lock. -/
+def spawnLockHeld (kind record : String) : IO UInt32 := do
+  watchdogSection "a spawn beside a pipe being made"
+  startWatchdog 60 -- delay: test deadline: this child, which waits for ever when the hook sees neither event
+  let (r, w) ← Posix.pipe
+  unless (← dup2 w 201) == .ok () && (← dup2 w 200) == .ok () do return 2
+  let make : IO Unit := do
+    let (a, b) ← Posix.pipe
+    close a; close b
+  let run : IO Unit := do discard <| waitpid (← spawn #["/usr/bin/true"])
+  let recorded : IO Unit := do
+    let .ok fd ← lockFile record false | throw (.userError "the record was not locked")
+    let .ok pid ← trySpawn #["/usr/bin/true"] (record := some fd) | throw (.userError "no record spawn")
+    discard <| waitpid pid
+  let held ← match kind with
+    | "pipe" => pure make
+    | "spawn" => pure run
+    | "helper" | "kqueue" => pure recorded
+    | _ => return 2
+  let first ← IO.asTask (prio := .dedicated) held
+  IO.print (← linesOf r 1)
+  if kind == "spawn" then make else run
+  IO.ofExcept first.get
+  IO.println "done"
+  return 0
+
+/-- A spawn through the helper holds no lock while it waits for the helper: with
+the helper held before its greeting, or as it publishes its record, a pipe and
+other spawns complete. The lock still keeps a pipe being made and a
+`posix_spawn` apart, each way round, and holds over a helper spawn's pipes and
+its kqueue. -/
+def spawnLocking (t : T) (dir : System.FilePath) : IO Unit := do
+  let self := (← IO.appPath).toString
+  let lib := ((← IO.appPath).parent.getD ".") / "lean-posix-exec-signal.dylib"
+  let inserted := ("DYLD_INSERT_LIBRARIES", some lib.toString)
+  for (hook, said, what) in
+      [("LEAN_POSIX_TEST_HOLD_START", "started", "before its greeting"),
+       ("LEAN_POSIX_TEST_HOLD_PUBLISH", "held", "as it publishes its record")] do
+    let out ← IO.Process.output
+      { cmd := self,
+        args := #["spawn-held", hook, (dir / s!"held-{said}").toString, (dir / s!"held-other-{said}").toString],
+        env := #[inserted] }
+    t.check s!"with a spawn's helper held {what}, a pipe, a direct spawn and a record spawn complete, and then the held spawn"
+      (out.exitCode == 0 && out.stdout == s!"{said}\nothers 0 0\nreturned false\nran\nheld 0\n")
+      s!"{out.exitCode} {out.stdout.quote} {out.stderr.quote}"
+  for (kind, call, what) in
+      [("pipe", "pipe", "a spawn waits while a pipe is being made"),
+       ("spawn", "spawn", "a pipe waits while a posix_spawn runs"),
+       ("helper", "pipe", "a spawn waits while a record spawn makes its pipes"),
+       ("kqueue", "kqueue", "a spawn waits while a record spawn makes its kqueue")] do
+    let out ← IO.Process.output
+      { cmd := self, args := #["spawn-lock", kind, (dir / s!"lock-{kind}").toString],
+        env := #[inserted, ("LEAN_POSIX_TEST_SPAWN_LOCK", some call)] }
+    t.check what (out.exitCode == 0 && out.stdout == "held\ndone\n" && out.stderr == "probe: contended\n")
+      s!"{out.exitCode} {out.stdout.quote} {out.stderr.quote}"
+
 /-- The exit status of `tests lock-handed PATH FD` with `fd`, and `open` (a shell
 redirection) before it: 0 once it took over the lock, else the errno or 255, or
 1000 plus the signal that ended it. Started by `spawn` without `keep`, so the
@@ -4036,6 +4129,8 @@ def main (args : List String) : IO UInt32 := do
     | .ok pid => IO.println s!"ran {← waitpid pid}"
     | .error f => IO.println s!"{f.stage} {f.errno}"
     return 0
+  | ["spawn-held", hook, record, other] => spawnHeld hook record other
+  | ["spawn-lock", kind, record] => spawnLockHeld kind record
   | ["spawn-orphan", record] =>
     -- The inserted library ends this process, or has it execute `cat`, inside the spawn,
     -- or holds the helper there until the test has ended this process (`recordBarrier`).
@@ -4505,6 +4600,7 @@ def main (args : List String) : IO UInt32 := do
        ("records", records t dir),
        ("recordBarrier", recordBarrier t dir),
        ("execAcknowledged", execAcknowledged t dir),
+       ("spawnLocking", spawnLocking t dir),
        ("locks", locks t dir),
        ("kq", kq t dir),
        ("exits", exits t),

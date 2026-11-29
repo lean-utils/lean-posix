@@ -6,6 +6,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
+#include <pthread.h>
 #include <signal.h>
 #include <spawn.h>
 #include <stdint.h>
@@ -25,6 +26,14 @@
 _Static_assert(ECHILD == 10, "ECHILD is 10");
 _Static_assert(EINVAL == 22, "EINVAL is 22");
 _Static_assert(EMFILE == 24, "EMFILE is 24");
+
+/* Held by every `pipe` and spawn of this file while a descriptor it makes is not
+   yet close-on-exec (macOS has no `pipe2`) and over every `posix_spawn`, so that
+   no spawn here gives its child such a descriptor; also while the descriptors of
+   a spawn's pipes and kqueue are moved above 2. Never over a wait for a helper or
+   a child (docs/decisions/0019-spawn-lock-scope.md). What a spawn opens before it
+   takes the lock is close-on-exec from the call that makes it. */
+static pthread_mutex_t spawn_lock = PTHREAD_MUTEX_INITIALIZER;
 
 /* A pipe in `p`, both ends close-on-exec: 0, or -1 with errno and no end left
    open. */
@@ -76,11 +85,13 @@ static int pipe_above2(int p[2]) {
 LEAN_EXPORT lean_obj_res lean_posix_pipe_raw(void) {
     int p[2];
     uint64_t r;
+    pthread_mutex_lock(&spawn_lock);
     if (pipe_above2(p) != 0) {
         r = (1ULL << 63) | (uint32_t)errno;
     } else {
         r = (uint64_t)(uint32_t)p[0] | ((uint64_t)(uint32_t)p[1] << 32);
     }
+    pthread_mutex_unlock(&spawn_lock);
     return lean_io_result_mk_ok(lean_box_uint64(r));
 }
 
@@ -274,6 +285,23 @@ static int watch_exec(int kq, pid_t pid) {
     return (int)r.data;
 }
 
+/* A kqueue for `await_exec`, close-on-exec and above 2, so that another thread
+   that puts a stream back on a closed 0, 1 or 2 during the wait does not replace
+   it (one that does so before the move still can); or -1 with the errno in
+   `*err`. Under `spawn_lock`. */
+static int exec_queue(int *err) {
+    int kq = kqueue();
+    if (kq >= 0) kq = above2(kq);
+    if (kq >= 0 && fcntl(kq, F_SETFD, FD_CLOEXEC) != 0) {
+        int e = errno;
+        close(kq);
+        errno = e;
+        kq = -1;
+    }
+    *err = kq < 0 ? errno : 0;
+    return kq;
+}
+
 /* What became of the helper `pid`, which has greeted on `result` and waits for a
    byte on `go`: the pid once the kernel says it executed the program, or the
    failure, the helper then killed and reaped. The kernel's word alone says the
@@ -281,16 +309,12 @@ static int watch_exec(int kq, pid_t pid) {
    before its exit): the end of the result pipe says only that its write end was
    closed, by an exec or by a death. The watch is made before the helper is let
    go on, so no exec goes unseen. `go`'s read end is still open here, so the
-   write raises no SIGPIPE. The kqueue is moved above 2, so that another thread
-   that puts a stream back on a closed 0, 1 or 2 during the wait does not replace
-   it (one that does so before the move still can). */
-static uint64_t await_exec(pid_t pid, int result, int go) {
-    int kq = kqueue();
-    if (kq >= 0) kq = above2(kq);
+   write raises no SIGPIPE. `kq` is `exec_queue`'s, closed here, or -1 with
+   `kqerr` its errno. */
+static uint64_t await_exec(pid_t pid, int result, int go, int kq, int kqerr) {
     if (kq < 0) {
-        int e = errno;
         kill_and_reap(pid);
-        return failed(STAGE_RESULT, e);
+        return failed(STAGE_RESULT, kqerr);
     }
     int e = watch_exec(kq, pid), exec = 0;
     if (e == 0) {
@@ -327,14 +351,13 @@ static uint64_t await_exec(pid_t pid, int result, int go) {
     return failed(STAGE_RESULT, rerr && rerr != EAGAIN ? rerr : EIO);
 }
 
-/* The spawn through the helper: the helper at `helper`, given the child's
-   descriptors and environment, does setsid and TIOCSCTTY when asked, writes
-   the identity record to `record` when it is not 0, and the execve along `c`
-   once `g` lets it; its report on the result pipe `p` and the kernel's word on
-   its exec decide. Closes both pipes. */
-static uint64_t spawn_ctty(const char *helper, posix_spawn_file_actions_t *fa, posix_spawnattr_t *at, int p[2],
-                           int g[2], char **c, size_t nc, char **argv, size_t na, char **env, int setsid_,
-                           int ctty, int record) {
+/* Starts the helper at `helper`, given the child's descriptors and environment:
+   it does setsid and TIOCSCTTY when asked, writes the identity record to
+   `record` when it is not 0, and the execve along `c` once `g` lets it. 0 with
+   its pid in `*pid`, or `posix_spawn`'s errno. */
+static int start_ctty(pid_t *pid, const char *helper, posix_spawn_file_actions_t *fa, posix_spawnattr_t *at,
+                      const int p[2], const int g[2], char **c, size_t nc, char **argv, size_t na, char **env,
+                      int setsid_, int ctty, int record) {
     char wfd[16], gfd[16], rfd[16], count[24];
     snprintf(wfd, sizeof wfd, "%d", p[1]);
     snprintf(gfd, sizeof gfd, "%d", g[0]);
@@ -353,28 +376,22 @@ static uint64_t spawn_ctty(const char *helper, posix_spawn_file_actions_t *fa, p
     for (size_t i = 0; i < nc; i++) v[8 + i] = c[i];
     for (size_t i = 0; i < na; i++) v[8 + nc + i] = argv[i];
     v[8 + nc + na] = NULL;
-    pid_t pid = 0;
-    int r = posix_spawn(&pid, helper, fa, at, v, env);
+    int r = posix_spawn(pid, helper, fa, at, v, env);
     free(v);
-    close(p[1]);
-    uint64_t res;
-    if (r != 0) res = failed(STAGE_HELPER, r);
-    else {
-        char hello[8];
-        int rerr;
-        size_t got = read_upto(p[0], hello, sizeof hello, &rerr);
-        if (rerr) {
-            kill_and_reap(pid);
-            res = failed(STAGE_RESULT, rerr);
-        } else if (got != 8 || memcmp(hello, CTTY_GREETING, 8) != 0) {
-            kill_and_reap(pid);
-            res = failed(STAGE_HELPER, EPROTONOSUPPORT);
-        } else res = await_exec(pid, p[0], g[1]);
-    }
-    close(p[0]);
-    close(g[0]);
-    close(g[1]);
-    return res;
+    return r;
+}
+
+/* What became of the started helper `pid`: its greeting on `result` and then
+   `await_exec`, whose `go`, `kq` and `kqerr` these are. It waits for the helper,
+   so it runs without `spawn_lock`. */
+static uint64_t await_ctty(pid_t pid, int result, int go, int kq, int kqerr) {
+    char hello[8];
+    int rerr;
+    size_t got = read_upto(result, hello, sizeof hello, &rerr);
+    if (!rerr && got == 8 && memcmp(hello, CTTY_GREETING, 8) == 0) return await_exec(pid, result, go, kq, kqerr);
+    if (kq >= 0) close(kq);
+    kill_and_reap(pid);
+    return rerr ? failed(STAGE_RESULT, rerr) : failed(STAGE_HELPER, EPROTONOSUPPORT);
 }
 
 /* Whether a string of the array `a` holds a NUL byte. */
@@ -391,7 +408,9 @@ static int any_has_nul(b_lean_obj_arg a) {
    child (or the helper, which executes the program there) starts in the
    directory `cwd`, which the parent opens first (O_SEARCH), so that a
    directory it cannot enter fails here, at STAGE_CHDIR with its own errno,
-   rather than as the exec's along PATH. */
+   rather than as the exec's along PATH. `spawn_lock` is taken once `cwd` and
+   /dev/null are open, whose open may wait on a filesystem, not at all by a call
+   refused by then, and let go before the wait for a helper. */
 LEAN_EXPORT lean_obj_res lean_posix_spawn(b_lean_obj_arg paths, b_lean_obj_arg argv, b_lean_obj_arg envs,
                                           uint32_t in, uint32_t out, uint32_t err, uint8_t setsid_,
                                           uint8_t ctty, uint8_t only, b_lean_obj_arg keep,
@@ -429,7 +448,7 @@ LEAN_EXPORT lean_obj_res lean_posix_spawn(b_lean_obj_arg paths, b_lean_obj_arg a
 
     int fds[3] = {(int)in, (int)out, (int)err};
     size_t nk = only ? lean_array_size(keep) : 0;
-    int nul = -1, dir = -1, p[2] = {-1, -1}, g[2] = {-1, -1}, faInit = 0;
+    int nul = -1, dir = -1, p[2] = {-1, -1}, g[2] = {-1, -1}, faInit = 0, piped = 0;
     posix_spawn_file_actions_t fa;
     uint64_t res = 0;
     /* A string the child would get cut at a NUL byte is refused before anything
@@ -463,13 +482,16 @@ LEAN_EXPORT lean_obj_res lean_posix_spawn(b_lean_obj_arg paths, b_lean_obj_arg a
         if (nul >= 0) nul = above2(nul);
         if (nul < 0) res = failed(STAGE_DEVNULL, errno);
     }
+    /* A call refused already makes nothing more, so it waits for nobody. */
+    int locked = !res;
+    if (locked) pthread_mutex_lock(&spawn_lock);
     if (!res && helped) {
         if (pipe_above2(p) != 0) res = failed(STAGE_PIPE, errno);
         else if (pipe_above2(g) != 0) {
             res = failed(STAGE_PIPE, errno);
             close(p[0]);
             close(p[1]);
-        }
+        } else piped = 1;
     }
     if (!res) {
         int r = posix_spawn_file_actions_init(&fa);
@@ -519,12 +541,6 @@ LEAN_EXPORT lean_obj_res lean_posix_spawn(b_lean_obj_arg paths, b_lean_obj_arg a
             r = posix_spawn_file_actions_addinherit_np(&fa, (int)lean_unbox_uint32(lean_array_get_core(keep, i)));
             if (r != 0) res = failed(STAGE_DUP2, r);
         }
-        if (res && helped) {
-            close(p[0]);
-            close(p[1]);
-            close(g[0]);
-            close(g[1]);
-        }
     }
     posix_spawnattr_t at;
     int atInit = 0;
@@ -544,19 +560,15 @@ LEAN_EXPORT lean_obj_res lean_posix_spawn(b_lean_obj_arg paths, b_lean_obj_arg a
         if (r == 0) atInit = 1;
         if (r == 0) r = posix_spawnattr_setflags(&at, flags);
         if (r == 0) r = posix_spawnattr_setsigdefault(&at, &defaults);
-        if (r != 0) {
-            res = failed(STAGE_EXEC, r);
-            if (helped) {
-                close(p[0]);
-                close(p[1]);
-                close(g[0]);
-                close(g[1]);
-            }
-        }
+        if (r != 0) res = failed(STAGE_EXEC, r);
     }
+    pid_t child = 0;
+    int kq = -1, kqerr = 0, started = 0;
     if (!res && helped) {
-        res = spawn_ctty(lean_string_cstr(helper), &fa, &at, p, g, c, nc, v, na, e, setsid_ && ctty, ctty,
-                         (int)record);
+        int r = start_ctty(&child, lean_string_cstr(helper), &fa, &at, p, g, c, nc, v, na, e, setsid_ && ctty, ctty,
+                           (int)record);
+        if (r != 0) res = failed(STAGE_HELPER, r);
+        else started = 1;
     } else if (!res) {
         int r;
         /* Each path in turn, as execvp tries them: one the kernel finds no file
@@ -577,6 +589,17 @@ LEAN_EXPORT lean_obj_res lean_posix_spawn(b_lean_obj_arg paths, b_lean_obj_arg a
             }
         }
         if (!res) res = failed(STAGE_EXEC, stop ? er : seen ? EACCES : ENOENT);
+    }
+    /* The helper's alone: gone from here before another spawn can be made, and
+       before the kqueue, which may need its place in the descriptor table. */
+    if (piped) close(p[1]);
+    if (started) kq = exec_queue(&kqerr);
+    if (locked) pthread_mutex_unlock(&spawn_lock);
+    if (started) res = await_ctty(child, p[0], g[1], kq, kqerr);
+    if (piped) {
+        close(p[0]);
+        close(g[0]);
+        close(g[1]);
     }
     if (atInit) posix_spawnattr_destroy(&at);
     if (faInit) posix_spawn_file_actions_destroy(&fa);

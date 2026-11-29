@@ -1,4 +1,3 @@
-import Std.Sync.Mutex
 import Std.Tactic.BVDecide
 import Posix.Fd
 
@@ -47,8 +46,14 @@ descriptor given, durably, before it executes the program
 macOS has no `pipe2`, so a pipe (`pipe`, and the result and go pipes of a `ctty`
 or `record` spawn) is made close-on-exec in a second call, and a spawn in another thread in
 between that hands its child the parent's descriptors gives it the pipe's ends,
-without close-on-exec. Every `pipe` and `spawn` here holds one lock, so they
-cannot leak into each other; a spawn by something else (C code's `fork` and exec,
+without close-on-exec. One lock of `c/spawn.c` is held while a `pipe` or a
+spawn here makes its pipes and over every `posix_spawn` of a spawn here, so they
+cannot leak into each other. A spawn lets it go before it waits for its helper,
+and opens `cwd` and `/dev/null` before it takes it: a helper that is stopped, or
+whose `fsync` stalls, keeps its own spawn waiting and no other call. A
+`posix_spawn` that does not return, on a stalled filesystem say, still keeps
+every `pipe` and spawn here waiting
+(`docs/decisions/0019-spawn-lock-scope.md`). A spawn by something else (C code's `fork` and exec,
 or a `posix_spawn` without `POSIX_SPAWN_CLOEXEC_DEFAULT`) in that window gives
 its child such copies, and the write end's delays the end of the pipe until every
 process that holds it has closed it or exited (of the helper's pipes only the
@@ -96,8 +101,6 @@ def inherit : UInt32 := 0xFFFFFFFF
 /-- What `spawn` uses for a standard stream on `/dev/null`, read and written. -/
 def devNull : UInt32 := 0xFFFFFFFE
 
-initialize spawnLock : Std.Mutex Unit ← Std.Mutex.new ()
-
 @[extern "lean_posix_spawn"]
 private opaque spawnC (paths argv env : @& Array String) (stdin stdout stderr : UInt32) (setsid ctty : Bool)
   (only : Bool) (keep : @& Array UInt32) (record : UInt32) (helper : @& String) (hasCwd : Bool)
@@ -131,7 +134,8 @@ the low 32 bits; 3 only with `ctty`, since a spawn without it makes the session 
 `POSIX_SPAWN_SETSID`, whose failure comes back as the exec's. A source
 descriptor that is not open, any number of 2^31 or more but `inherit` and
 `devNull` included (EBADF), is refused at `dup2` before anything is made, so no
-descriptor made here can take its number. A child whose setup or exec failed is
+descriptor made by this call can take its number (one of a spawn running in
+another thread can, `trySpawn`). A child whose setup or exec failed is
 reaped before this returns. A string of `argv`, `env` or `cwd` with a NUL byte is
 refused with EINVAL before anything is made (`trySpawn`). With `ctty`, the child is started through the helper
 `cttyHelperName` next to `IO.appPath`, and so with `record`, a descriptor above 2
@@ -233,7 +237,15 @@ errno given, while its ENOTDIR is given as ENOENT.
 
 A stream's descriptor must be open: one that is not, a number of 2^31 or more
 other than `inherit` and `devNull` included, fails the spawn at `dup2` with
-EBADF before anything is made.
+EBADF before anything is made. As with any file another thread opens, a number
+the caller wrongly gives as open, here or in `keep` or `record`, may meanwhile
+be a descriptor that a spawn in another thread holds while it runs (a pipe's
+end, a kqueue, its `cwd` or `/dev/null`): it then passes this check, the child
+gets that descriptor, and the other spawn may be disturbed.
+
+Calls in several threads run beside each other: a spawn waiting for its helper
+blocks no other spawn and no `pipe`. One whose `posix_spawn` does not return
+blocks them all (the module's doc comment).
 
 The descriptors 0, 1 and 2 are the caller's to leave alone during the call: no
 other thread may change one (close it, or put a descriptor on it with `dup2`) or
@@ -338,7 +350,7 @@ def trySpawn (argv : Array String) (env : Array String := #[]) (stdin stdout std
     unless fd > 2 && fd < 0x80000000 && ![stdin, stdout, stderr].contains fd && !(keep.getD #[]).contains fd do
       throw (IO.userError s!"Posix.spawn: descriptor {fd} cannot take the record: it is one of the child's 0, 1 and 2, a stream's source, kept, or no descriptor")
   let paths := candidates (argv[0]?.getD "") (← IO.getEnv "PATH")
-  let r ← spawnLock.atomically do spawnRaw paths argv env stdin stdout stderr setsid ctty keep record cwd
+  let r ← spawnRaw paths argv env stdin stdout stderr setsid ctty keep record cwd
   if r >>> 63 == 0 then return .ok r.toUInt32
   return .error { stage := SpawnFailure.ofStage ((r >>> 32) &&& 0xff).toUInt32, errno := r.toUInt32 }
 
@@ -362,12 +374,13 @@ private opaque pipeRaw : IO UInt64
 /-- A pipe, its read end and its write end, both close-on-exec and above 2:
 `spawn` makes the one given to a child its own 0, 1 or 2. A 0, 1 or 2 the caller
 has closed stays closed, so either end can be given to `trySpawn`. Under
-`spawn`'s lock, so no spawn here leaks it. During the call no other thread may
+`spawn`'s lock, so no spawn here leaks it: the call waits while another thread's
+spawn is in its `posix_spawn`, not for that spawn's helper. During the call no other thread may
 change 0, 1 or 2 or use a closed one, as for `trySpawn`: an end can hold a closed
 one's number for a moment. Throws, leaving no end open, when the pipe cannot be
 made or an end cannot be moved above 2 (EMFILE when no number is free there). -/
 def pipe : IO (UInt32 × UInt32) := do
-  let r ← spawnLock.atomically do pipeRaw
+  let r ← pipeRaw
   if r >>> 63 != 0 then throw (IO.userError s!"pipe: {← strerror r.toUInt32}")
   return (r.toUInt32, (r >>> 32).toUInt32)
 

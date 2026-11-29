@@ -118,7 +118,9 @@ target «lean-posix-term-job» pkg : System.FilePath := do
 send one a signal inside `execResume`, into the ctty helper to end it at its
 `execve`, into `tests spawn-record` and `tests spawn-orphan` to refuse a watch, hold
 the wait for an exec, end or replace the caller there, or hold the helper as it
-publishes its record, into `tests drain-steal`, to read
+publishes its record, into `tests spawn-held` to hold the
+helper before its greeting or there, into `tests spawn-lock` to hold a `pipe` or
+a `posix_spawn` and watch the lock, into `tests drain-steal`, to read
 beside a drain, into `tests pread-eintr`, to interrupt `pread`, into `tests
 size-hint`, to change the size `fstat` gives and shorten or fail a `pread`, into
 `tests once-hooks`, `tests once-gone` and `tests

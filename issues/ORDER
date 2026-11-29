@@ -1,6 +1,5 @@
 ## Next, in order
 
-xsglrt lean-posix: spawnLock is held while the helper is awaited, so one stalled spawn blocks every spawn and pipe
 nvd5tf lean-posix: strerror races on unknown numbers, and catchSignals accepts fault signals
 iugcvy lean-posix: take sets `on` after copying `saved` with no ordering the handler on another thread can rely on
 zmues3 lean-posix: a hung child of `lake test` outlives the watchdog and can keep the run's output open
@@ -39,5 +38,8 @@ n4tare lean-posix: TermMouse.buttons promises drags it does not report
 5w5wur lean-posix: one wait does not reap a child that called PT_TRACE_ME
 4glxhw lean-posix: watchExit of a reused pid with the old exit unread says 0 and never reports the new process
 e4mxto lean-posix: the PATH search reports other errnos than execvp in two cases
+4yvtjh lean-posix: a spawn given a closed descriptor number can hand its child another spawn's temporary descriptor
+2xnejv lean-posix: tests do not pin every part of the spawn lock's scope
+s52j6g lean-posix: a posix_spawn that does not return still blocks every pipe and spawn of the process
 
 ## Needs a decision
