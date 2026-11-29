@@ -89,13 +89,16 @@ static sigset_t held_set(void) {
 }
 
 /* Leaves the full screen if it is entered and, with `restore`, puts the terminal
- * back as found. Async-signal-safe: `write` and `tcsetattr` only. */
-static void leave(int restore) {
-    if (on) {
-        (void)write(STDOUT_FILENO, leave_seq, sizeof leave_seq - 1);
-        if (restore) tcsetattr(STDIN_FILENO, TCSANOW, &saved);
-        on = 0;
-    }
+ * back as found: 0, or the errno of a failed restore. The screen then stays
+ * entered (`on`), so a later call, or a signal in the foreground, restores
+ * `saved`, which an `enter` meanwhile does not read again. Async-signal-safe: `write` and
+ * `tcsetattr` only. */
+static int leave(int restore) {
+    if (!on) return 0;
+    (void)write(STDOUT_FILENO, leave_seq, sizeof leave_seq - 1);
+    if (restore && tcsetattr(STDIN_FILENO, TCSANOW, &saved) != 0) return errno;
+    on = 0;
+    return 0;
 }
 
 static sigset_t only_ttou(void) {
@@ -592,8 +595,8 @@ LEAN_EXPORT lean_obj_res lean_posix_term_ctl(uint32_t op) {
     else if (op == 1008) r = reenter_screen(MOUSE_OFF);
     else if (op == 1009) r = reenter_screen(MOUSE_MOTION);
     else if (op == 1000) {
-        leave(1);
-        handed = 0;
+        r = (uint32_t)leave(1);
+        if (r == 0) handed = 0;
     }
     else if (op == 1001) set_handlers();
     else if (op == 1002) r = take_handed();

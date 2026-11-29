@@ -10,7 +10,8 @@
  * mode says so on stderr and holds its thread for ever, a signal handler
  * stopped halfway. With LEAN_POSIX_TEST_REFUSE_RAW set to an errno, the next
  * `tcsetattr` to a non-canonical mode fails with it, changing nothing, and unsets
- * the variable. With LEAN_POSIX_TEST_STEAL_READ set to a descriptor, the
+ * the variable; LEAN_POSIX_TEST_REFUSE_COOKED does the same to the next one to a
+ * canonical mode. With LEAN_POSIX_TEST_STEAL_READ set to a descriptor, the
  * first `read` of it is preceded by a read of one byte, as by a second reader
  * that came between the caller's look at the pipe and its `read`; a second
  * `read` of it, which could wait for ever for that byte, ends the process with
@@ -118,10 +119,11 @@ static int held_tcsetattr(int fd, int when, const struct termios *t) {
         (void)write(STDERR_FILENO, "held\n", 5);
         for (;;) pause();
     }
-    const char *refuse = getenv("LEAN_POSIX_TEST_REFUSE_RAW");
-    if (refuse && !(t->c_lflag & ICANON)) {
+    const char *name = t->c_lflag & ICANON ? "LEAN_POSIX_TEST_REFUSE_COOKED" : "LEAN_POSIX_TEST_REFUSE_RAW";
+    const char *refuse = getenv(name);
+    if (refuse) {
         int e = atoi(refuse);
-        unsetenv("LEAN_POSIX_TEST_REFUSE_RAW");
+        unsetenv(name);
         errno = e;
         return -1;
     }

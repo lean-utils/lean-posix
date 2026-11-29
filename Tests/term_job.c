@@ -566,6 +566,46 @@ static void enter_background(const char *tests) {
     expect_shell_modes();
 }
 
+/* `leave` in the background: the kernel stops the job in the restore of the
+ * mode, which fails (EINTR) once it is continued; the next one, in the
+ * foreground, puts back the terminal as found. */
+static void leave_background(const char *tests) {
+    start(tests, "leave-background", 0);
+    close(report[1]);
+    fg();
+    entered();
+    stop();
+    take(0);
+    drain();
+    cont();
+    stopped_by(SIGTTOU);
+    expect_shell_modes();
+    fg();
+    await_said("left 4\n"); /* EINTR */
+    await_said("again 0\n");
+    exits_restored();
+}
+
+/* The restore of the mode refused with EACCES (`Tests/exec_signal.c`): `term`,
+ * a signal then puts the terminal back; else the job's own later `leave`. */
+static void leave_refused(const char *tests, int term) {
+    insert_library(tests);
+    start(tests, term ? "leave-refused-term" : "leave-refused", 0);
+    close(report[1]);
+    fg();
+    entered();
+    await_said("left 13\n");
+    if (term) {
+        expect((modes().c_lflag & ICANON) == 0, "raw after the refused leave");
+        drain();
+        expect(kill(job, SIGTERM) == 0, "SIGTERM");
+        died_restored(SIGTERM, SIGTERM);
+    } else {
+        await_said("held 0, entered 0, again 0 0\n");
+        exits_restored();
+    }
+}
+
 static void handed_scenarios(const char *self, const char *scenario, const char *tests) {
     if (!strcmp(scenario, "handover-term") || !strcmp(scenario, "handover-malformed-term")) {
         hand_over_from(self, scenario + strlen("handover-"), tests);
@@ -617,6 +657,11 @@ static void handed_scenarios(const char *self, const char *scenario, const char 
         drain_keeping();
         expect(memmem(tty, tty_n, LEAVE, strlen(LEAVE)) != NULL, "the screen is not left");
         expect((modes().c_lflag & (ICANON | ECHO)) == (ICANON | ECHO), "cooked");
+    } else if (!strcmp(scenario, "handover-leave-refused")) {
+        insert_library(tests);
+        hand_over_from(self, "leave-refused", tests);
+        await_said("leave-refused: took 0, left 13, took 0, left 0, took 1\n");
+        exits_restored();
     } else if (!strcmp(scenario, "handover-foreign")) {
         hand_over_from(self, "foreign", tests);
         await_said("foreign: gone true, blocked true, took 0\n");
@@ -663,6 +708,9 @@ int main(int argc, char **argv) {
     else if (!strcmp(argv[1], "enter-twice")) enter_twice(argv[2]);
     else if (!strcmp(argv[1], "enter-refused")) enter_refused(argv[2]);
     else if (!strcmp(argv[1], "enter-background")) enter_background(argv[2]);
+    else if (!strcmp(argv[1], "leave-background")) leave_background(argv[2]);
+    else if (!strcmp(argv[1], "leave-refused")) leave_refused(argv[2], 0);
+    else if (!strcmp(argv[1], "leave-refused-term")) leave_refused(argv[2], 1);
     else if (!strcmp(argv[1], "term-ttou")) terminated(argv[2], 1);
     else if (!strcmp(argv[1], "term-stop")) terminated(argv[2], 0);
     else if (!strcmp(argv[1], "term-running")) terminated_running(argv[2]);

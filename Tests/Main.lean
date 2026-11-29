@@ -2394,6 +2394,19 @@ def handJob (mode : String) : IO UInt32 := do
     discard <| termCtl .dropHanded
     discard <| termCtl .leave
     return 0
+  | "leave-background" =>
+    discard <| termCtl .installHandlers
+    let kq ← newKq
+    setupKq kq
+    if (← termEnter) != 0 then return 3
+    report "ready"
+    -- Until the harness has continued this job in the background.
+    let .ok ev ← kqWait kq false | return 4
+    unless ev.continued do return 4
+    report s!"left {← termCtl .leave}"
+    -- The harness's `fg` has given this job the foreground by now.
+    report s!"again {← termCtl .leave}"
+    return 0
   | "enter-background" =>
     discard <| termCtl .installHandlers
     let kq ← newKq
@@ -2415,6 +2428,23 @@ def handJob (mode : String) : IO UInt32 := do
     | "enter-twice" =>
       report s!"entered {← termEnter}"
       discard <| termCtl .leave
+      return 0
+    | "leave-refused" | "leave-refused-term" =>
+      -- The restore of the mode fails with EACCES (13; `Tests/exec_signal.c`).
+      if ← setEnv "LEAN_POSIX_TEST_REFUSE_COOKED" "13" then return 2
+      report s!"left {← termCtl .leave}"
+      if mode == "leave-refused-term" then
+        let kq ← newKq
+        setupKq kq
+        discard <| kqWait kq false -- the harness's SIGTERM
+        return 5
+      let held ← termCtl .handOver
+      discard <| termCtl .dropHanded
+      -- Raw mode is on the terminal: it must not become the terminal as found.
+      let entered ← termEnter
+      let a ← termCtl .leave
+      let b ← termCtl .leave
+      report s!"held {held}, entered {entered}, again {a} {b}"
       return 0
     | "exec-failed" =>
       let before ← childEnv
@@ -2536,6 +2566,14 @@ def resumed : IO UInt32 := do
     report s!"foreign: gone {gone}, blocked {term}, took {← termCtl .takeHanded}"
     discard <| termCtl .leave
     return 0
+  | "leave-refused" =>
+    let a ← termCtl .takeHanded
+    if ← setEnv "LEAN_POSIX_TEST_REFUSE_COOKED" "13" then return 2
+    let b ← termCtl .leave
+    let c ← termCtl .takeHanded
+    let d ← termCtl .leave
+    report s!"leave-refused: took {a}, left {b}, took {c}, left {d}, took {← termCtl .takeHanded}"
+    return 0
   | "foreign-entered" =>
     if (← termEnter) != 0 then return 3
     let a ← termCtl .takeHanded
@@ -2570,6 +2608,9 @@ def termStops (t : T) : IO Unit := do
       ("enter-twice", "entering the full screen twice, leave puts the terminal back as first found"),
       ("enter-refused", "an enter whose change of mode fails gives 1 and writes nothing, the screen not entered, or kept with the terminal as found"),
       ("enter-background", "enter in the background stops by SIGTTOU, having written nothing, gives 1 once continued, and goes through when called again in the foreground"),
+      ("leave-background", "leave in the background stops by SIGTTOU, gives EINTR once continued, and puts the terminal back as found when called again in the foreground"),
+      ("leave-refused", "a leave whose restore of the mode fails gives the errno and keeps the terminal as found, which an enter keeps and a later leave puts back"),
+      ("leave-refused-term", "a signal after a leave whose restore failed puts the terminal back as found"),
       ("foreground", "continued in the foreground: SIGCONT is reported, a read in canonical mode does not wait, reenter makes the terminal raw and the queued key is read"),
       ("background", "continued in the background: reenter stops by SIGTTOU, ignored and blocked though it was, having written nothing, and goes through in the foreground"),
       ("term-ttou", "SIGTERM to a background job stopped by SIGTTOU ends it, the screen left, the shell's terminal mode kept"),
@@ -2582,6 +2623,7 @@ def termStops (t : T) : IO Unit := do
       ("handover-adopt", "the constructor takes the terminal, takeHanded succeeds again and again, enter never saves the raw mode, the mouse mode travels on, children start unblocked, and a second build takes it the same way"),
       ("handover-old", "an older build's hand-over is taken, its mouse mode unknown"),
       ("handover-foreign", "another process's hand-over is left to takeHanded, the mask too"),
+      ("handover-leave-refused", "a handed terminal stays held after a leave whose restore failed, until a leave puts it back"),
       ("handover-foreign-entered", "takeHanded in a screen this process entered refuses another process's hand-over, and leave puts back the terminal that enter found; the hand-over is held still"),
       ("handover-foreign-pass", "execResume with successorTakes passes another process's hand-over on with nothing blocked, and keeps it when the exec fails"),
       ("handover-carry", "a signal ignored over the exec stays ignored by the constructor, and a successor hands the mouse mode it took on to the next build"),

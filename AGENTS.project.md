@@ -236,7 +236,7 @@ Other users, if any, are not known here.
   that the C harness `Tests/term_job.c` (the Lake target `lean-posix-term-job`)
   runs on a controlling terminal (`tests term-job`, `tests --resume`; one job
   has `Tests/exec_signal.c`, the Lake target `lean-posix-exec-signal`, inserted
-  to send a signal inside its `execve`, and one to refuse a change to raw mode, as
+  to send a signal inside its `execve`, and some to refuse a change to raw or canonical mode, as
   `tests drain-steal` has it to take a
   byte before a drain's `read`, `tests kill-faults` to fail the calls `killSession` makes on a member,
   `tests exec-no-memory` to fail `exec`'s allocation, `tests dup-spawn` to

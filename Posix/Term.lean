@@ -126,7 +126,16 @@ inductive TermMouse where
   build started by `execResume` does not know how its predecessor entered it),
   and puts the terminal back as found; it writes first what ends a partial escape
   sequence and synchronized output, as `reenter` does. Called in the background it
-  is stopped by SIGTTOU like any change of the terminal's mode;
+  is stopped by SIGTTOU like any change of the terminal's mode; with SIGTTOU at
+  its default and unblocked, in a group that is not orphaned, on macOS the call
+  then fails (EINTR) once the process is continued. 0 on success, and when the
+  full screen is not entered (nothing is then written or changed on the
+  terminal); else the errno of the failed restore of the mode, after what leaves
+  the screen has been written. The full screen then still counts as entered, for
+  every op and for the handler, although the screen has been left (`enter` or
+  `reenter` writes it again): the terminal as found is kept, so a later `leave`,
+  or a signal the handler gets in the foreground, tries to put it back, and an
+  `enter` meanwhile does not read the mode then on the terminal;
 - `installHandlers` installs a handler of every signal that ends a process and
   can be caught, but one it finds ignored, which stays ignored, in this process
   and, as an ignored signal survives exec, in those it later becomes or starts
@@ -228,8 +237,8 @@ private theorem TermOp.code_no_signal (op : TermOp) : ¬ (1 ≤ op.code ∧ op.c
 private opaque termCtlRaw (op : UInt32) : IO UInt32
 
 /-- Does `op` (see `TermOp`) to the terminal at stdin and stdout: 0 on success, 1
-where `TermOp` says it fails, and for `reenter` the errno of a failed change of
-mode; the other ops always give 0.
+where `TermOp` says it fails, and for `reenter` and `leave` the errno of a failed
+change of mode; the other ops always give 0.
 
 Leaving resets the pointer shape a program may have set with OSC 22 by writing
 `ESC ] 22 ; ESC \`, before leaving the alternate screen, whose shape stack is the
@@ -256,7 +265,8 @@ def termCtl (op : TermOp) : IO UInt32 :=
 (`TermMouse.buttons`) or without them (`TermMouse.off`), and with any-motion
 reports, the pointer moving with no button held, when `motion`
 (`TermMouse.anyMotion`, which implies `mouse`); 1 as `TermOp.enter` says.
-Leave it with `termCtl .leave`. -/
+Leave it with `termCtl .leave`, which gives the errno when the terminal could not
+be put back (`TermOp.leave`). -/
 def termEnter (mouse : Bool := true) (motion : Bool := false) : IO UInt32 :=
   termCtl (.enter (if motion then .anyMotion else if mouse then .buttons else .off))
 
