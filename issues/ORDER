@@ -48,3 +48,5 @@ xgprov consumers: rr2-view and lean-tui ignore a failed `termCtl .leave`, which 
 ct5jjq term: an ending path that does not end the process after a refused restore leaves a left screen counted as entered
 
 ## Needs a decision
+
+a4gldw lean-posix: restart the rr2 queue, stopped at the usage limit after hvhja4
