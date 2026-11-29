@@ -29,7 +29,6 @@ alityj lean-posix: record the owner's accepted limits in DECISIONS.md and state 
 
 c6yafn lean-posix: publish main with its breaking changes, after the consumers' adaptations are verified
 afewcg lean-posix: `leave` does not finish a short or interrupted write of what leaves the screen
-ktxga4 lean-posix: `enter` and `reenter` do not report a write of the screen that failed
 svv533 lean-posix: `enter` and `reenter` spin in the background under TOSTOP when the program catches SIGTTOU
 dkubuf lean-posix: a read of more than 2^31-1 bytes gives nothing instead of a short result
 enshl2 lean-posix: the file reads trust a regular file's size, which a file system may understate
@@ -37,3 +36,4 @@ enshl2 lean-posix: the file reads trust a regular file's size, which a file syst
 ## Needs a decision
 
 nuwbdp lean-posix: restart the rr2 queue, stopped at the owner's order after wiv7kl
+ktxga4 lean-posix: `enter` and `reenter` do not report a write of the screen that failed
