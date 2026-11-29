@@ -45,5 +45,3 @@ xgprov consumers: rr2-view and lean-tui ignore a failed `termCtl .leave`, which 
 ct5jjq term: an ending path that does not end the process after a refused restore leaves a left screen counted as entered
 
 ## Needs a decision
-
-dokptu lean-posix: appendLine of 2 GiB or more writes nothing
