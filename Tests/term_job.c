@@ -423,6 +423,42 @@ static void insert_library(const char *tests) {
     expect(setenv("DYLD_INSERT_LIBRARIES", lib, 1) == 0, "setenv");
 }
 
+/* SIGTERM, then SIGTERM again during the handler's write of what leaves the
+ * screen (`Tests/exec_signal.c`), when its action is the default: the terminal
+ * is put back by then. */
+static void signal_in_leave(const char *tests) {
+    insert_library(tests);
+    expect(setenv("LEAN_POSIX_TEST_SIGNAL_IN_LEAVE", "15", 1) == 0, "setenv");
+    start(tests, "plain", 0);
+    close(report[1]);
+    fg();
+    entered();
+    expect(kill(job, SIGTERM) == 0, "SIGTERM");
+    await_said("signalled in leave\n");
+    died_restored(SIGTERM, SIGTERM);
+}
+
+/* SIGTERM to a job whose stdout is a pipe with no reader and whose SIGPIPE has
+ * the handler: the handler's write raises SIGPIPE, whose handler's write raises
+ * it again, at its default by then, which ends the job with the terminal put
+ * back. By SIGPIPE, as one thread of the job, its first, is given both signals:
+ * the harness's SIGTERM and the write's SIGPIPE. */
+static void broken_pipe(const char *tests) {
+    start(tests, "broken-pipe", 0);
+    close(report[1]);
+    fg();
+    await_said("ready\n");
+    expect((modes().c_lflag & ICANON) == 0, "raw in the full screen");
+    expect(kill(job, SIGTERM) == 0, "SIGTERM");
+    int st = next_status();
+    if (!WIFSIGNALED(st) || WTERMSIG(st) != SIGPIPE) {
+        fprintf(stderr, "wanted death by SIGPIPE, got status 0x%x\n", st);
+        fail("SIGPIPE");
+    }
+    shell = found;
+    expect_shell_modes();
+}
+
 /* A build handing its terminal over, as `kind` says: it leaves the terminal raw
  * (not for "cooked", nor for "foreign-entered", whose hand-over holds modes the
  * terminal does not have: ECHO off), puts the hand-over in the environment as
@@ -579,6 +615,7 @@ static void leave_background(const char *tests) {
     drain();
     cont();
     stopped_by(SIGTTOU);
+    expect(drain() == 0, "bytes written in the background");
     expect_shell_modes();
     fg();
     await_said("left 4\n"); /* EINTR */
@@ -715,6 +752,8 @@ int main(int argc, char **argv) {
     else if (!strcmp(argv[1], "term-stop")) terminated(argv[2], 0);
     else if (!strcmp(argv[1], "term-running")) terminated_running(argv[2]);
     else if (!strcmp(argv[1], "orphan")) orphan(argv[2]);
+    else if (!strcmp(argv[1], "signal-in-leave")) signal_in_leave(argv[2]);
+    else if (!strcmp(argv[1], "broken-pipe")) broken_pipe(argv[2]);
     else if (!strncmp(argv[1], "handover-", 9)) handed_scenarios(argv[0], argv[1], argv[2]);
     else if (!strcmp(argv[1], "exec-old")) {
         start(argv[2], "exec-old", 0);

@@ -11,7 +11,11 @@
  * stopped halfway. With LEAN_POSIX_TEST_REFUSE_RAW set to an errno, the next
  * `tcsetattr` to a non-canonical mode fails with it, changing nothing, and unsets
  * the variable; LEAN_POSIX_TEST_REFUSE_COOKED does the same to the next one to a
- * canonical mode. With LEAN_POSIX_TEST_STEAL_READ set to a descriptor, the
+ * canonical mode. With LEAN_POSIX_TEST_SIGNAL_IN_LEAVE set to a signal's number
+ * as the library is loaded, the first `write` to stdout that begins with CAN (what
+ * leaves the full screen) is made, says so on stderr, and raises that signal on
+ * its thread before it returns: the signal arrives again during the write. With
+ * LEAN_POSIX_TEST_STEAL_READ set to a descriptor, the
  * first `read` of it is preceded by a read of one byte, as by a second reader
  * that came between the caller's look at the pipe and its `read`; a second
  * `read` of it, which could wait for ever for that byte, ends the process with
@@ -364,6 +368,31 @@ static void *refused_malloc(size_t size) {
     }
     return malloc(size);
 }
+
+/* Read once, as this library is loaded: `write` runs in signal handlers. */
+static int signal_in_leave = 0;
+
+__attribute__((constructor)) static void read_signal_in_leave(void) {
+    const char *s = getenv("LEAN_POSIX_TEST_SIGNAL_IN_LEAVE");
+    if (s) signal_in_leave = atoi(s);
+}
+
+static ssize_t signalled_write(int fd, const void *buf, size_t n) {
+    static atomic_flag raised = ATOMIC_FLAG_INIT;
+    ssize_t r = write(fd, buf, n);
+    if (signal_in_leave != 0 && fd == STDOUT_FILENO && n > 0 && *(const char *)buf == '\x18' &&
+        !atomic_flag_test_and_set(&raised)) {
+        static const char m[] = "signalled in leave\n";
+        (void)write(STDERR_FILENO, m, sizeof m - 1);
+        raise(signal_in_leave);
+    }
+    return r;
+}
+
+__attribute__((used, section("__DATA,__interpose"))) static const struct {
+    ssize_t (*replacement)(int, const void *, size_t);
+    ssize_t (*replacee)(int, const void *, size_t);
+} interposed_write = {signalled_write, write};
 
 __attribute__((used, section("__DATA,__interpose"))) static const struct {
     int (*replacement)(int);

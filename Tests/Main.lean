@@ -2420,6 +2420,20 @@ def handJob (mode : String) : IO UInt32 := do
     report s!"again {← termEnter}"
     discard <| termCtl .leave
     return 0
+  | "broken-pipe" =>
+    -- SIGPIPE, which Lean ignores, back at its default, so that it gets the
+    -- handler; stdout a pipe whose reader is closed once the screen is entered.
+    defaultPipe
+    discard <| termCtl .installHandlers
+    let (r, w) ← Posix.pipe
+    unless (← dup2 w 1) == .ok () do return 2
+    if (← termEnter) != 0 then return 3
+    close r
+    let kq ← newKq
+    setupKq kq
+    report "ready"
+    discard <| kqWait kq false -- the harness's SIGTERM
+    return 5
   | _ =>
     discard <| termCtl .installHandlers
     if (← termEnter) != 0 then return 3
@@ -2617,6 +2631,8 @@ def termStops (t : T) : IO Unit := do
       ("term-stop", "SIGTERM to a background job stopped by SIGSTOP ends it the same way"),
       ("term-running", "SIGTERM to a job running in the background ends it, the screen left, the shell's terminal mode kept"),
       ("orphan", "reenter in an orphaned process group gives EIO, and nothing more is written"),
+      ("signal-in-leave", "the same signal sent again during the handler's write finds the terminal put back"),
+      ("broken-pipe", "a signal with stdout a broken pipe and SIGPIPE caught ends the process by SIGPIPE, the terminal put back"),
       ("handover-term", "a SIGTERM pending across the exec ends the next build in its constructor, the screen left, the terminal as found"),
       ("handover-malformed-term", "a hand-over that cannot be read: the screen left, the terminal cooked, the pending SIGTERM then ends it"),
       ("handover-cooked-term", "a terminal not left raw is not taken and nothing is written, and the pending SIGTERM is let in"),

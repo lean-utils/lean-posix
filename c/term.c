@@ -91,14 +91,18 @@ static sigset_t held_set(void) {
 /* Leaves the full screen if it is entered and, with `restore`, puts the terminal
  * back as found: 0, or the errno of a failed restore. The screen then stays
  * entered (`on`), so a later call, or a signal in the foreground, restores
- * `saved`, which an `enter` meanwhile does not read again. Async-signal-safe: `write` and
- * `tcsetattr` only. */
+ * `saved`, which an `enter` meanwhile does not read again. The mode comes before
+ * the write: a signal during the write may end the process at once (the handled
+ * one sent again, at its default by then, or the SIGPIPE a broken pipe raises a
+ * second time), and the write may block. `on` is cleared after the write, so a
+ * handler that interrupts it writes the whole sequence again.
+ * Async-signal-safe: `write` and `tcsetattr` only. */
 static int leave(int restore) {
     if (!on) return 0;
+    int e = restore && tcsetattr(STDIN_FILENO, TCSANOW, &saved) != 0 ? errno : 0;
     (void)write(STDOUT_FILENO, leave_seq, sizeof leave_seq - 1);
-    if (restore && tcsetattr(STDIN_FILENO, TCSANOW, &saved) != 0) return errno;
-    on = 0;
-    return 0;
+    if (e == 0) on = 0;
+    return e;
 }
 
 static sigset_t only_ttou(void) {
@@ -124,8 +128,9 @@ static int in_foreground(void) {
  * are, and SIGTTOU is blocked so that nothing here stops the process instead of
  * ending it (the write, under TOSTOP). `raise` returns only when the signal is
  * ignored or blocked by then; errno is then put back (the mask is, by the return
- * from the handler). A signal arriving while the terminal is restored restores it
- * again before it ends the process. */
+ * from the handler). Another signal arriving while the terminal is restored
+ * restores it again before it ends the process; `sig` sent again before `leave`
+ * has put the mode back ends the process there, at its default. */
 static void handler(int sig) {
     ending_by = sig;
     int e = errno;

@@ -1,6 +1,5 @@
 ## Next, in order
 
-7rg2bc lean-posix: a second signal during the handler's cleanup can end the process before the terminal's modes are restored
 gcygzj lean-posix: reenter can end the process for a signal sent while installHandlers left it ignored
 htczpn lean-posix: killSession's exit watch can hold another process than the one signalled when a pid passes between the watch and the token
 dl6pfd lean-posix: signalAuditToken can say EPERM for a signal that meets an exec, which its doc and AuditToken's retry recipe do not allow for
@@ -26,5 +25,6 @@ iugcvy lean-posix: take sets `on` after copying `saved` with no ordering the han
 xw3g5g lean-posix: termCtl called from two threads at once is unguarded, so the saved terminal can be rewritten under the handlers
 adegyi lean-posix: a signal a Lean program blocks in main still ends it through the first thread after installHandlers
 hvhja4 lean-posix: a `leave` whose restore fails has left the screen, which still counts as entered
+oobgwq lean-posix: the handled signal sent again before the handler restores the mode still ends the process with the terminal raw
 
 ## Needs a decision

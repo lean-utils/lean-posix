@@ -124,14 +124,19 @@ inductive TermMouse where
 - `leave` leaves it, turning every kind of mouse report off and putting the
   pointer shape back to the terminal's default whichever way it was entered (a
   build started by `execResume` does not know how its predecessor entered it),
-  and puts the terminal back as found; it writes first what ends a partial escape
-  sequence and synchronized output, as `reenter` does. Called in the background it
+  and puts the terminal back as found. The mode is put back first, then the
+  screen is written away (a failed write is not reported), beginning with what
+  ends a partial escape sequence and synchronized output, as `reenter` does; so,
+  where the restore succeeded, a signal that ends the process during that write,
+  and a write that blocks, find the mode put back. Called in the background it
   is stopped by SIGTTOU like any change of the terminal's mode; with SIGTTOU at
-  its default and unblocked, in a group that is not orphaned, on macOS the call
-  then fails (EINTR) once the process is continued. 0 on success, and when the
-  full screen is not entered (nothing is then written or changed on the
-  terminal); else the errno of the failed restore of the mode, after what leaves
-  the screen has been written. The full screen then still counts as entered, for
+  its default and unblocked, in a group that is not orphaned, that happens before
+  anything is written, and on macOS the change then fails (EINTR) once the
+  process is continued, the write being tried after that (under TOSTOP it stops a
+  process still in the background again). 0 on success, and when the full screen
+  is not entered (nothing is then written or changed on the terminal); else the
+  errno of the failed restore of the mode, the write that leaves the screen tried
+  all the same. The full screen then still counts as entered, for
   every op and for the handler, although the screen has been left (`enter` or
   `reenter` writes it again): the terminal as found is kept, so a later `leave`,
   or a signal the handler gets in the foreground, tries to put it back, and an
@@ -167,8 +172,17 @@ inductive TermMouse where
   by that signal, as the handler has reset it to the default; so a stack overflow
   restores the terminal too, on a thread that has an alternate stack: every thread
   of Lean's has one, the calling thread gets one if it has none, and a thread
-  something else made without one ends with the terminal as it is. A signal arriving while the
-  terminal is being restored restores it again before it ends the process. In the
+  something else made without one ends with the terminal as it is. In the
+  foreground the handler puts the mode back before it writes anything. So, where
+  that succeeds, a signal that ends the process during the write finds the mode
+  put back: the one being handled sent again, which is at its default then, or,
+  with stdout a broken pipe and SIGPIPE given this handler, the SIGPIPE that the
+  write raises, and its handler's write again; the process then ends by SIGPIPE,
+  or, when another thread is given that signal, by it or the one handled. What
+  leaves the screen may then be unwritten. Another signal arriving while the
+  terminal is being restored restores it again before it ends the process. Not
+  covered: the signal being handled sent again before the mode is put back ends
+  the process with the terminal as it is. In the
   background (stdin the controlling terminal, its foreground another process
   group's) it writes what leaves the full screen, with SIGTTOU blocked, and
   leaves the terminal's mode as it is, so the signal ends the process instead of
