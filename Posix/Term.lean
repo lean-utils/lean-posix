@@ -93,11 +93,18 @@ inductive TermMouse where
   other failure of a write drops the rest of that sequence, is not reported, and
   the next sequence is still written. No write is begun after a check finds that
   the screen no longer counts as entered; a signal handled between that check and
-  the write is not held off. With SIGTTOU caught by a handler of the program's
-  and not blocked, in a background process group under TOSTOP that is not
-  orphaned, a write interrupted by that signal is made again at once, so the call
-  keeps making it, SIGTTOU sent to the group each time, for as long as that
-  lasts;
+  the write is not held off. An interrupted write is not made again where, once
+  it has returned, stdout's terminal has TOSTOP, this process group is not in its
+  foreground, and SIGTTOU is caught by a handler of the program's and not blocked
+  by the calling thread, so that the signal would interrupt every further try, the
+  rest of that sequence is dropped as after any other failure. The next sequence
+  is tried all the same, so a call whose writes all find that state, in a group
+  that is not orphaned (an orphaned one gets EIO and no signal), sends the group
+  SIGTTOU from them once for each of its sequences, at most four, and returns,
+  having drawn nothing; a sequence is dropped even if the group gets the
+  foreground just after that check. The program has to take the screen again once
+  in the foreground. With SIGTTOU at its default the signal stops the group
+  instead, and an interrupted write is made again;
 - `reenter mouse` takes the full screen again after the process was stopped: raw
   mode made from the terminal as found (the current mode is never read, as it may
   be the shell's), then the end of a partial escape sequence and of synchronized
@@ -293,9 +300,8 @@ change of mode; the other ops always give 0.
 Calls from several threads run one at a time, in no order promised, under a mutex
 of `c/term.c`. So a call waits, holding its thread, while others hold the mutex,
 for as long as they take: while one is blocked in a write the terminal does not
-accept, or, in the background under TOSTOP with SIGTTOU caught, makes a write
-again and again (`TermOp.enter`), a `leave` on another thread neither restores the
-terminal nor ends those writes. Neither the signal handlers, `Posix.execResume`
+accept, a `leave` on another thread neither restores the terminal nor ends that
+write. Neither the signal handlers, `Posix.execResume`
 nor the constructor takes that mutex, so it keeps no ending signal's handler from
 running, and orders none of the three against a call. What a signal handled on
 another thread during `enter` or `reenter` may leave behind is under

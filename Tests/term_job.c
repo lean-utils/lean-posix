@@ -745,6 +745,60 @@ static void two_threads(const char *tests) {
     expect_one_entry();
 }
 
+/* The job's group put in the background between the change of mode of `enter`
+ * and its first write (`Tests/exec_signal.c` stops the job there), as `kind`
+ * says. "caught" and "no-restart", SIGTTOU caught, with and without SA_RESTART,
+ * under TOSTOP: `enter`, and `reenter` after it, drop what they would write and
+ * return. "default": the signal stops the job at each try, and the screen is
+ * written once in the foreground. "blocked", "ignored", "no-tostop" and
+ * "foreground" (SIGTTOU caught and blocked, ignored, no TOSTOP, or the group left
+ * in the foreground): a write interrupted there (made to fail with EINTR) is made
+ * again, which goes through. */
+static void ttou_write(const char *tests, const char *kind) {
+    int drops = !strcmp(kind, "caught") || !strcmp(kind, "no-restart");
+    int front = !strcmp(kind, "foreground");
+    int retried = front || !strcmp(kind, "blocked") || !strcmp(kind, "ignored") || !strcmp(kind, "no-tostop");
+    tcflag_t tostop = !strcmp(kind, "no-tostop") ? 0 : TOSTOP;
+    char mode[32];
+    snprintf(mode, sizeof mode, "ttou-%s", kind);
+    insert_library(tests);
+    expect(setenv("LEAN_POSIX_TEST_STOP_AT_WRITE", "1", 1) == 0, "setenv");
+    if (retried) expect(setenv("LEAN_POSIX_TEST_EINTR_AFTER_STOP", "1", 1) == 0, "setenv");
+    start(tests, mode, 0);
+    close(report[1]);
+    fg();
+    stopped_by(SIGSTOP);
+    if (front) { /* TOSTOP alone: the foreground stays the job's */
+        struct termios t = modes();
+        t.c_lflag |= TOSTOP;
+        expect(tcsetattr(slave, TCSANOW, &t) == 0, "TOSTOP");
+    } else take(tostop);
+    expect(drain() == 0, "bytes written before the first write");
+    cont();
+    if (!drops && !retried) {
+        stopped_by(SIGTTOU);
+        cont(); /* in the background still: the write is made again */
+        stopped_by(SIGTTOU);
+        expect(drain() == 0, "bytes written in the background");
+        fg();
+    }
+    /* Dropped: one try of each sequence, two of `enter`'s and four of `reenter`'s. */
+    await_said(drops ? "probe: write 1\nprobe: write 2\nentered 0\n" : "entered 0\n");
+    if (drops) {
+        stopped_by(SIGTTOU); /* `reenter`'s change of mode */
+        fg();
+        stopped_by(SIGSTOP);
+        take(tostop);
+        cont();
+        await_said("probe: write 1\nprobe: write 2\nprobe: write 3\nprobe: write 4\nreentered 0\n");
+    }
+    exits();
+    drain_keeping();
+    expect_rest(drops ? "" : ENTER, "not what is to be written");
+    /* In the foreground no shell took the terminal: the job left it raw. */
+    if (!front) expect_shell_modes();
+}
+
 /* `leave` in the background: the kernel stops the job in the restore of the
  * mode, which fails (EINTR) once it is continued; the next one, in the
  * foreground, puts back the terminal as found. */
@@ -971,6 +1025,7 @@ int main(int argc, char **argv) {
     else if (!strcmp(argv[1], "short-writes")) short_writes(argv[2]);
     else if (!strcmp(argv[1], "reenter-modes")) reenter_modes(argv[2]);
     else if (!strcmp(argv[1], "left-in-write")) left_in_write(argv[2]);
+    else if (!strncmp(argv[1], "ttou-", 5)) ttou_write(argv[2], argv[1] + 5);
     else if (!strcmp(argv[1], "leave-background")) leave_background(argv[2]);
     else if (!strcmp(argv[1], "leave-refused")) leave_refused(argv[2], 0);
     else if (!strcmp(argv[1], "leave-refused-term")) leave_refused(argv[2], 1);

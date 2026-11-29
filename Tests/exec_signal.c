@@ -28,6 +28,13 @@
  * loaded, the first such `write` writes one byte, then raises that signal on its
  * thread, and the next `raise` of it does nothing, so its handler returns, as when
  * another thread has ignored the signal meanwhile. With
+ * LEAN_POSIX_TEST_STOP_AT_WRITE set as the library is loaded, the first `write`
+ * to stdout after each `tcsetattr` to a non-canonical mode that went through is
+ * preceded by a SIGSTOP of its thread, each such write is said on stderr with its
+ * number since that change, and more than eight before the next one end the
+ * process with status 9; with
+ * LEAN_POSIX_TEST_EINTR_AFTER_STOP set too, that first write fails with EINTR,
+ * writing nothing. With
  * LEAN_POSIX_TEST_STEAL_READ set to a descriptor, the
  * first `read` of it is preceded by a read of one byte, as by a second reader
  * that came between the caller's look at the pipe and its `read`; a second
@@ -224,6 +231,9 @@ static int signalled_execve(const char *path, char *const argv[], char *const en
 
 /* Whether the last mode set was not canonical. */
 static atomic_int raw_mode = 0;
+/* The writes to stdout since the last such change, for
+ * LEAN_POSIX_TEST_STOP_AT_WRITE. */
+static atomic_int writes_since_raw = 0;
 
 static void say(const char *line);
 static void lock_point(const char *name);
@@ -265,6 +275,7 @@ static int held_tcsetattr(int fd, int when, const struct termios *t) {
     int r = tcsetattr(fd, when, t);
     int e = errno;
     if (r == 0) atomic_store(&raw_mode, !(t->c_lflag & ICANON));
+    if (r == 0 && !(t->c_lflag & ICANON)) atomic_store(&writes_since_raw, 0);
     lock_point("tcsetattr");
     errno = e;
     return r;
@@ -921,6 +932,14 @@ __attribute__((constructor)) static void read_short_writes(void) {
     if (s) leave_in_write = atoi(s);
 }
 
+/* Read once, likewise. */
+static int stop_at_write = 0, eintr_after_stop = 0;
+
+__attribute__((constructor)) static void read_stop_at_write(void) {
+    stop_at_write = getenv("LEAN_POSIX_TEST_STOP_AT_WRITE") != NULL;
+    eintr_after_stop = getenv("LEAN_POSIX_TEST_EINTR_AFTER_STOP") != NULL;
+}
+
 /* The signal whose next `raise` does nothing, or 0. */
 static atomic_int swallowed = 0;
 
@@ -967,6 +986,23 @@ static ssize_t signalled_write(int fd, const void *buf, size_t n) {
         }
         size_t some = 1 + (call / 2) % 3;
         return write(fd, buf, n < some ? n : some);
+    }
+    if (stop_at_write && fd == STDOUT_FILENO && n > 0 && atomic_load(&raw_mode)) {
+        int before = atomic_fetch_add(&writes_since_raw, 1);
+        if (before >= 8) {
+            say("probe: written again and again\n");
+            _exit(9);
+        }
+        char line[32];
+        snprintf(line, sizeof line, "probe: write %d\n", before + 1);
+        say(line);
+        if (before == 0) {
+            raise(SIGSTOP); /* this library's own calls are not interposed */
+            if (eintr_after_stop) {
+                errno = EINTR;
+                return -1;
+            }
+        }
     }
     static atomic_flag left = ATOMIC_FLAG_INIT;
     if (leave_in_write != 0 && fd == STDOUT_FILENO && n > 0 && atomic_load(&raw_mode) &&

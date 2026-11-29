@@ -3916,6 +3916,23 @@ def handJob (mode : String) : IO UInt32 := do
     report s!"entered {← termEnter}"
     discard <| termCtl .leave
     return 0
+  | "ttou-caught" | "ttou-no-restart" | "ttou-default" | "ttou-blocked" | "ttou-ignored" | "ttou-no-tostop"
+  | "ttou-foreground" =>
+    -- SIGTTOU (22) as the scenario of `Tests/term_job.c` says, which stops this
+    -- job before `enter`'s first write, and `reenter`'s, and puts it in the
+    -- background there ("ttou-foreground" excepted).
+    if mode == "ttou-ignored" then
+      if ← ignoreSignal 22 then return 2
+    else if mode != "ttou-default" then
+      if (← catchSignals (← newKq) #[22]) != 0 then return 2
+    if mode == "ttou-no-restart" then
+      if (← noRestart 22) != 0 then return 2
+    if mode == "ttou-blocked" then
+      if ← blockSignal 22 then return 2
+    report s!"entered {← termEnter}"
+    if mode == "ttou-caught" || mode == "ttou-no-restart" then
+      report s!"reentered {← termCtl (.reenter .buttons)}"
+    return 0
   | "leave-background" =>
     discard <| termCtl .installHandlers
     let kq ← newKq
@@ -4215,6 +4232,13 @@ def termStops (t : T) : IO Unit := do
       ("short-writes", "enter, an enter again and reenter finish short and interrupted writes, all arriving once and in order, and a write that fails otherwise drops the rest of its sequence only"),
       ("reenter-modes", "reenter turns every mouse report enter can turn on off before the screen and the reports of its mode"),
       ("left-in-write", "nothing of the screen is written once a handler has left it during a write and returned"),
+      ("ttou-caught", "enter and reenter put in the background under TOSTOP with SIGTTOU caught drop what they would write and return"),
+      ("ttou-no-restart", "the same with SIGTTOU caught without SA_RESTART"),
+      ("ttou-default", "enter put in the background under TOSTOP with SIGTTOU at its default stops at each try, and writes the screen in the foreground"),
+      ("ttou-blocked", "an interrupted write of enter in the background with SIGTTOU caught and blocked is made again"),
+      ("ttou-ignored", "an interrupted write of enter in the background with SIGTTOU ignored is made again"),
+      ("ttou-no-tostop", "an interrupted write of enter in the background without TOSTOP is made again"),
+      ("ttou-foreground", "an interrupted write of enter in the foreground under TOSTOP with SIGTTOU caught is made again"),
       ("leave-background", "leave in the background stops by SIGTTOU, gives EINTR once continued, and puts the terminal back as found when called again in the foreground"),
       ("leave-refused", "a leave whose restore of the mode fails gives the errno, writes nothing and keeps the terminal as found, which an enter keeps and a later leave puts back"),
       ("leave-refused-term", "a signal after a leave whose restore failed leaves the screen and puts the terminal back as found"),

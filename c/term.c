@@ -132,10 +132,11 @@ static sigset_t only_ttou(void) {
     return s;
 }
 
-/* Whether this process may change the terminal's modes without being stopped:
- * stdin is not its controlling terminal, or its group holds the foreground. */
-static int in_foreground(void) {
-    pid_t front = tcgetpgrp(STDIN_FILENO);
+/* Whether the terminal at `fd` is not this process's controlling terminal, or
+ * its group holds the foreground there: for stdin, whether it may change the
+ * terminal's modes without being stopped. */
+static int in_foreground(int fd) {
+    pid_t front = tcgetpgrp(fd);
     return front < 0 || front == getpgrp();
 }
 
@@ -160,7 +161,7 @@ static void handler(int sig) {
     int e = errno;
     sigset_t ttou = only_ttou();
     pthread_sigmask(SIG_BLOCK, &ttou, NULL);
-    leave(in_foreground(), sig, 1);
+    leave(in_foreground(STDIN_FILENO), sig, 1);
     signal(sig, SIG_DFL);
     raise(sig);
     ending_by = 0;
@@ -220,7 +221,7 @@ static void end_if_sent(void) {
         if (!ends(sig)) continue;
         sigset_t ttou = only_ttou(), mask;
         pthread_sigmask(SIG_BLOCK, &ttou, &mask);
-        leave(in_foreground(), 0, 1);
+        leave(in_foreground(STDIN_FILENO), 0, 1);
         signal(sig, SIG_DFL);
         raise(sig);
         pthread_sigmask(SIG_SETMASK, &mask, NULL); /* another thread changed the signal meanwhile */
@@ -233,15 +234,29 @@ enum mouse { MOUSE_OFF, MOUSE_BUTTONS, MOUSE_MOTION };
  * hand-over carries it; 0 when it was taken from a build that did not say. */
 static unsigned char mouse_wire = 0;
 
+/* Whether a write to stdout made now would be interrupted by a SIGTTOU that
+ * stops nothing, so that making it again would go on for as long as this lasts:
+ * stdout's terminal has TOSTOP, this process's group is not in its foreground,
+ * and SIGTTOU is caught and not blocked by this thread. At its default the signal
+ * stops the group, ignored or blocked it lets the write through. */
+static int ttou_refuses(void) {
+    struct termios t;
+    struct sigaction a;
+    sigset_t mask;
+    return !in_foreground(STDOUT_FILENO) && tcgetattr(STDOUT_FILENO, &t) == 0 && (t.c_lflag & TOSTOP) &&
+           sigaction(SIGTTOU, NULL, &a) == 0 && a.sa_handler != SIG_DFL && a.sa_handler != SIG_IGN &&
+           pthread_sigmask(SIG_BLOCK, NULL, &mask) == 0 && !sigismember(&mask, SIGTTOU);
+}
+
 /* Writes the `n` bytes at `s`, a sequence of `enter` or `reenter`, to stdout:
  * after a short write, or one a signal interrupted (EINTR), what is left is
- * written. Nothing is once the screen no longer counts as entered (a handler that
- * returned has written what leaves it). Any other failure drops the rest,
- * unreported. */
+ * written, unless `ttou_refuses`, which drops it. Nothing is written once the
+ * screen no longer counts as entered (a handler that returned has written what
+ * leaves it). Any other failure drops the rest, unreported. */
 static void write_screen(const char *s, size_t n) {
     while (n > 0 && entered()) {
         ssize_t w = write(STDOUT_FILENO, s, n);
-        if (w == 0 || (w < 0 && errno != EINTR)) return;
+        if (w == 0 || (w < 0 && (errno != EINTR || ttou_refuses()))) return;
         if (w > 0) {
             s += w;
             n -= (size_t)w;
@@ -352,7 +367,7 @@ static void take(const unsigned char wire[WIRE]) {
  * foreground. */
 static int left_raw(void) {
     struct termios t;
-    return tcgetattr(STDIN_FILENO, &t) == 0 && !(t.c_lflag & ICANON) && in_foreground();
+    return tcgetattr(STDIN_FILENO, &t) == 0 && !(t.c_lflag & ICANON) && in_foreground(STDIN_FILENO);
 }
 
 /* A hand-over that cannot be read holds no terminal as found: when the terminal
@@ -619,7 +634,7 @@ LEAN_EXPORT lean_obj_res lean_posix_exec_resume(b_lean_obj_arg path, uint8_t tak
     if (by) {
         sigset_t ttou = only_ttou();
         pthread_sigmask(SIG_BLOCK, &ttou, NULL);
-        leave(in_foreground(), 0, 1);
+        leave(in_foreground(STDIN_FILENO), 0, 1);
         signal(by, SIG_DFL);
         sigset_t one;
         sigemptyset(&one);

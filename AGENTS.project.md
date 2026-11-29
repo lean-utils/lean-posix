@@ -260,7 +260,8 @@ Other users, if any, are not known here.
   mode, one to shorten, interrupt and fail the writes of `enter`
   and `reenter`, one to leave the screen during such a write, one to fail the `kqueue` of
   `installHandlers`, one to hold an `enter` after its change of mode while
-  another thread calls `leave`, and some to refuse a change to raw or canonical
+  another thread calls `leave`, some to stop a job before a screen write, count
+  its writes and interrupt one, and some to refuse a change to raw or canonical
   mode, as
   `tests drain-steal` has it to take a
   byte before a drain's `read`, `tests pread-eintr` to interrupt the `pread` of

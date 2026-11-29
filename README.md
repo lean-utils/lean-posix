@@ -95,8 +95,8 @@ while alive, after their exit and after their reaping, on their own kqueue and a
 program's, a full-screen program's wait that times out with nothing and one an event ends first, processes' start times, identities across fork, exec, exit and reaping, a session ended by its leader's identity and refused by another's, one with a setuid member, spawn records read in both formats, exec, kill, audit tokens across a child's exec, exit and reaping, spawns that
 run and spawns whose exec or setup fails, each with its errno, non-blocking descriptors, single reads and writes with their errnos, also interrupted ones, a terminal opened by its name, a child waited for and left unreaped, one stopped on the way too, spawns in a working directory given (directly and through the helper) and ones whose directory cannot be entered, the signal actions and mask a spawned child starts with, a helper that ends before its exec or whose caller does, and the terminal's full
 screen entered with and without mouse reports, left, and left on a signal, with mouse reports
-turned off and the pointer shape reset, stopped and continued, and handed to a new build with
-signals arriving on the way, in children on a pty.
+turned off and the pointer shape reset, stopped and continued, put in the background during its
+writes, and handed to a new build with signals arriving on the way, in children on a pty.
 
 Before a change lands on `main`, the queue runner rr2 runs `main`'s `.rr2/check`
 on it: `lake test`, which builds every default target and runs these tests.
