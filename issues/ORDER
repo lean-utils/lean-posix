@@ -27,5 +27,6 @@ wp3yc4 lean-posix: no test reaches the kqueue that reenter makes when installHan
 rkrttl lean-posix: AuditToken's retry recipe can give up on, or never end for, a child that execs
 wiv7kl lean-posix: a failed pid listing reads as an empty session, so killSession reports success with members alive
 u3tzui lean-posix: readAt and readFileAt block for ever on a FIFO without a writer
+bohdj3 lean-posix: reads and writes of 2 GiB or more fail or do nothing
 
 ## Needs a decision
