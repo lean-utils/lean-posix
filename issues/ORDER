@@ -29,5 +29,3 @@ qgqox3 lean-posix: EINTR retries that still no test interrupts
 rvi6iy lean-posix: other kqueues also set close-on-exec again, clearing close-on-fork
 
 ## Needs a decision
-
-qawcgf lean-posix: duplications the audit listed that are left
