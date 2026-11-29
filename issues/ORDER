@@ -30,7 +30,6 @@ e4mxto lean-posix: the PATH search reports other errnos than execvp in two cases
 4yvtjh lean-posix: a spawn given a closed descriptor number can hand its child another spawn's temporary descriptor
 2xnejv lean-posix: tests do not pin every part of the spawn lock's scope
 s52j6g lean-posix: a posix_spawn that does not return still blocks every pipe and spawn of the process
-subfao lean-posix: `saved` can be written again while an ending handler on another thread still reads it
 idgwu7 lean-posix: a stop of Lake's whole process group still gets no verdict from `lake test`
 dttbs3 lean-posix: the test supervisor drops output when its caller accepts nothing for a second
 qgqox3 lean-posix: EINTR retries that still no test interrupts
@@ -44,3 +43,5 @@ xgprov consumers: rr2-view and lean-tui ignore a failed `termCtl .leave`, which 
 ct5jjq term: an ending path that does not end the process after a refused restore leaves a left screen counted as entered
 
 ## Needs a decision
+
+subfao lean-posix: `saved` can be written again while an ending handler on another thread still reads it
