@@ -13,11 +13,11 @@ ic7rsg lean-posix: setNonblocking is not ordered against another F_SETFL of the 
 loj44w lean-posix: trySpawn's doc comment says an inherited SIGCHLD ignore loses children
 5zemt5 lean-posix: SessionKill says empty arrays mean the session ended, which a member that forks and exits during a listing breaks
 ztty7u lean-posix: decide the low findings of the publication audit: fix, state or dismiss
+irb5rh lean-posix: opening a caller's path to a terminal can make it the controlling terminal
 
 ## Proposed
 
 kvpc6e lean-posix: a leased regular file may fail the non-blocking open of readAt and readFileAt
-irb5rh lean-posix: opening a caller's path to a terminal can make it the controlling terminal
 2mbwhv lean-posix: a watch of a FIFO is its reader and can swallow a writer's data
 77r67w lean-posix: a non-blocking open may fail openEvents and watch where it waited before
 bxe2zk lean-posix: openEvents and watch of a terminal can make it the controlling terminal
