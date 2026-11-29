@@ -26,6 +26,7 @@ uyrzdg lean-posix: decide the low or unproven audit findings: fix, state or dism
 3mtykk lean-posix: an ExitWatch built by hand, or one whose kq the caller used, can still act on a reused descriptor number
 4bzo6s lean-posix: docs claim more than the code does (terminal restore on exit, a failed ctty spawn, the setsid stage, exec after defaultPipe)
 alityj lean-posix: record the owner's accepted limits in DECISIONS.md and state each one where its caller reads it
+enshl2 lean-posix: the file reads trust a regular file's size, which a file system may understate
 
 ## Proposed
 
@@ -34,4 +35,3 @@ c6yafn lean-posix: publish main with its breaking changes, after the consumers' 
 ## Needs a decision
 
 nuwbdp lean-posix: restart the rr2 queue, stopped at the owner's order after wiv7kl
-enshl2 lean-posix: the file reads trust a regular file's size, which a file system may understate
