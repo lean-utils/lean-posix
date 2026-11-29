@@ -1,7 +1,10 @@
 lean-posix: a stop of Lake's whole process group still gets no verdict from `lake test`
 
-Question: should the suite of `lake test` run in a process group of its own, so that a stop of the group it shares with Lake still ends with a verdict?
-Options: its own group, with the supervisor forwarding SIGINT, SIGTERM, SIGHUP and SIGQUIT to it and the suite ending its group when the supervisor is gone | keep it in Lake's group, as delivered
+Question: what becomes of this proposal?
+Options: drop it and keep the documented behaviour | keep it as a proposal
+
+Was asked: should the suite of `lake test` run in a process group of its own, so that a stop of the group it shares with Lake still ends with a verdict?
+Offered: its own group, with the supervisor forwarding SIGINT, SIGTERM, SIGHUP and SIGQUIT to it and the suite ending its group when the supervisor is gone | keep it in Lake's group, as delivered
 
 Left over from zmues3 (commit b85761d25488960bc4908f6466bbb6b4db9bda15; `docs/decisions/0020-test-supervisor.md`). The supervisor (`lean_posix_test_supervise`, `Tests/support.c`) ends a suite it sees stopped. A stop sent to the whole group stops the supervisor too, so one of the causes the merged item 5ozpjw names (a signal to the wrong group, a terminal access from a background group) can still leave the run without a verdict.
 
