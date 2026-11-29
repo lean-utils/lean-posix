@@ -7,6 +7,7 @@ bohdj3 lean-posix: reads and writes of 2 GiB or more fail or do nothing
 enshl2 lean-posix: the file reads trust a regular file's size, which a file system may understate
 nqhcol lean-posix: the mouse modes: reenter leaves the old reports on, and .buttons reports no drags
 fm6pjj lean-posix: waits accept pid 0, consume more exits than asked, and read a stop as an exit
+4drocr lean-posix: watchExit again on a reaped pid whose exit is unread returns 0, not ESRCH
 bntbig lean-posix: spawn edge cases: low descriptors, PATH errors, large descriptor numbers, helper writes and environment
 xsglrt lean-posix: spawnLock is held while the helper is awaited, so one stalled spawn blocks every spawn and pipe
 nvd5tf lean-posix: strerror races on unknown numbers, and catchSignals accepts fault signals
@@ -33,7 +34,6 @@ loj44w lean-posix: trySpawn's doc comment says an inherited SIGCHLD ignore loses
 
 ## Proposed
 
-4drocr lean-posix: watchExit again on a reaped pid whose exit is unread returns 0, not ESRCH
 5zemt5 lean-posix: SessionKill says empty arrays mean the session ended, which a member that forks and exits during a listing breaks
 ztty7u lean-posix: decide the low findings of the publication audit: fix, state or dismiss
 
