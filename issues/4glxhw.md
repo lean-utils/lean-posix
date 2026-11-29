@@ -1,7 +1,6 @@
 lean-posix: watchExit of a reused pid with the old exit unread says 0 and never reports the new process
 
-Question: what should `watchExit` do when a new process has taken a pid whose old exit is still unread on the kqueue?
-Options: delete the old watch and watch the new process, dropping the unread exit | refuse any second watch of a live pid with an errno until the old one is read or unwatched | keep today's behaviour and make it the contract
+Decided by the coordinator and the models 2026-11-29 (round 20261129-141600-d7cf, on the owner's order to decide everything with the models): refuse a second watch of a live pid with an errno until the old exit is read or the pid unwatched. Not chosen: delete and watch anew; keep the present behaviour.
 
 Found by item 4drocr, which fixed only the case with no live process (`watchExit` now says ESRCH there and drops nothing). A kqueue holds one watch per (pid, EVFILT_PROC), so the unread old exit and a watch of the new process cannot both be held.
 
