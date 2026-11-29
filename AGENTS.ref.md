@@ -1,4 +1,4 @@
-<!-- AGENTS.ref.md version: 1.44.0 -->
+<!-- AGENTS.ref.md version: 1.47.0 -->
 
 # Architecture and Maintenance Policy: rules read on demand
 
@@ -188,68 +188,6 @@ checks.
   item; it does not block publication, unless the change needs a coordinated
   cutover, which goes to Stop and Ask. Libraries that consume one another are
   published dependencies first.
-
-## Waits, intervals and race tests
-
-Rule 10's rules for what is built and tested.
-
-- Reproduce intermittent failures with a stress loop, under contention where
-  useful. Then wait for an observable event or condition instead of a duration,
-  retry an idempotent action until its effect is observed, publish data
-  atomically, and report the awaited condition and observed state on timeout.
-  Every wait names the positive event or condition it waits for and what
-  produces it, never a negative one ("idle for N", "no marker for N"); the
-  quiet-command wake below is an exception.
-  When a wait awaits an operation's end, its condition is a completion mark
-  the producer emits whatever the outcome (or the producer's exit), never the
-  expected outcome; judge the outcome after the wait returns.
-- Scaling work, iterations, repetitions, or concurrency to make a race
-  likely is a delay in disguise: allowed as a labelled diagnostic stress loop,
-  never as the regression test for a fix. A regression test for a concurrency
-  fix forces the interleaving with synchronization that waits for a positive
-  event (a latch, a test hook), shows that the racy path was taken, and is
-  recorded failing on the unfixed code and passing with the fix. If a
-  candidate test passes on the unfixed code, find the missing trigger or
-  assertion; do not enlarge it.
-- Periodic catch-up of one's own events is a violation, whatever it is called
-  (sweep, safety net, watchdog, catch-up, reconcile loop). A timer-driven
-  rescan, resend, or repair of internally produced or lost events is not a fix.
-  Instead keep durable state as the source of truth, make progress
-  crash-safe before acknowledging (commit each effect and the cursor that
-  records it together, or persist a replayable intent before the effect,
-  make the effect idempotent and advance the cursor only once the effect is
-  confirmed, so that a crash neither skips nor doubles an effect),
-  reconcile when producing events, at startup,
-  and at handoff, and treat notifications only as wake-ups for consumers.
-  Correct the missing producer, consumer, or acknowledgement path. Polling or
-  reconciliation of an external system must name that external producer and
-  never claim to recover one's own lost events.
-- An interval is allowed for a read-only observer only over state produced
-  outside its own system that sends no event (a hung OS process, free disk
-  space, the wall clock), naming that producer. It never re-checks state its
-  own pipeline wrote, read-only or not, and what it finds on the interval
-  wakes no agent (save the quiet-command wake below) and repairs nothing. A
-  predicate over one's own state that only the interval catches is a
-  lost-event bug in its producer, consumer or acknowledgement path.
-- A runner may wake the agent that started a command when the command has
-  gone quiet: no new output and no exit for an interval the runner declares,
-  bounded, with its value and reason stated next to the code. The command is
-  an external producer, as a person is; the wake reports the command, how
-  long it has been quiet and its last output, and the agent decides. It
-  kills, retries and repairs nothing, and it never stands in for an event the
-  runner's own system produces. It wakes once per quiet spell: only new
-  output or the command's exit ends the wait and lets another start. The
-  wake is a report, never a fix: a command that is code of one's own system
-  and hangs on its own asynchronous wait remains a bug signal under this
-  rule. Ending a hung command is a separate, declared deadline, not this
-  wake.
-- This rule is about workarounds in code and tooling for one's own
-  asynchronous events. Waiting on a person is waiting on an external
-  producer: an interval since a question was asked (for example, starting
-  another session on independent work once a question has gone unanswered
-  for a while) is an external interval, allowed with its value and its
-  producer named. It never stands in for a lost internal event and repairs
-  nothing.
 
 ## Deciding an ungated choice
 

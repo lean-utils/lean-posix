@@ -1,4 +1,4 @@
-<!-- AGENTS.md version: 1.44.0 -->
+<!-- AGENTS.md version: 1.47.0 -->
 
 # Architecture and Maintenance Policy
 
@@ -244,6 +244,13 @@ Agent tool use follows the same boundaries:
   interactions between modules.
 - Do not use a growing collection of narrow regression tests as a substitute
   for identifying and specifying the underlying rule.
+- A test that closes, dup2s onto or otherwise takes over a process-wide
+  resource (a file descriptor, a signal disposition, the working directory, an
+  environment variable) assumes the test runner runs other tests concurrently
+  in the same process: it never closes or replaces a number or resource
+  another thread may hold, and uses one it owns exclusively for the whole test
+  or one that no allocation can return. A passing run is no evidence of
+  absence of such a race.
 - When a lifecycle is held in flags or pending operations that change
   together and permit illegal combinations, give it one explicit state type
   with named transitions, keep the durable record as its source of truth
@@ -393,12 +400,19 @@ materially changes trust, architecture, or another protected commitment.
   the excluded parts.
 - For a bug, never add a local workaround in our tree (adapter, wrapper,
   special case, retry, source contortion or build-time patch): fix it in a
-  fork under the user's account, on a branch from the pinned upstream
-  version, with a regression test that fails before the fix, and offer it
-  upstream as a PR (or a comment on the existing issue) linking the
-  reproducer. If upstream HEAD already fixes it, use or backport that fix in
-  the fork. The local branch, the test and the PR text may be prepared at
-  once. Publishing the fork, the PR or the issue comment is an outward
+  fork under the user's account, on the fork's default branch, with a
+  regression test that fails before the fix, and offer it upstream as a PR
+  (or a comment on the existing issue) linking the reproducer. The fork's
+  default branch is upstream's default branch plus our fixes, rebased onto it
+  as upstream moves (this approves no push; a force-push still needs Rule 3's
+  confirmation); each fix is dropped from it once merged upstream, and a
+  project pins a commit of that branch. A branch for an upstream PR starts
+  from upstream's default branch, stays separate from the fork's default
+  branch and carries no other fix of ours unless its own depends on it. If
+  upstream HEAD already fixes the bug, rebase the fork's default branch onto
+  a commit of upstream's default branch that holds that fix, in place of a
+  fix of ours. The local branches, the test and the PR text may be prepared
+  at once. Publishing the fork, the PR or the issue comment is an outward
   action that needs an approved item or the user's go; switching the
   project's inputs to the fork needs the user's approval of that change.
   While either waits, the item is blocked and independent work goes on
@@ -417,8 +431,9 @@ materially changes trust, architecture, or another protected commitment.
   check of its own that exercises the bug against the artifact the project
   actually builds from. The project that adopted the fork owns it: it
   rebases the fork, takes upstream security fixes, and reads the ledger at
-  session start and at each dependency update. The fork is retired when an upstream release with the fix is
-  adopted.
+  session start and at each dependency update. The fork is retired when the
+  project adopts an upstream release that holds every fix the ledger records
+  for it, those already dropped from the fork's default branch included.
 - Every commit a project pins in a fork carries a tag `pin/<sha12>` in the
   fork, pushed and verified there
   (`git ls-remote <fork> refs/tags/pin/<sha12>` names that commit) before
@@ -544,43 +559,48 @@ Measure progress by reduced complexity and delivered behavior, not lines added.
 
 ### 10. Treat Added Delay as a Bug Signal
 
-- An urge to lengthen time (raise a timeout, add a sleep, retry or delay) is a
-  symptom of a likely asynchronous bug: a race, missing synchronization, a lost
-  event or dropped input, or a non-atomic publish. Find the cause; do not paper
-  over it.
-- Before writing, proposing, reviewing or delegating a wait, a timeout, a
-  sleep, a delay, a retry, a poll, a timer, an interval, a debounce, a
-  periodic job (a sweep, safety net, watchdog, catch-up or reconcile loop), a
-  wake on a quiet command, a stress loop, a test of a concurrency fix or the
-  publication of data another reader takes up, and when diagnosing a hang, a
-  lost event or input, a non-atomic write or a flaky or intermittent failure,
-  read `AGENTS.ref.md`, "Waits, intervals and race tests": which of these are
-  violations and what to build instead.
-- Lengthen time only for a real external deadline, a rate limit, polling an
-  external service, designed backoff, or measured slow hardware, and state that
-  reason next to the value. "Measured" means the label states the measurement.
-- This covers fixes and the options any report, review or question offers,
-  not only your own scripts and waits: never offer a longer timeout, a sleep,
-  a blind retry or a debounce as a fix or an option for an asynchronous bug.
-  Debouncing a stream of events, where each new event cancels the action
-  pending for the previous one so that only the latest takes effect, is a
-  design for that stream, not such a fix; name the stream's producer and
-  state the value. A debounce added to make a failure go away is still a
-  fix, and its cause is found first.
-  Until its cause is found, treat a timing-sensitive failure (a lost event, a
-  timeout, a flaky result) as asynchronous. A reason label on a time constant
-  inside a fix, as opposed to a test harness or tooling, needs agreement from
-  the human directing the session or the agent that delegated the work, given
-  the evidence, before it is added; without it, leave the constant out and
-  report it. A label never serves to get past a delay check. Whoever passes on
-  another agent's report checks every option in it against this rule first
-  and drops or marks as rejected each one that breaks it. A caller synthesizing
-  model advice classifies every time-based element before recording it as
-  event-driven, a permitted external category with evidence, or none.
+An urge to lengthen time, retry or poll is a symptom of a likely asynchronous
+bug: find its cause. Until it is found, a timing-sensitive failure is
+asynchronous.
+
+- Every wait names the positive event it waits for and what produces it, never
+  an absence ("idle for N"). A wait for an operation's end waits for a mark its
+  producer emits whatever the outcome, or for its exit; judge the outcome
+  afterwards.
+- A test is never made to pass by re-running it or lengthening a time. Scaling
+  work, repetitions or concurrency is only a diagnostic stress loop, never the
+  regression test of a fix, which forces the interleaving through a positive
+  event and is recorded failing without the fix.
+- A new time value in a bug fix needs the owner's agreement, given the
+  evidence; without it, leave it out and report it.
+- No periodic repair of one's own events (a sweep, safety net, watchdog,
+  catch-up or reconcile loop). Durable state is the source of truth, reconciled
+  when events are produced, at startup and at handoff; a notification only
+  wakes its consumer.
+- Not violations: a runner's wake of its agent when a command has produced no
+  output and no exit for a declared, bounded interval (value and reason beside
+  the code): one wake per quiet spell, which only new output or exit ends; it
+  reports the command, how long it has been quiet and its last output, and
+  kills, retries and repairs nothing (ending a hung command is a separate
+  declared deadline). An interval of a read-only observer over state produced
+  outside its system that sends no event, which wakes no agent and repairs
+  nothing. An interval since a person was asked a question. A debounce of an
+  event stream where only the latest event takes effect, its producer and value
+  named.
+- Any other time value is allowed only for a real external deadline, a rate
+  limit, polling an external service, designed backoff or measured slow
+  hardware (the label states the measurement), said next to the value; a
+  `delay:` label means one of these and nothing else. Never offer a longer
+  timeout, a sleep, a blind retry or a debounce as a fix or an option for an
+  asynchronous bug.
 - Use one wait command per wait; never retry a command that allocates a
-  resource on each run (a tab, a terminal, a process). When the wait mechanism
-  itself fails, check the status once and report instead of retrying. Bound
-  every loop you write in iterations.
+  resource on each run. When a wait itself fails, check the status once and
+  report. Bound every loop you write in iterations.
+- Review: the consult diff round before a commit, in an rr2 run and outside one
+  alike, asks whether time or repetition in the change stands in for knowing
+  when something happened or why it failed. rr2's own timing review of a
+  finished run is not live yet, so commands an agent only executes are reviewed
+  by nothing.
 
 ## Change Procedure
 
