@@ -6,12 +6,12 @@
   A binding's C is a function in `c/*.c` bound with
   `@[extern "lean_posix_..."]`, which includes the SDK's headers
   (`DECISIONS.md`, "C files"). The tests' externs on `struct sigaction` and
-  `sigset_t`, a descriptor's flags, a stale `errno` and the run's watchdog are
-  in `Tests/support.c`, linked into `tests` only, its symbols
-  `lean_posix_test_*`. In `c/`, exported symbols are `lean_posix_*` and
-  everything else is `static`. Lake compiles
-  `c/*.c` (the `leanposixc` extern_lib in `lakefile.lean`) with the toolchain's
-  clang against the macOS SDK, every warning an error.
+  `sigset_t`, a descriptor's flags, a stale `errno`, a text held from libc's
+  `strerror` and the run's watchdog are in `Tests/support.c`, linked into
+  `tests` only, its symbols `lean_posix_test_*`. In `c/`, exported symbols are
+  `lean_posix_*` and everything else is `static`. Lake compiles `c/*.c` (the
+  `leanposixc` extern_lib in `lakefile.lean`) with the toolchain's clang
+  against the macOS SDK, every warning an error.
 - `.rr2/check` is the check rr2 runs (from `main`'s tree) on each rebased merge
   candidate before it lands: one shebang line, `#!/usr/bin/env -S lake test --`,
   mode 100755.

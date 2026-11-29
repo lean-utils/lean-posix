@@ -1,6 +1,5 @@
 ## Next, in order
 
-nvd5tf lean-posix: strerror races on unknown numbers, and catchSignals accepts fault signals
 iugcvy lean-posix: take sets `on` after copying `saved` with no ordering the handler on another thread can rely on
 zmues3 lean-posix: a hung child of `lake test` outlives the watchdog and can keep the run's output open
 7rddq3 lean-posix: no test that a signal leaves nextEvent's wait running
@@ -41,5 +40,6 @@ e4mxto lean-posix: the PATH search reports other errnos than execvp in two cases
 4yvtjh lean-posix: a spawn given a closed descriptor number can hand its child another spawn's temporary descriptor
 2xnejv lean-posix: tests do not pin every part of the spawn lock's scope
 s52j6g lean-posix: a posix_spawn that does not return still blocks every pipe and spawn of the process
+2fgbws lean-posix: catchSignals accepts fault signals, whose handler returns into the fault
 
 ## Needs a decision

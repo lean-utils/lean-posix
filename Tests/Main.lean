@@ -153,6 +153,39 @@ number stays free: an open takes the lowest free one. -/
 @[extern c inline "({ extern int fcntl(int, int, ...); lean_io_result_mk_ok(lean_box_uint32((uint32_t)fcntl((int)#1, 0, 200))); })"]
 opaque highCopy (fd : UInt32) : IO UInt32
 
+/-- libc's `strerror` of `errno`, its pointer kept. -/
+@[extern "lean_posix_test_strerror_hold"]
+opaque strerrorHold (errno : UInt32) : IO Unit
+
+/-- What the pointer `strerrorHold` kept says now. -/
+@[extern "lean_posix_test_strerror_held"]
+opaque strerrorHeld : IO String
+
+/-- `strerror` of numbers libc does not know, whose text macOS's `strerror(3)`
+writes into one static buffer. -/
+def strerrorOwnText (t : T) : IO Unit := do
+  -- The interleaving a shared buffer breaks: a text held from it, then a call here.
+  strerrorHold 65537
+  let ours ← strerror 65536
+  let held ← strerrorHeld
+  t.check "strerror of an unknown number says it, and leaves another's text of libc's strerror as it was"
+    (ours == "Unknown error: 65536" && held == "Unknown error: 65537") s!"{ours.quote} {held.quote}"
+  t.check "strerror reads a number of 2^31 or more as negative"
+    ((← strerror 0xffffffff) == "Unknown error: -1")
+  -- A diagnostic stress loop, not the regression test (that is the check above):
+  -- two threads, each given its own number's text. Nothing here makes their
+  -- calls overlap.
+  let wrong (n : UInt32) : IO Nat := do
+    let mut bad := 0
+    for _ in [0:10000] do
+      if (← strerror n) != s!"Unknown error: {n}" then bad := bad + 1
+    return bad
+  let one ← IO.asTask (wrong 65536) .dedicated
+  let two ← IO.asTask (wrong 65537) .dedicated
+  let a ← IO.ofExcept one.get
+  let b ← IO.ofExcept two.get
+  t.check "strerror on two threads gives each its own number" (a == 0 && b == 0) s!"{a} {b}"
+
 def fds (t : T) (dir : System.FilePath) : IO Unit := do
   let file := dir / "f"
   IO.FS.writeFile file "0123456789"
@@ -186,6 +219,7 @@ def fds (t : T) (dir : System.FilePath) : IO Unit := do
   -- The handle's last reference closes its descriptor: it is kept until here.
   discard h.isTty
   t.check "strerror says what ENOENT means" ((← strerror 2) == "No such file or directory")
+  strerrorOwnText t
   t.check "setTimes sets a file's times" ((← setTimes file.toString 1700000000123) == 0)
   let mt := (← file.metadata).modified
   t.check "to the millisecond" (mt.sec == 1700000000 && mt.nsec == 123000000) s!"{mt.sec} {mt.nsec}"

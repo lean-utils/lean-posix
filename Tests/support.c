@@ -1,10 +1,10 @@
 /*
  * The externs of `Tests/Main.lean` on signal actions and masks, on a
- * descriptor's flags, the lowest free descriptor, a stale `errno`, a child's stop,
- * a traced stop, a process's pid version and the run's watchdog: `struct
- * sigaction`, `sigset_t` and every constant come from the SDK's headers, but
- * `c/uniqid.h`'s; each one's doc comment there is its contract. Linked into
- * `tests` only.
+ * descriptor's flags, the lowest free descriptor, a stale `errno`, a child's
+ * stop, a traced stop, a process's pid version, a text held from libc's
+ * `strerror` and the run's watchdog: `struct sigaction`, `sigset_t` and every
+ * constant come from the SDK's headers, but `c/uniqid.h`'s; each one's doc
+ * comment there is its contract. Linked into `tests` only.
  */
 #include <errno.h>
 #include <fcntl.h>
@@ -174,6 +174,22 @@ LEAN_EXPORT lean_obj_res lean_posix_test_watchdog_start(uint32_t seconds) {
     if (e == 0) e = pthread_detach(thread);
     int restored = pthread_sigmask(SIG_SETMASK, &before, NULL);
     return lean_io_result_mk_ok(lean_box_uint32((uint32_t)(e != 0 ? e : restored)));
+}
+
+/* The pointer `strerror` last gave `lean_posix_test_strerror_hold`: for a
+ * number libc does not know, into its one static buffer. */
+static const char *held_text;
+
+/* Calls libc's `strerror`, as another user of it in this process would, and keeps
+ * the pointer. */
+LEAN_EXPORT lean_obj_res lean_posix_test_strerror_hold(uint32_t e) {
+    held_text = strerror((int)e);
+    return lean_io_result_mk_ok(lean_box(0));
+}
+
+/* What the kept pointer says now; "" with none kept. */
+LEAN_EXPORT lean_obj_res lean_posix_test_strerror_held(void) {
+    return lean_io_result_mk_ok(lean_mk_string(held_text != NULL ? held_text : ""));
 }
 
 /* The room a byte array was allocated with. */

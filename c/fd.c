@@ -278,8 +278,14 @@ LEAN_EXPORT lean_obj_res lean_posix_isatty(uint32_t fd) {
     return lean_io_result_mk_ok(lean_box(isatty((int)fd) == 1));
 }
 
+/* `strerror_r` into this call's buffer: strerror(3) writes an unknown number's
+ * text into one static buffer, which another thread's call overwrites. Its
+ * answer is not looked at: EINVAL, for such a number, and ERANGE both leave a
+ * NUL-terminated text in the buffer. */
 LEAN_EXPORT lean_obj_res lean_posix_strerror(uint32_t e) {
-    return lean_io_result_mk_ok(lean_mk_string(strerror((int)e)));
+    char text[128];
+    (void)strerror_r((int)e, text, sizeof text);
+    return lean_io_result_mk_ok(lean_mk_string(text));
 }
 
 LEAN_EXPORT lean_obj_res lean_posix_set_times(b_lean_obj_arg path, uint64_t ms) {

@@ -231,7 +231,9 @@ opaque handleFd (h : @& IO.FS.Handle) : IO UInt32
 @[extern "lean_posix_isatty"]
 opaque isatty (fd : UInt32) : IO Bool
 
-/-- What an errno means, as libc says it. -/
+/-- What an errno means, as libc says it; for a number libc does not know, a text
+"Unknown error: N", N that number read as a signed 32-bit integer. The text is the
+call's own (`strerror_r`): no other thread's call changes it. -/
 @[extern "lean_posix_strerror"]
 opaque strerror (errno : UInt32) : IO String
 
