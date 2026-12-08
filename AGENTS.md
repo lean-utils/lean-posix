@@ -1,4 +1,4 @@
-<!-- AGENTS.md version: 1.47.0 -->
+<!-- AGENTS.md version: 1.50.0 -->
 
 # Architecture and Maintenance Policy
 
@@ -216,10 +216,13 @@ model (abbreviated options, `=` forms, bundled short options, a repeated
 option where the last wins), and a shell splits an unquoted value into new
 arguments.
 
-Material changes to trust or authority require approval under Human
-Responsibility. Existing I/O within its approved contract does not require
-repeated approval. Changes to effects or failure behavior are non-trivial;
-they require approval when they also meet the protected-decision criteria.
+Before coding, reviewing or starting work with a paid, irreversible or
+fallible step, read `AGENTS.ref.md`, "Recording results".
+
+Material changes to trust or authority require approval (Human
+Responsibility); existing I/O within its approved contract needs none.
+Changes to effects or failure behavior are non-trivial, needing approval
+when also meeting the protected-decision criteria.
 
 Agent tool use follows the same boundaries:
 
@@ -235,15 +238,16 @@ Agent tool use follows the same boundaries:
 - Distinguish programmer errors from expected operational failures. Encode
   programmer assumptions, preconditions, postconditions, and invariants as
   assertions or mechanically checked properties where appropriate; handle
-  expected failures explicitly as part of the contract. Do not use assertions
-  as a substitute for handling untrusted input or recoverable failure.
-- Test system properties, contracts, and invariants in addition to example
-  inputs and outputs.
-- Prefer tests that remain valid when the implementation changes.
-- Include failure behavior, boundary conditions, state transitions, and
-  interactions between modules.
-- Do not use a growing collection of narrow regression tests as a substitute
-  for identifying and specifying the underlying rule.
+  expected or recoverable failure and untrusted input explicitly in the
+  contract, never by assertion.
+- Test system properties, contracts and invariants, not only example inputs
+  and outputs, with failure behavior, boundary conditions, state transitions
+  and module interactions. Prefer tests that stay valid across
+  implementation changes. Show each new or changed check failing on a seeded
+  defect, quoting defect and failing output in the commit message; it first
+  asserts that the thing under test happened, and takes its expectation from
+  a source independent of the checked code. Narrow regression tests never
+  replace specifying the underlying rule.
 - A test that closes, dup2s onto or otherwise takes over a process-wide
   resource (a file descriptor, a signal disposition, the working directory, an
   environment variable) assumes the test runner runs other tests concurrently
@@ -254,17 +258,15 @@ Agent tool use follows the same boundaries:
 - When a lifecycle is held in flags or pending operations that change
   together and permit illegal combinations, give it one explicit state type
   with named transitions, keep the durable record as its source of truth
-  (Rule 10), and test that illegal transitions are rejected, or rule them
-  out in the type itself, where no illegal transition can be written and
-  none needs a rejection test. Do not add
-  reducers, transition tables or frameworks to linear, single-owner or
-  ephemeral code; a plain enum often suffices.
+  (Rule 10), and test that every illegal transition the type lets you write
+  is rejected. Do not add reducers, transition tables or frameworks to
+  linear, single-owner or ephemeral code; a plain enum often suffices.
 - Never make a check pass by weakening it: no deleting, loosening or
   skipping a test, assertion or check that still describes required
-  behavior. A wrong test is corrected in a separate step with the evidence
-  that it was wrong; a test of a contract that an approved change replaces
-  is updated in a separate step citing that approval. Every test change and
-  its reason is listed in the Change Summary.
+  behavior. A wrong test is corrected in a separate step citing the
+  evidence; one of a contract an approved change replaces, citing that
+  approval. Every test change and its reason is listed in the Change
+  Summary.
 
 ### 5. Record Why Decisions Were Made
 
@@ -556,6 +558,26 @@ Measure progress by reduced complexity and delivered behavior, not lines added.
   invariant (such as a lossless round trip).
 - If an unresolved material architectural choice prevents reviewable work,
   apply Stop and Ask to that choice.
+
+#### Creating a repository or changing its `.rr2/check`
+
+When you create a repository with an executable `.rr2/check`, or add or
+change that executable, verify the new or changed gate before the next
+integration. From the repository root, run `rr2 check` and confirm that
+it ran the full tier and exited zero. Also execute `./.rr2/check` itself
+and confirm that it exits zero. Start each invocation on the same
+committed tree, clean by rr2's standard (ignored files outside the root
+`.lake/` count as dirty). Use a fresh checkout of that commit if the first
+invocation leaves it dirty. The Lake command that `rr2 check` runs does
+not receive the script path that the interpreter receives. A recorded
+PASS is not required for this verification and cannot replace either
+invocation.
+
+Use a named Lake executable for the check, with a shebang of the form
+`#!/usr/bin/env -S lake exe NAME`, as rr2 and grand-takedown do. An
+alternative form is allowed only if it passes the same verification.
+These checks apply to both forms and do not replace any approval or check
+required at integration.
 
 ### 10. Treat Added Delay as a Bug Signal
 

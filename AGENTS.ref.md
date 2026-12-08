@@ -1,10 +1,16 @@
-<!-- AGENTS.ref.md version: 1.47.0 -->
+<!-- AGENTS.ref.md version: 1.50.0 -->
 
 # Architecture and Maintenance Policy: rules read on demand
 
 Part of the policy in `AGENTS.md`, copied with it and changed only in
 agent-kit. These rules bind as the rules there do; `AGENTS.md` names the
 action before which each section is read. Rule numbers are `AGENTS.md`'s.
+
+## Recording results
+
+Rule 3: record the result of a paid or irreversible step, and the failure of
+any step, before any later step that can fail, under the identity of that
+step's input as captured when the work started.
 
 ## Writing a decision record
 

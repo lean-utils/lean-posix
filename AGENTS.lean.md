@@ -1,4 +1,4 @@
-<!-- AGENTS.lean.md version: 1.47.0 -->
+<!-- AGENTS.lean.md version: 1.50.0 -->
 
 # Lean rules
 
@@ -194,6 +194,21 @@ theorem finished_absorbs (t : Nat) (i : Input) :
   pointer state), nor for the parsing at the I/O boundary itself: a plain
   function or enum is enough there, and what a parser returns is the narrow
   type above.
+
+## Float checks, arguments and file locks
+
+- State a `Float` bound positively (`unless x <= ceiling` then fail, never
+  `if x > ceiling` then fail), as every ordered comparison with NaN is
+  false; check `isFinite` on each element before `max`, `min` or a fold over
+  them; and compare lengths before `zip`, which drops the longer tail.
+- Parse argv into one typed command per mode before any effect, rejecting
+  extra, repeated and inapplicable arguments, and a number out of range
+  before it is narrowed (`Nat.toUInt32` wraps); `--help` exits before any
+  effect.
+- Lock a file with lean-posix's `lockFile`, never `IO.FS.Handle.lock` or
+  `tryLock`: a handle's lock goes with the handle, which compiled code may
+  release right after its last use
+  (https://github.com/leanprover/lean4/issues/17029).
 
 ## Language and libraries
 
