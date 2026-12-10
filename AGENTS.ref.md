@@ -1,4 +1,4 @@
-<!-- AGENTS.ref.md version: 1.50.0 -->
+<!-- AGENTS.ref.md version: 1.52.0 -->
 
 # Architecture and Maintenance Policy: rules read on demand
 
@@ -87,6 +87,27 @@ item as a `Decided` line; on a split the item is not queued. Verify each
 premise and each `Requires` of an item by a command run when the item is
 written, and quote the command, its output and the commit it ran against in
 the item.
+
+## A queue kept outside its repository
+
+Rule 5. A repository whose own rules (`AGENTS.project.md`) say so keeps its
+queue in a git repository of its own that holds only `issues/`. `issueq`, run
+there, is then the repository's queue command and commits each change to that
+repository; the repository's checkout shows the queue at `issues/` (a symbolic
+link, for one) and its own git neither tracks nor commits it. Its rules name
+where the store is and the command that writes it. Rule 5's default holds
+only where they declare no such queue; rules that declare one and leave out
+the store or the command permit no write of the queue, and the session asks.
+
+What Rule 5 says of a queue holds for this one, with that command where a
+sentence about any queue names `rr2 issue`. An item is still finished only
+with or after the commit of the work it records: the message of the change
+that finishes it (a commit of the queue's repository) names that commit by
+its full id, and the session finishes the item only after it has checked, in
+the repository of the work, that the commit is on the branch the work lands on
+(`git merge-base --is-ancestor <id> <branch>` exits 0). This is the session's
+rule to follow: `issueq` does not check it. What Rule 5 says of a run of the
+queue tool, and of a run that holds the repository, is about rr2 alone.
 
 ## A ruling while a run holds the repository
 

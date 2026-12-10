@@ -1,4 +1,4 @@
-<!-- AGENTS.lean.md version: 1.50.0 -->
+<!-- AGENTS.lean.md version: 1.52.0 -->
 
 # Lean rules
 

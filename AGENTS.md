@@ -1,4 +1,4 @@
-<!-- AGENTS.md version: 1.50.0 -->
+<!-- AGENTS.md version: 1.52.0 -->
 
 # Architecture and Maintenance Policy
 
@@ -291,9 +291,16 @@ Update or supersede a record when its assumptions change; do not silently
 contradict it.
 
 A repository's queue is `issues/`: `issues/ORDER` lists its items under
-`Next, in order`, `Proposed` and `Needs a decision`, one file per item. rr2 is
-the only authority over such a queue: it changes only through `rr2 issue`,
-which commits each change, never by hand or with another tool. The queue holds
+`Next, in order`, `Proposed` and `Needs a decision`, one file per item. Each
+repository has one authoritative store of its queue and one command that
+writes it, the repository's queue command: by default `issues/` tracked in
+the repository itself and `rr2 issue`. The queue changes only through that
+command, which
+takes the queue's lock and commits each change at once, never by hand or with
+another tool; two commands never write one queue, even where they share a
+library. A repository whose own rules (`AGENTS.project.md`) say so keeps its
+queue's history outside itself: before setting up or changing such a queue,
+read `AGENTS.ref.md`, "A queue kept outside its repository". The queue holds
 open work only: no Done section and no running log of finished items. An item
 is finished, or rewritten to the work that remains, only with or after the
 commit of the work it records. The message of the commit that finishes it (in a
@@ -519,6 +526,12 @@ architecture map.
   configuration references, dependent tests, deployed or stored-state
   dependencies, and replacement. Remove it only when relevant checks establish
   that the replacement covers what is still required.
+- A test, input, fixture or scenario that only exercises a contract an
+  approved change replaces goes with that change, in Rule 4's separate step
+  citing the approval: rewritten onto the current contract where the behaviour
+  is still required, otherwise removed. It stays only if a current producer can
+  still emit it or a named consumer or stored state depends on it, with the
+  owner's approval; "harsher input" and "extra coverage" are not reasons.
 - If removal cannot be justified, preserve the path and report the missing
   evidence. Do not add another compatibility layer to conceal uncertainty.
 - Do not retain speculative abstractions for hypothetical future use. Report
