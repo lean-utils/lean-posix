@@ -1,4 +1,4 @@
-<!-- AGENTS.ref.md version: 1.52.0 -->
+<!-- AGENTS.ref.md version: 1.54.0 -->
 
 # Architecture and Maintenance Policy: rules read on demand
 
@@ -90,24 +90,51 @@ the item.
 
 ## A queue kept outside its repository
 
-Rule 5. A repository whose own rules (`AGENTS.project.md`) say so keeps its
-queue in a git repository of its own that holds only `issues/`. `issueq`, run
-there, is then the repository's queue command and commits each change to that
-repository; the repository's checkout shows the queue at `issues/` (a symbolic
-link, for one) and its own git neither tracks nor commits it. Its rules name
-where the store is and the command that writes it. Rule 5's default holds
-only where they declare no such queue; rules that declare one and leave out
-the store or the command permit no write of the queue, and the session asks.
+Rule 5. The owner's rule of 2026-12-11: a new repository holds neither its
+queue nor any file rr2 uses to work on it; both live outside the repository
+they serve. It binds every repository that did not track its queue in itself
+on that date, whenever it was created: one whose queue was outside already
+too, and one that had no queue.
 
-What Rule 5 says of a queue holds for this one, with that command where a
-sentence about any queue names `rr2 issue`. An item is still finished only
-with or after the commit of the work it records: the message of the change
-that finishes it (a commit of the queue's repository) names that commit by
-its full id, and the session finishes the item only after it has checked, in
-the repository of the work, that the commit is on the branch the work lands on
-(`git merge-base --is-ancestor <id> <branch>` exits 0). This is the session's
-rule to follow: `issueq` does not check it. What Rule 5 says of a run of the
-queue tool, and of a run that holds the repository, is about rr2 alone.
+Such a repository keeps its queue in a git repository of the queue's own, the
+queue's repository, which holds `issues/` and every file rr2 uses to work on
+the repository it serves: `.rr2/check`, `.rr2/watched-paths`,
+`.rr2/doc-check` and whatever else rr2 comes to read under `.rr2/`. The
+repository itself tracks nothing at `issues` and nothing under `.rr2/`; its
+checkout shows the queue at `issues/` (a symbolic link, for one), which its
+own git neither tracks nor commits. The instructions for agents (`AGENTS.md`
+and the files copied with it, `AGENTS.project.md`, `DECISIONS.md`) and the
+files its build tools need are not files rr2 uses in this sense and stay in
+the repository. The queue's repository is the store, not a repository the
+rule binds: it tracks these files for the repository it serves and has no
+queue of its own.
+
+The repository's rules (`AGENTS.project.md`) name where the store is and the
+command that writes it: `rr2 issue` where rr2 works through the queue (the
+owner's rr2 registry then names the store as the repository's `queue`),
+otherwise `issueq`, run in the queue's repository. That command commits each
+change to the queue's repository. Rules that leave out the store or the
+command, or that name another store than the registry does, permit no write
+of the queue, and the session asks; nothing falls back to a queue in the
+repository.
+
+A repository that tracked its queue in itself on 2026-12-11 may keep it
+there, with its `.rr2/` files and `rr2 issue`, as Rule 5 says, and has no
+duty to move. Moving it outside is the owner's decision for that repository;
+its rules then say so, and from then on it is bound as a new one is and
+never goes back.
+
+What Rule 5 says of a queue holds for a queue kept outside, with the command
+its repository's rules name where a sentence about any queue names
+`rr2 issue`. An item is still finished only with or after the commit of the
+work it records: the message of the change that finishes it (a commit of the
+queue's repository) names that commit by its full id. rr2 writes that finish
+itself for a run it integrates. A session that finishes an item does so only
+after it has checked, in the repository of the work, that the commit is on
+the branch the work lands on (`git merge-base --is-ancestor <id> <branch>`
+exits 0); this is the session's rule to follow: `issueq` does not check it.
+What Rule 5 says of a run of the queue tool, and of a run that holds the
+repository, is about rr2 alone.
 
 ## A ruling while a run holds the repository
 

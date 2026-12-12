@@ -1,4 +1,4 @@
-<!-- AGENTS.md version: 1.52.0 -->
+<!-- AGENTS.md version: 1.54.0 -->
 
 # Architecture and Maintenance Policy
 
@@ -293,14 +293,21 @@ contradict it.
 A repository's queue is `issues/`: `issues/ORDER` lists its items under
 `Next, in order`, `Proposed` and `Needs a decision`, one file per item. Each
 repository has one authoritative store of its queue and one command that
-writes it, the repository's queue command: by default `issues/` tracked in
-the repository itself and `rr2 issue`. The queue changes only through that
-command, which
+writes it, the repository's queue command. The store is a git repository of
+the queue's own, outside the repository it serves, and holds with the queue
+every file rr2 uses to work on that repository (`.rr2/check`,
+`.rr2/watched-paths`, `.rr2/doc-check` and the like); the repository itself
+tracks neither. Only a repository that tracked its queue in itself on
+2026-12-11 may keep that earlier form until it is moved: `issues/` and its
+`.rr2/` files tracked in the repository itself, and `rr2 issue`; it has no
+duty to move, and once moved never goes back. The queue
+changes only through that command, which
 takes the queue's lock and commits each change at once, never by hand or with
 another tool; two commands never write one queue, even where they share a
-library. A repository whose own rules (`AGENTS.project.md`) say so keeps its
-queue's history outside itself: before setting up or changing such a queue,
-read `AGENTS.ref.md`, "A queue kept outside its repository". The queue holds
+library. Before creating a repository, giving a repository its first queue or
+its first file under `.rr2/`, or setting up or changing a queue kept outside
+its repository, read `AGENTS.ref.md`, "A queue kept outside its repository".
+The queue holds
 open work only: no Done section and no running log of finished items. An item
 is finished, or rewritten to the work that remains, only with or after the
 commit of the work it records. The message of the commit that finishes it (in a
@@ -440,9 +447,11 @@ materially changes trust, architecture, or another protected commitment.
   check of its own that exercises the bug against the artifact the project
   actually builds from. The project that adopted the fork owns it: it
   rebases the fork, takes upstream security fixes, and reads the ledger at
-  session start and at each dependency update. The fork is retired when the
-  project adopts an upstream release that holds every fix the ledger records
-  for it, those already dropped from the fork's default branch included.
+  session start and at each dependency update. The fork is retired when
+  upstream's default branch holds every fix the ledger records for it, those
+  already dropped from the fork's default branch included, and the project
+  then pins a commit of that upstream branch that holds them all; no release
+  is awaited.
 - Every commit a project pins in a fork carries a tag `pin/<sha12>` in the
   fork, pushed and verified there
   (`git ls-remote <fork> refs/tags/pin/<sha12>` names that commit) before
@@ -450,9 +459,9 @@ materially changes trust, architecture, or another protected commitment.
   are rebased. Before a force-push to a fork, every commit pinned by any
   project that builds from it has that tag. `pin/*` tags are never moved or
   deleted, also after the fork is retired.
-- When upstream rejects the PR, releases without the fix, or a dependency
-  update conflicts with the fork, the user decides whether to keep the fork
-  or replace the dependency; a rejection never licenses a local workaround.
+- When upstream rejects the PR, or a dependency update conflicts with the
+  fork, the user decides whether to keep the fork or replace the dependency;
+  a rejection never licenses a local workaround.
   A bug no fork can reach (a hosted service, the operating system,
   hardware) goes to the user to decide the response, never as a local fix. Work inside an existing fork
   follows that fork's own rules. None of this licenses a rewrite.
@@ -574,9 +583,23 @@ Measure progress by reduced complexity and delivered behavior, not lines added.
 
 #### Creating a repository or changing its `.rr2/check`
 
-When you create a repository with an executable `.rr2/check`, or add or
-change that executable, verify the new or changed gate before the next
-integration. From the repository root, run `rr2 check` and confirm that
+A repository's check is the executable `.rr2/check` that rr2 runs before it
+integrates a run. It is a file of the queue's repository wherever the queue
+is kept outside (Rule 5), as every new repository's is, and a file of the
+repository itself only where Rule 5 lets the earlier form stay.
+
+When you create a repository whose work rr2 integrates, or add or change that
+executable, verify the new or changed gate before the next integration. Where
+the check is in the queue's repository: execute the file as committed at
+that repository's `HEAD`, from a clean checkout of it, with the root of a
+committed checkout of the repository it checks, clean by rr2's standard
+below, as the working directory, and confirm that it ran the checks it names
+and exits zero. `rr2 check` cannot stand in for this, from either root: it
+reads only the `.rr2/check` of the repository it is run in, which the
+repository under check lacks, and run in the queue's repository it has no
+tree of that repository to check. Where the check is in the repository
+itself: from the
+repository root, run `rr2 check` and confirm that
 it ran the full tier and exited zero. Also execute `./.rr2/check` itself
 and confirm that it exits zero. Start each invocation on the same
 committed tree, clean by rr2's standard (ignored files outside the root
