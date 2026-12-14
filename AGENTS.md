@@ -1,4 +1,4 @@
-<!-- AGENTS.md version: 1.54.0 -->
+<!-- AGENTS.md version: 1.55.0 -->
 
 # Architecture and Maintenance Policy
 
@@ -243,10 +243,18 @@ Agent tool use follows the same boundaries:
 - Test system properties, contracts and invariants, not only example inputs
   and outputs, with failure behavior, boundary conditions, state transitions
   and module interactions. Prefer tests that stay valid across
-  implementation changes. Show each new or changed check failing on a seeded
-  defect, quoting defect and failing output in the commit message; it first
-  asserts that the thing under test happened, and takes its expectation from
-  a source independent of the checked code. Narrow regression tests never
+  implementation changes. Show each new or changed check passing without and
+  failing at its own assertion with a seeded defect, each seed alone in its
+  build, so no other seed can cause the failure; one seed may serve several checks of one behavior
+  when each of them fails on it. Run seeds at the same time, each in its own
+  copy of the tree, the unseeded run in such a copy too, sharing no build
+  directory, temporary path, port or other writable resource, never one after
+  another in the working tree; where that cannot be done, report why and
+  ask before doing otherwise. Give every check a name unique in its test
+  suite. Quote, in the commit message, each seed with each check it fails and
+  that check's failing output. Such a check first asserts that the thing under
+  test happened, and takes its expectation from a source independent of the
+  checked code; a numeric check rejects NaN. Narrow regression tests never
   replace specifying the underlying rule.
 - A test that closes, dup2s onto or otherwise takes over a process-wide
   resource (a file descriptor, a signal disposition, the working directory, an

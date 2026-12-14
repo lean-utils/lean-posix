@@ -1,4 +1,4 @@
-<!-- AGENTS.ref.md version: 1.54.0 -->
+<!-- AGENTS.ref.md version: 1.55.0 -->
 
 # Architecture and Maintenance Policy: rules read on demand
 
