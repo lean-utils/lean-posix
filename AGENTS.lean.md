@@ -1,4 +1,4 @@
-<!-- AGENTS.lean.md version: 1.55.0 -->
+<!-- AGENTS.lean.md version: 1.57.0 -->
 
 # Lean rules
 
@@ -194,6 +194,28 @@ theorem finished_absorbs (t : Nat) (i : Input) :
   pointer state), nor for the parsing at the I/O boundary itself: a plain
   function or enum is enough there, and what a parser returns is the narrow
   type above.
+
+## Proofs and checks
+
+- A property of a pure function that holds for every input and can be stated
+  as a theorem is proved, not tested. A theorem replaces a check only where it
+  says at least as much: it is about the definition the program runs (neither
+  it nor any definition of the project it calls, directly or indirectly, has
+  an `@[implemented_by]` or `@[extern]` replacement), its hypotheses hold for
+  every input the check covers, its conclusion implies the check's assertion,
+  it is in a module the build compiles, and `#print axioms` on it lists only
+  `propext`, `Classical.choice` and `Quot.sound`. A check that runs the
+  program through parsing, IO or a process is not replaced by a theorem about
+  a function it calls. A theorem is a check under Rule 4 of the policy: on a
+  seeded defect the replaced check fails on, the build fails at that
+  theorem's proof. The removal names the theorem and is listed in the Change
+  Summary.
+- The test driver runs its check groups (the sets of checks it can run
+  separately) in parallel, each in a process of its own. Groups share no
+  writable resource (a temporary directory, a port, a lock, a state file):
+  each gets its own, unique to the group and the invocation (allocated by the
+  system, or under a directory that is), so no group's result depends on
+  another's order or timing.
 
 ## Float checks, arguments and file locks
 

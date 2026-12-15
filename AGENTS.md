@@ -1,4 +1,4 @@
-<!-- AGENTS.md version: 1.55.0 -->
+<!-- AGENTS.md version: 1.57.0 -->
 
 # Architecture and Maintenance Policy
 
@@ -70,6 +70,15 @@ and the alternatives considered, with the evidence behind each claim.
 Apply this policy in proportion to the durability of the code. Disposable
 scripts, experiments, and throwaway prototypes need only local verification
 unless they touch shared state, secrets, or other people's systems.
+
+A prototype tries an idea on a branch of its own. Unless it touches shared
+state, secrets or other people's systems, it needs only local verification
+and no seeded defects (Rule 4), reviews or benchmark sets. No commit of it,
+and no file content it changed, reaches another branch, by hand or through a
+queue tool: no merge, cherry-pick or copy. What is kept from it is
+done again as an ordinary item under every rule of this policy; the
+prototype is that item's motivation, never its code or its verification.
+Everything else in this policy holds for it as for any work.
 
 Each project should maintain a short architecture map in `AGENTS.project.md`
 or in existing project documentation it links. Identify actual paths and contracts for:
@@ -246,11 +255,18 @@ Agent tool use follows the same boundaries:
   implementation changes. Show each new or changed check passing without and
   failing at its own assertion with a seeded defect, each seed alone in its
   build, so no other seed can cause the failure; one seed may serve several checks of one behavior
-  when each of them fails on it. Run seeds at the same time, each in its own
+  when each of them fails on it. A seeded run needs only the groups of checks
+  (the sets the test driver can run separately; the whole run where it has
+  none) that hold the checks its seed must fail; the whole suite runs
+  unseeded once, on the tree to be committed, as Rule 9's full run before the
+  commit, not a second one. Run seeds at the same time, each in its own
   copy of the tree, the unseeded run in such a copy too, sharing no build
   directory, temporary path, port or other writable resource, never one after
   another in the working tree; where that cannot be done, report why and
-  ask before doing otherwise. Give every check a name unique in its test
+  ask before doing otherwise. Make each copy without `.git`, under the run's
+  scratch directory, and commit nothing in it; also when the run in it failed
+  to start or complete, record its result and diagnostics outside the copy
+  and its build, then remove both. Give every check a name unique in its test
   suite. Quote, in the commit message, each seed with each check it fails and
   that check's failing output. Such a check first asserts that the thing under
   test happened, and takes its expectation from a source independent of the
@@ -273,8 +289,9 @@ Agent tool use follows the same boundaries:
   skipping a test, assertion or check that still describes required
   behavior. A wrong test is corrected in a separate step citing the
   evidence; one of a contract an approved change replaces, citing that
-  approval. Every test change and its reason is listed in the Change
-  Summary.
+  approval. A check is not weakened when a theorem replaces it under the
+  conditions of `AGENTS.lean.md`, "Proofs and checks". Every test
+  change and its reason is listed in the Change Summary.
 
 ### 5. Record Why Decisions Were Made
 
