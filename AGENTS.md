@@ -1,4 +1,4 @@
-<!-- AGENTS.md version: 1.57.0 -->
+<!-- AGENTS.md version: 1.58.0 -->
 
 # Architecture and Maintenance Policy
 

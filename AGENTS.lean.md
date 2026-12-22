@@ -1,4 +1,4 @@
-<!-- AGENTS.lean.md version: 1.57.0 -->
+<!-- AGENTS.lean.md version: 1.58.0 -->
 
 # Lean rules
 
@@ -256,6 +256,28 @@ theorem finished_absorbs (t : Nat) (i : Input) :
 ## Imports
 
 - Keep imports narrow: a module imports only what it uses.
+
+## Speed of checks
+
+An agent builds and tests many times in one task, so what one edit costs is
+part of the design, from a project's first module.
+
+- No module grows into one that most edits rebuild. Test cases live in
+  modules by area, each importing only what it uses; the runner holds only
+  `main` and the list. Split a module when an edit of one part of it
+  rebuilds the rest and that shows in the build time.
+- When waiting for the whole check is a noticeable part of a task's time,
+  the project has one command that runs only the check groups an edit can
+  change, chosen by imports and by the files a group runs or reads, and
+  names the groups it runs and skips. A group it cannot show to be
+  unaffected runs, and when it would select none, every group runs. An agent
+  uses it while editing.
+- The whole check still runs every group, before the commit and at
+  integration, starting the longest first.
+- A change made for speed drops and weakens no check, and reports the times
+  and the number of cases run, before and after, from two runs that passed:
+  the same edit or whole run on the same machine, with the build cache in the
+  same state, the trees differing only by that change.
 
 ## Top-level constants
 
