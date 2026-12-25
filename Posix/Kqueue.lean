@@ -10,9 +10,11 @@ kinds of waiting a program built on this library uses, each one blocking `kevent
 - a process and its output pipe (`watchSession`, `nextEvent`): its end is the
   process exiting (EVFILT_PROC, NOTE_EXIT), not its output closing, which an orphan
   holding the pipe can put off for ever; and a directory, written to by others;
-- stdin, the window size, a continue after a stop, files and the exits of processes (`kqOpen`, `kqSetup`,
-  `watch`, `watchExit`, `kqWait`, `kqWaitFor`), for a full-screen program that
-  wakes on events only, or also when a given time has passed;
+- stdin, the window size, a continue after a stop, files, the exits of processes
+  and any descriptor becoming readable or writable (`kqOpen`, `kqSetup`,
+  `watch`, `watchExit`, `watchRead`, `watchWrite`, `kqWait`, `kqWaitFor`), for a
+  full-screen program that wakes on events only, or also when a given time has
+  passed;
 - the exits of processes that need not be this program's children
   (`watchExits`, `ExitWatch.wait`, `ExitWatch.waitAny`), which nothing else in
   Lean or POSIX can wait for;
@@ -100,7 +102,9 @@ about the process, which may still be live. -/
 def nextEvent (kq : UInt32) : IO (Except UInt32 UInt32) :=
   ofFdRaw <$> nextEventRaw kq
 
-/-- Stops reporting `fd`, whose writers are all gone. -/
+/-- Stops reporting `fd` readable on `kq`: the watch of `watchSession` (whose
+writers are all gone), of `watchRead`, or for descriptor 0 of `kqSetup`. A
+failure is not said, and neither is that `kq` held no such watch. -/
 @[extern "lean_posix_unwatch_read"]
 opaque unwatchRead (kq fd : UInt32) : IO Unit
 
@@ -189,12 +193,66 @@ FIFO reports a write to it, a rename and its deletion, and not a writer's open
 def watch (kq : UInt32) (path : @& String) (tag : UInt32) : IO (Except UInt32 UInt32) :=
   ofFdRaw <$> watchRaw kq path tag
 
+/-- `watchRead`'s result, encoded: 0 or an errno. -/
+@[extern "lean_posix_watch_read"]
+private opaque watchReadRaw (kq fd : UInt32) : IO UInt32
+
+/-- Watches `fd` on `kq` (from `kqOpen`) for something to read: `kqWait` lists it in
+`readable`, but descriptor 0 it gives as `input` and never in `readable`, whatever
+0 is open on (a pty's master, when it was opened with stdin closed): `kq` has one
+watch of it, whether this call or `kqSetup` made it. A pipe whose writers are all
+gone counts, and a pty's master whose slave is closed; a regular file counts
+while its offset is not at its end, so also when it was truncated below the offset,
+with nothing to read (observed on macOS 27.2).
+
+It is reported for as long as it is so, not once for each arrival, though with more
+than 64 events a wait leaves some for the next (`kqWait`).
+
+`unwatchRead` ends the watch, and so does closing `fd`, for later waits: a
+`KqEvents` already given may still list the number, which a new descriptor may have
+taken. A second call for a watched descriptor changes nothing. The descriptor's
+flags are left alone: `readOnce` reads what there is, and `setNonblocking` keeps a
+read from waiting when another reader was faster.
+
+The errno when it cannot be watched, nothing changed: EBADF (9) for `fd` or `kq`
+not open, or that of a kind of file that macOS does not watch (EINVAL, 22, for
+`/dev/null`). -/
+def watchRead (kq fd : UInt32) : IO (Except UInt32 Unit) := do
+  let e ← watchReadRaw kq fd
+  return if e == 0 then .ok () else .error e
+
+/-- `watchWrite`'s result, encoded: 0 or an errno. -/
+@[extern "lean_posix_watch_write"]
+private opaque watchWriteRaw (kq fd : UInt32) : IO UInt32
+
+/-- Watches `fd` on `kq` (from `kqOpen`) for room to write: `kqWait` lists it in
+`writable`, descriptor 0 too. A pipe whose readers are all gone counts, and a
+write to it takes nothing (`writeOnce` says how it ends).
+
+It is reported for as long as it is so, which for most descriptors is nearly
+always: watch it only while there is something left to write, after a `writeOnce`
+that took a part or gave EAGAIN, and end the watch with `unwatchWrite` once all is
+written, or each wait returns at once. Closing `fd` ends the watch too, as
+`watchRead` says. It is apart from `watchRead`'s: a descriptor may have either or
+both, and ending one leaves the other. The descriptor's flags are left alone: a blocking one (`setNonblocking`) may
+still wait in a write of more than there is room for.
+
+The errno when it cannot be watched, as `watchRead` says. -/
+def watchWrite (kq fd : UInt32) : IO (Except UInt32 Unit) := do
+  let e ← watchWriteRaw kq fd
+  return if e == 0 then .ok () else .error e
+
+/-- Stops reporting `fd` writable on `kq` (`watchWrite`). A failure is not said, and
+neither is that `kq` held no such watch. -/
+@[extern "lean_posix_unwatch_write"]
+opaque unwatchWrite (kq fd : UInt32) : IO Unit
+
 /-- What `kqWait` and `kqWaitFor` found on the kqueue: each flag set once however
 often its kind of event came, each descriptor and pid listed once for each event
 that names it. Every field at its default is the empty record (`{}`): a poll that
 found nothing, or a timed wait whose time ran out with nothing happened. -/
 structure KqEvents where
-  /-- stdin is readable (watched by `kqSetup`). -/
+  /-- stdin, descriptor 0, is readable (watched by `kqSetup` or `watchRead`). -/
   input : Bool := false
   /-- SIGWINCH came, a new window size (watched by `kqSetup`), or another signal
   but SIGCONT watched on the kqueue. -/
@@ -210,18 +268,26 @@ structure KqEvents where
   tagged : Bool := false
   /-- The pids of the processes watched with `watchExit` that exited. -/
   exited : Array UInt32 := #[]
+  /-- The descriptors watched with `watchRead` that are readable, as it says, but
+  descriptor 0, which is `input`. -/
+  readable : Array UInt32 := #[]
+  /-- The descriptors watched with `watchWrite` that can be written to, or whose
+  readers are gone. -/
+  writable : Array UInt32 := #[]
   deriving Repr, DecidableEq
 
 /-- `kqWaitUntil`'s result, encoded: or-ed, 1 input, 2 a signal other than SIGCONT,
 32 SIGCONT, 8 a file with a
-tag other than 0 (4 and 16 mark the descriptors and pids that follow), or
+tag other than 0 (4, 16, 64 and 128 mark the descriptors and pids that follow), or
 0x80000000 or-ed with the errno when the wait failed; the descriptors of the files
-of tag 0 that changed; the pids that exited. -/
-private def ofWaitRaw : UInt32 × Array UInt32 × Array UInt32 → Except UInt32 KqEvents
-  | (m, changed, exited) =>
+of tag 0 that changed; the pids that exited; the descriptors other than 0 that are
+readable; those that are writable. -/
+private def ofWaitRaw :
+    UInt32 × Array UInt32 × Array UInt32 × Array UInt32 × Array UInt32 → Except UInt32 KqEvents
+  | (m, changed, exited, readable, writable) =>
     if m &&& 0x80000000 != 0 then .error (m &&& 0x7fffffff)
     else .ok { input := m &&& 1 != 0, resized := m &&& 2 != 0, continued := m &&& 32 != 0, changed,
-               tagged := m &&& 8 != 0, exited }
+               tagged := m &&& 8 != 0, exited, readable, writable }
 
 /-- The wait of `kqWait` and `kqWaitFor`: with `forever`, until something happens;
 otherwise for at most `ms` milliseconds from the call, an interrupted wait
@@ -229,7 +295,7 @@ resuming with what is left of them (CLOCK_MONOTONIC), so a signal never stretche
 it; one that interrupts the last, zero-length look ends the wait with nothing. -/
 @[extern "lean_posix_kq_wait_until"]
 private opaque kqWaitUntil (kq : UInt32) (forever : Bool) (ms : UInt32) :
-    IO (UInt32 × Array UInt32 × Array UInt32)
+    IO (UInt32 × Array UInt32 × Array UInt32 × Array UInt32 × Array UInt32)
 
 /-- Waits until something happens on `kq`, or with `poll` only looks at what has:
 the events, or the errno when the wait fails. At most 64 events a call; the rest

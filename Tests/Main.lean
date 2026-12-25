@@ -2042,6 +2042,200 @@ def kqView (t : T) (dir : System.FilePath) : IO Unit := do
   let r ← kqWaitFor 0xffffffff 60000
   t.check "kqWaitFor on no kqueue gives EBADF" (r == .error 9) s!"{repr r}"
 
+/-- Writes to the non-blocking `fd` until it takes nothing more: EAGAIN (35), or
+the errno that ended it, or 0 when it still took bytes after 1000 writes. -/
+def fill (fd : UInt32) : IO UInt32 := do
+  let chunk := ByteArray.mk (Array.replicate 4096 120)
+  for _ in [0:1000] do
+    if let .error e ← writeOnce fd chunk then return e
+  return 0
+
+/-- `kqWait` for an event that the step before it made, or the empty record when it
+does not come, so that the check of it fails and not the whole run. -/
+def soon (k : UInt32) : IO (Except UInt32 KqEvents) :=
+  kqWaitFor k 5000 -- delay: test deadline: reached only when the event does not come
+
+/-- `watchRead` and `watchWrite`: descriptors of pipes and ptys on one kqueue, each
+listed while it is ready and by its own watch only. -/
+def fdWatches (t : T) (dir : System.FilePath) : IO Unit := do
+  let k ← newKq
+  let look := kqWait k true
+  let (r1, w1) ← Posix.pipe
+  let (r2, w2) ← Posix.pipe
+  let made := [← watchRead k r1, ← watchRead k r2, ← watchRead k r1]
+  let quiet ← look
+  t.check "watchRead watches two pipes, one of them twice, and an empty pipe is not readable"
+    (made == [.ok (), .ok (), .ok ()] && quiet == .ok {}) s!"{repr made} {repr quiet}"
+  discard <| writeAll w2 (bytes "ab")
+  let first ← soon k
+  let again ← look
+  t.check "kqWait lists the pipe written to as readable, alone and once, and again while it is unread"
+    (first == .ok { readable := #[r2] } && again == first) s!"{r2}: {repr first} {repr again}"
+  discard <| writeAll w1 (bytes "c")
+  let both ← look
+  t.check "two readable pipes are both listed"
+    (both matches .ok { input := false, resized := false, continued := false, changed := #[], tagged := false,
+                        exited := #[], readable := #[_, _], writable := #[] }
+      && (both.toOption.map fun e => e.readable.contains r1 && e.readable.contains r2) == some true) s!"{repr both}"
+  discard <| read r2 64
+  let one ← look
+  discard <| read r1 64
+  let none_ ← look
+  t.check "a pipe read empty is listed no more" (one == .ok { readable := #[r1] } && none_ == .ok {})
+    s!"{r1}: {repr one} {repr none_}"
+  close w2
+  let ended ← soon k
+  let still ← look
+  unwatchRead k r2
+  let off ← look
+  t.check "a pipe whose writer is gone is readable, at each wait until unwatchRead"
+    (ended == .ok { readable := #[r2] } && still == ended && off == .ok {}) s!"{r2}: {repr ended} {repr still} {repr off}"
+  -- Closed with bytes in it, the file kept open by a copy: only the close ends the watch.
+  discard <| writeAll w1 (bytes "d")
+  let copy ← highCopy r1
+  let before ← look
+  close r1
+  let after ← look
+  t.check "closing a watched descriptor ends its watch, a copy of it still open"
+    (before == .ok { readable := #[r1] } && after == .ok {} && copy != 0xffffffff) s!"{r1}: {repr before} {repr after} {copy}"
+  close copy
+  close w1
+  close r2
+  -- Room to write: a pipe filled, then emptied, then its reader gone.
+  let (r, w) ← Posix.pipe
+  let nb ← setNonblocking w true
+  let made ← watchWrite k w
+  let room ← soon k
+  -- A blocking pipe would never be done with the filling.
+  let full ← if nb == .ok () then fill w else pure 0
+  let none_ ← look
+  t.check "watchWrite: an empty pipe is writable, and a full one is not"
+    (nb == .ok () && made == .ok () && room == .ok { writable := #[w] } && full == 35 && none_ == .ok {})
+    s!"{w}: {repr nb} {repr made} {repr room} {full} {repr none_}"
+  let _ ← drainNow r
+  let room ← soon k
+  unwatchWrite k w
+  let off ← look
+  t.check "a full pipe that is emptied is writable again, until unwatchWrite"
+    (room == .ok { writable := #[w] } && off == .ok {}) s!"{w}: {repr room} {repr off}"
+  if nb == .ok () then discard <| fill w
+  let made ← watchWrite k w
+  let none_ ← look
+  close r
+  let gone ← soon k
+  let e ← writeOnce w (bytes "x")
+  t.check "a full pipe whose reader closes is writable, and the write gives EPIPE"
+    (made == .ok () && none_ == .ok {} && gone == .ok { writable := #[w] } && e == .error 32)
+    s!"{w}: {repr made} {repr none_} {repr gone} {repr e}"
+  close w
+  -- One descriptor, a pty's master, with both watches; each ends alone.
+  let (m, s) ← t.pty
+  let (m2, s2) ← t.pty
+  let made := [← watchRead k m, ← watchWrite k m, ← watchRead k m2]
+  discard <| writeAll s (bytes "o")
+  let both ← soon k
+  unwatchWrite k m
+  let reads ← look
+  let again ← watchWrite k m
+  unwatchRead k m
+  let writes ← look
+  t.check "a pty's master is listed as readable and as writable, and either watch ends without the other"
+    (made == [.ok (), .ok (), .ok ()] && both == .ok { readable := #[m], writable := #[m] }
+      && reads == .ok { readable := #[m] } && again == .ok () && writes == .ok { writable := #[m] })
+    s!"{m}: {repr made} {repr both} {repr reads} {repr again} {repr writes}"
+  unwatchWrite k m
+  discard <| writeAll s2 (bytes "p")
+  let second ← soon k
+  t.check "and a second pty's master on the same kqueue is listed by its own number"
+    (second == .ok { readable := #[m2] }) s!"{m2}: {repr second}"
+  discard <| read m2 64
+  close s2
+  let ended ← soon k
+  t.check "a pty's master is readable once its slave is closed" (ended == .ok { readable := #[m2] }) s!"{m2}: {repr ended}"
+  close m2
+  -- The slave, as a user's terminal is: both watches, and beside a file's and an exit's.
+  let made := [← watchRead k s, ← watchWrite k s]
+  discard <| writeAll m (bytes "k")
+  let file := dir / "fd-watches"
+  IO.FS.writeFile file ""
+  let f ← t.fd "watch beside watchRead" (← watch k file.toString 0)
+  IO.FS.withFile file .append (·.putStr "x")
+  let all ← soon k
+  t.check "a pty's slave is listed as readable and writable, beside a changed file"
+    (made == [.ok (), .ok ()] && all == .ok { changed := #[f], readable := #[s], writable := #[s] })
+    s!"{s} {f}: {repr made} {repr all}"
+  close f
+  close s
+  close m
+  -- Failures; the number is no descriptor, then the kqueue is none.
+  let left := [← watchRead k 0xffffffff, ← watchWrite k 0xffffffff]
+  let (r, w) ← Posix.pipe
+  let noKq := [← watchRead 0xffffffff r, ← watchWrite 0xffffffff w]
+  unwatchRead k r
+  unwatchWrite k w
+  let quiet ← look
+  t.check "watchRead and watchWrite give EBADF for no descriptor and on no kqueue, and unwatching what is not watched does nothing"
+    (left == [.error 9, .error 9] && noKq == [.error 9, .error 9] && quiet == .ok {})
+    s!"{repr left} {repr noKq} {repr quiet}"
+  close r
+  close w
+  let f ← t.fd "a regular file opens" (← openNonblocking file.toString)
+  let null ← t.fd "/dev/null opens" (← openNonblocking "/dev/null")
+  let made := [← watchRead k f, ← watchRead k null]
+  let start ← soon k
+  let still ← look
+  let got := text (← read f 64)
+  let atEnd ← look
+  t.check "a regular file is readable, at each wait, before its end and not at it, and /dev/null cannot be watched"
+    (made == [.ok (), .error 22] && start == .ok { readable := #[f] } && still == start && got == "x" && atEnd == .ok {})
+    s!"{f}: {repr made} {repr start} {repr still} {got.quote} {repr atEnd}"
+  IO.FS.writeFile file ""
+  let cut ← soon k
+  let rest ← readOnce f 64
+  t.check "a regular file truncated below the offset is readable, with nothing to read"
+    (cut == .ok { readable := #[f] } && (rest.toOption.map (·.size)) == some 0) s!"{f}: {repr cut} {sayErrno rest}"
+  close f
+  close null
+  -- More ready descriptors than one wait gives: the next has the rest (observed on
+  -- macOS 27.2, whose kqueue puts what it gave behind what it did not).
+  let pipes ← (Array.range 70).mapM fun _ => Posix.pipe
+  for (r, w) in pipes do
+    discard <| watchRead k r
+    discard <| writeAll w (bytes "x")
+  let listed (e : Except UInt32 KqEvents) : Array UInt32 := (e.toOption.map (·.readable)).getD #[]
+  let one := listed (← look)
+  let two := listed (← look)
+  t.check "of 70 readable pipes a wait lists 64, and it and the next list them all"
+    (one.size == 64 && (pipes.filter fun (r, _) => one.contains r).size == 64
+      && pipes.all fun (r, _) => one.contains r || two.contains r) s!"{one} {two}"
+  for (r, w) in pipes do
+    close r
+    close w
+  close k
+  let out ← IO.Process.output { cmd := (← IO.appPath).toString, args := #["watch-stdin"] }
+  t.check "descriptor 0 watched by watchRead is input, and by watchWrite is writable"
+    (out.exitCode == 0 && out.stdout == "true true true true\n") s!"{out.exitCode} {out.stdout.quote} {out.stderr.quote}"
+
+/-- `tests watch-stdin`: descriptor 0, made a pty's slave, under `watchRead` alone,
+`watchRead` after `kqSetup`, both watches, then `watchWrite` alone. -/
+def watchStdin : IO UInt32 := do
+  let .ok (m, s) ← openPty | return 2
+  let .ok () ← dup2 s 0 | return 3
+  let k ← newKq
+  let .ok () ← watchRead k 0 | return 4
+  discard <| writeAll m (bytes "x")
+  let alone ← soon k
+  unwatchRead k 0
+  setupKq k
+  let .ok () ← watchRead k 0 | return 6
+  let reads ← soon k
+  let .ok () ← watchWrite k 0 | return 5
+  let both ← soon k
+  unwatchRead k 0
+  let writes ← soon k
+  IO.println s!"{alone == .ok { input := true }} {reads == .ok { input := true }} {both == .ok { input := true, writable := #[0] }} {writes == .ok { writable := #[0] }}"
+  return 0
+
 def starts (t : T) : IO Unit := do
   let me ← IO.Process.getPID
   let mine ← processStart me
@@ -5005,6 +5199,7 @@ def main (args : List String) : IO UInt32 := do
     IO.print s!"{sayRead a}, {sayRead b}, {sayRead c}."
     (← IO.getStdout).flush
     return 0
+  | ["watch-stdin"] => watchStdin
   | ["continued"] =>
     let kq ← newKq
     setupKq kq
@@ -5068,6 +5263,7 @@ def main (args : List String) : IO UInt32 := do
        ("identities", identities t),
        ("spawnRecords", spawnRecords t),
        ("kqView", kqView t dir),
+       ("fdWatches", fdWatches t dir),
        ("pathWatches", pathWatches t dir),
        ("starts", starts t),
        ("processes", processes t),

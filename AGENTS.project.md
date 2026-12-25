@@ -146,9 +146,11 @@ Modules, each under `Posix/`, all in `namespace Posix`:
 - `Kqueue.lean` (imports `Fd`): four kinds of waiting. A process and its
   output pipe and a directory (`openEvents`, `watchSession` and its
   `SessionWatch`, and `nextEvent`, each or the errno;
-  `unwatchRead`); a full-screen program's stdin, SIGWINCH, SIGCONT, files and process
-  exits (`kqOpen` and `kqSetup`, each with the errno on failure; `watch`, `watchExit`, `unwatchExit`, `kqWait`,
-  `kqWaitFor` and their `KqEvents`); the exits of processes that need not be children
+  `unwatchRead`); a full-screen program's stdin, SIGWINCH, SIGCONT, files, process
+  exits and any descriptor becoming readable or writable (`kqOpen` and `kqSetup`,
+  each with the errno on failure; `watch`, `watchExit`, `unwatchExit`, `watchRead`,
+  `watchWrite`, `unwatchWrite`, `kqWait`, `kqWaitFor` and their `KqEvents`); the
+  exits of processes that need not be children
   (`watchExits`, `ExitWatch`, `ExitWatch.forget`, `ExitWatch.wait`,
   `ExitWatch.waitAny`, `ExitWatch.close`, `ExitWatch.standIn` for a consumer's
   tests, `awaitExits`); catchable signals as events, each caught by a no-op handler

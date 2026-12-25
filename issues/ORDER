@@ -1,6 +1,5 @@
 ## Next, in order
 
-ounjqe lean-posix: a program cannot wait on its kqueue for a descriptor to become readable or writable
 afewcg lean-posix: `leave` does not finish a short or interrupted write of what leaves the screen
 rkrttl lean-posix: AuditToken's retry recipe can give up on, or never end for, a child that execs
 uyrzdg lean-posix: decide the low or unproven audit findings: fix, state or dismiss

@@ -138,8 +138,24 @@ LEAN_EXPORT lean_obj_res lean_posix_next_event(uint32_t kq) {
     return lean_io_result_mk_ok(lean_box_uint32(r));
 }
 
+/* `watchReadRaw` and `watchWriteRaw`: 0 or the errno. Without EV_CLEAR, so that
+ * an event comes for as long as the descriptor is ready. */
+static lean_obj_res fd_watch(uint32_t kq, uint32_t fd, int16_t filter) {
+    uint32_t r = change((int)kq, fd, filter, EV_ADD, 0, NULL) != 0 ? (uint32_t)errno : 0;
+    return lean_io_result_mk_ok(lean_box_uint32(r));
+}
+
+LEAN_EXPORT lean_obj_res lean_posix_watch_read(uint32_t kq, uint32_t fd) { return fd_watch(kq, fd, EVFILT_READ); }
+
+LEAN_EXPORT lean_obj_res lean_posix_watch_write(uint32_t kq, uint32_t fd) { return fd_watch(kq, fd, EVFILT_WRITE); }
+
 LEAN_EXPORT lean_obj_res lean_posix_unwatch_read(uint32_t kq, uint32_t fd) {
     change((int)kq, fd, EVFILT_READ, EV_DELETE, 0, NULL);
+    return lean_io_result_mk_ok(lean_box(0));
+}
+
+LEAN_EXPORT lean_obj_res lean_posix_unwatch_write(uint32_t kq, uint32_t fd) {
+    change((int)kq, fd, EVFILT_WRITE, EV_DELETE, 0, NULL);
     return lean_io_result_mk_ok(lean_box(0));
 }
 
@@ -207,14 +223,23 @@ LEAN_EXPORT lean_obj_res lean_posix_watch(uint32_t kq, b_lean_obj_arg path, uint
     return lean_io_result_mk_ok(lean_box_uint32(r));
 }
 
-/* An event's bit in `kqWaitUntil`'s result: 4 marks a descriptor and 16 a pid,
+/* An event's bit in `kqWaitUntil`'s result: 4 marks a changed file's descriptor,
+ * 16 a pid, 64 a readable descriptor other than stdin and 128 a writable one,
  * which go into their arrays. */
 static uint32_t bit(const struct kevent *e) {
-    return e->filter == EVFILT_READ     ? 1
+    return e->filter == EVFILT_READ     ? (e->ident == STDIN_FILENO ? 1 : 64)
+           : e->filter == EVFILT_WRITE  ? 128
            : e->filter == EVFILT_SIGNAL ? (e->ident == SIGCONT ? 32 : 2)
            : e->filter == EVFILT_PROC   ? 16
            : e->udata                   ? 8
                                         : 4;
+}
+
+static lean_object *pair(lean_object *a, lean_object *b) {
+    lean_object *p = lean_alloc_ctor(0, 2, 0);
+    lean_ctor_set(p, 0, a);
+    lean_ctor_set(p, 1, b);
+    return p;
 }
 
 LEAN_EXPORT lean_obj_res lean_posix_kq_wait_until(uint32_t kq, uint8_t forever, uint32_t ms) {
@@ -242,19 +267,18 @@ LEAN_EXPORT lean_obj_res lean_posix_kq_wait_until(uint32_t kq, uint8_t forever, 
     uint32_t m = n < 0 ? 0x80000000u | (uint32_t)errno : 0;
     lean_object *fds = lean_mk_empty_array();
     lean_object *pids = lean_mk_empty_array();
+    lean_object *readable = lean_mk_empty_array();
+    lean_object *writable = lean_mk_empty_array();
     for (int i = 0; i < n; i++) {
         uint32_t b = bit(&e[i]);
         m |= b;
         if (b == 4) fds = lean_array_push(fds, lean_box_uint32((uint32_t)e[i].ident));
         if (b == 16) pids = lean_array_push(pids, lean_box_uint32((uint32_t)e[i].ident));
+        if (b == 64) readable = lean_array_push(readable, lean_box_uint32((uint32_t)e[i].ident));
+        if (b == 128) writable = lean_array_push(writable, lean_box_uint32((uint32_t)e[i].ident));
     }
-    lean_object *q = lean_alloc_ctor(0, 2, 0);
-    lean_ctor_set(q, 0, fds);
-    lean_ctor_set(q, 1, pids);
-    lean_object *p = lean_alloc_ctor(0, 2, 0);
-    lean_ctor_set(p, 0, lean_box_uint32(m));
-    lean_ctor_set(p, 1, q);
-    return lean_io_result_mk_ok(p);
+    return lean_io_result_mk_ok(
+        pair(lean_box_uint32(m), pair(fds, pair(pids, pair(readable, writable)))));
 }
 
 /* `watchExit`. A kqueue holds one watch of a pid, and an EV_ADD of a pid it holds
