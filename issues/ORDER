@@ -1,5 +1,6 @@
 ## Next, in order
 
+ounjqe lean-posix: a program cannot wait on its kqueue for a descriptor to become readable or writable
 afewcg lean-posix: `leave` does not finish a short or interrupted write of what leaves the screen
 rkrttl lean-posix: AuditToken's retry recipe can give up on, or never end for, a child that execs
 uyrzdg lean-posix: decide the low or unproven audit findings: fix, state or dismiss
@@ -22,7 +23,6 @@ dttbs3 lean-posix: the test supervisor drops output when its caller accepts noth
 ho3nw5 lean-posix: no open item collects the contract breaks for the next publication
 7nv6rk Defects confirmed by the 2026-12-07 model audit: checks that cannot fail, ignored options, lost records
 ilfnip lean-posix: acceptUnix gives EINVAL and drops a connection whose peer closed before the accept
-ounjqe lean-posix: a program cannot wait on its kqueue for a descriptor to become readable or writable
 
 ## Proposed
 
